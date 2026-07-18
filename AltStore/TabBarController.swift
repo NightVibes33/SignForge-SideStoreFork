@@ -68,9 +68,9 @@ final class TabBarController: UITabBarController
     }
 }
 
-private extension TabBarController
+extension TabBarController
 {
-    func installSignForgeInterface()
+    fileprivate func installSignForgeInterface()
     {
         let vault = UINavigationController(rootViewController: UIHostingController(rootView: SignForgeVaultView()))
         vault.tabBarItem = UITabBarItem(title: "Vault", image: UIImage(systemName: "shippingbox"), selectedImage: UIImage(systemName: "shippingbox.fill"))
