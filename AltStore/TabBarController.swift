@@ -182,7 +182,7 @@ private final class SignForgeVaultModel: ObservableObject
     {
         switch kind {
         case .sideconf:
-            if let imported = try? JSONDecoder().decode(ImportedAccount.self, from: data) {
+            if let imported = try? Foundation.JSONDecoder().decode(ImportedAccount.self, from: data) {
                 let certSize = ByteCountFormatter.string(fromByteCount: Int64(imported.cert.count), countStyle: .file)
                 return "SideStore account bundle for \(imported.email), certificate \(certSize)."
             }
@@ -209,7 +209,7 @@ private struct SignForgeVaultView: View
     var body: some View {
         List {
             Section("Intake") {
-                Button {
+                SwiftUI.Button {
                     importing = true
                 } label: {
                     Label("Import signing file", systemImage: "square.and.arrow.down")
