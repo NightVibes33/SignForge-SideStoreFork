@@ -132,7 +132,7 @@ private struct SignForgeSignerView: View
                         .foregroundColor(.secondary)
                 }
 
-                Button { isSelectingIPA = true } label: {
+                SwiftUI.Button { isSelectingIPA = true } label: {
                     HStack(spacing: 14) {
                         Image(systemName: model.selectedIPA == nil ? "doc.badge.plus" : "app.fill")
                             .font(.title2)
@@ -177,7 +177,7 @@ private struct SignForgeSignerView: View
                         .textSelection(.enabled)
                 }
 
-                Button { model.signAndInstall() } label: {
+                SwiftUI.Button { model.signAndInstall() } label: {
                     Label(model.isWorking ? "Signing..." : "Sign and install", systemImage: "signature")
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
@@ -263,7 +263,8 @@ private final class SignForgeSignerModel: ObservableObject
                 fractionCompleted = 1
                 resultMessage = "Signed and installed successfully."
             } catch {
-                errorMessage = error.localizedFailureReason ?? error.localizedDescription
+                let nsError = error as NSError
+                errorMessage = nsError.localizedFailureReason ?? nsError.localizedDescription
             }
         }
     }
