@@ -12,6 +12,13 @@ import AltStoreCore
 
 struct DeveloperPortalService {
     static let shared = DeveloperPortalService()
+
+    struct SigningBundle {
+        let team: ALTTeam
+        let certificate: ALTCertificate
+        let profile: ALTProvisioningProfile
+        let p12Data: Data
+    }
     
     func authenticate(presentingViewController: UIViewController?) async throws -> (ALTTeam, ALTAppleAPISession) {
         try await withCheckedThrowingContinuation { continuation in
@@ -25,6 +32,74 @@ struct DeveloperPortalService {
             }
         }
     }
+    func createSigningBundle(
+        bundleIdentifier: String,
+        appName: String,
+        p12Password: String,
+        presentingViewController: UIViewController?
+    ) async throws -> SigningBundle {
+        let (team, certificate, session) = try await authenticateForSigning(
+            presentingViewController: presentingViewController
+        )
+
+        let appIDs = try await ALTAppleAPI.shared.fetchAppIDs(for: team, session: session)
+        let appID: ALTAppID
+        if let existing = appIDs.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
+            appID = existing
+        } else {
+            appID = try await ALTAppleAPI.shared.addAppID(
+                withName: appName,
+                bundleIdentifier: bundleIdentifier,
+                team: team,
+                session: session
+            )
+        }
+
+        let profile = try await ALTAppleAPI.shared.fetchProvisioningProfile(
+            for: appID,
+            deviceType: [.iPhone, .iPad],
+            team: team,
+            session: session
+        )
+
+        guard let p12Data = certificate.encryptedP12Data(password: p12Password) else {
+            throw NSError(
+                domain: "SignForge",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "The password-protected p12 could not be created."]
+            )
+        }
+
+        return SigningBundle(team: team, certificate: certificate, profile: profile, p12Data: p12Data)
+    }
+
+    private func authenticateForSigning(
+        presentingViewController: UIViewController?
+    ) async throws -> (ALTTeam, ALTCertificate, ALTAppleAPISession) {
+        try await withCheckedThrowingContinuation { continuation in
+            AppManager.shared.authenticate(
+                presentingViewController: presentingViewController,
+                skipDeviceRegistration: false,
+                skipCertificateProvisioning: false
+            ) { result in
+                switch result {
+                case .success(let (team, certificate, session)):
+                    guard let certificate else {
+                        continuation.resume(throwing: NSError(
+                            domain: "SignForge",
+                            code: 2,
+                            userInfo: [NSLocalizedDescriptionKey: "Apple did not return a signing certificate."]
+                        ))
+                        return
+                    }
+                    continuation.resume(returning: (team, certificate, session))
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     
     func fetchCertificates(team: ALTTeam, session: ALTAppleAPISession) async throws -> [ALTCertificate] {
         try await withCheckedThrowingContinuation { continuation in

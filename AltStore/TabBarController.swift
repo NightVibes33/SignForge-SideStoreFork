@@ -9,6 +9,7 @@
 import UIKit
 import SwiftUI
 import AltStoreCore
+import AltSign
 
 extension TabBarController
 {
@@ -247,17 +248,223 @@ private struct SignForgeVaultView: View
 
 private struct SignForgeProfilesView: View
 {
+    @StateObject private var model = SignForgeProvisioningModel()
+
     var body: some View {
-        List {
-            Section("Profile Checks") {
-                SignForgeCapabilityRow(symbol: "person.crop.rectangle.stack", title: "Developer profile intake", detail: "Reads .mobileprovision metadata and prepares device eligibility checks.")
-                SignForgeCapabilityRow(symbol: "checkmark.seal", title: "Entitlement review", detail: "Surfaces profile name, app identifier, team, and supported entitlements before signing.")
-                SignForgeCapabilityRow(symbol: "iphone.and.arrow.forward", title: "Device install path", detail: "Keeps SideStore minimuxer and provisioning-profile install support in the fork.")
+        ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 12) {
+                    Image(systemName: "person.badge.key.fill")
+                        .font(.system(size: 42, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 82, height: 82)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+
+                    Text("Apple Developer")
+                        .font(.title2.bold())
+                    Text("Sign in once. SignForge creates the certificate, provisioning profile, and encrypted p12 automatically.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 12)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Export password", systemImage: "lock.fill")
+                        .font(.headline)
+                    SecureField("Choose a password", text: $model.password)
+                        .textContentType(.newPassword)
+                        .padding(12)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Text("This password encrypts the generated .p12. SignForge never sends it to Apple.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+
+                SwiftUI.Button {
+                    model.connectAndGenerate()
+                } label: {
+                    HStack {
+                        if model.isWorking {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "apple.logo")
+                        }
+                        Text(model.isWorking ? model.progressText : "Sign in and generate")
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .foregroundColor(.white)
+                    .background(model.canStart ? Color.accentColor : Color.secondary)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .disabled(!model.canStart)
+
+                if let result = model.result {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Signing identity ready", systemImage: "checkmark.seal.fill")
+                            .font(.headline)
+                            .foregroundColor(.green)
+                        SignForgeResultLine(label: "Team", value: result.teamName)
+                        SignForgeResultLine(label: "Bundle ID", value: result.bundleIdentifier)
+                        SignForgeResultLine(label: "Profile", value: result.profileName)
+                        SignForgeResultLine(label: "Expires", value: result.expiration.formatted(date: .abbreviated, time: .omitted))
+
+                        SwiftUI.Button {
+                            model.shareGeneratedFiles()
+                        } label: {
+                            Label("Export p12 and mobileprovision", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(16)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                if let error = model.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundColor(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Color.red.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
             }
+            .padding(20)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Profiles")
     }
 }
+
+private struct SignForgeProvisioningResult {
+    let teamName: String
+    let bundleIdentifier: String
+    let profileName: String
+    let expiration: Date
+    let p12URL: URL
+    let profileURL: URL
+}
+
+@MainActor
+private final class SignForgeProvisioningModel: ObservableObject {
+    @Published var password = ""
+    @Published var isWorking = false
+    @Published var progressText = "Connecting..."
+    @Published var errorMessage: String?
+    @Published var result: SignForgeProvisioningResult?
+
+    var canStart: Bool { !isWorking && !password.isEmpty }
+
+    func connectAndGenerate() {
+        guard canStart else { return }
+        isWorking = true
+        errorMessage = nil
+        result = nil
+        progressText = "Connecting..."
+
+        Task {
+            do {
+                let bundleID = Bundle.main.bundleIdentifier ?? "com.signforge.generated"
+                let presenter = Self.topViewController()
+                progressText = "Waiting for Apple..."
+                let bundle = try await DeveloperPortalService.shared.createSigningBundle(
+                    bundleIdentifier: bundleID,
+                    appName: "SignForge",
+                    p12Password: password,
+                    presentingViewController: presenter
+                )
+
+                progressText = "Preparing exports..."
+                let exportDirectory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("SignForge-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
+                let p12URL = exportDirectory.appendingPathComponent("SignForge-\(bundle.team.identifier).p12")
+                let profileURL = exportDirectory.appendingPathComponent("SignForge.mobileprovision")
+                try bundle.p12Data.write(to: p12URL, options: .atomic)
+                try bundle.profile.data.write(to: profileURL, options: .atomic)
+
+                result = SignForgeProvisioningResult(
+                    teamName: bundle.team.name,
+                    bundleIdentifier: bundle.profile.bundleIdentifier,
+                    profileName: bundle.profile.name,
+                    expiration: bundle.profile.expirationDate,
+                    p12URL: p12URL,
+                    profileURL: profileURL
+                )
+                isWorking = false
+                shareGeneratedFiles()
+            } catch {
+                errorMessage = error.localizedDescription
+                isWorking = false
+            }
+        }
+    }
+
+    func shareGeneratedFiles() {
+        guard let result, let presenter = Self.topViewController() else { return }
+        let activity = UIActivityViewController(
+            activityItems: [result.p12URL, result.profileURL],
+            applicationActivities: nil
+        )
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 0,
+                height: 0
+            )
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(activity, animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let root = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .rootViewController
+        return topViewController(from: root)
+    }
+
+    private static func topViewController(from viewController: UIViewController?) -> UIViewController? {
+        if let presented = viewController?.presentedViewController {
+            return topViewController(from: presented)
+        }
+        if let navigation = viewController as? UINavigationController {
+            return topViewController(from: navigation.visibleViewController)
+        }
+        if let tab = viewController as? UITabBarController {
+            return topViewController(from: tab.selectedViewController)
+        }
+        return viewController
+    }
+}
+
+private struct SignForgeResultLine: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+                .foregroundColor(.secondary)
+            Spacer(minLength: 16)
+            Text(value)
+                .fontWeight(.medium)
+                .multilineTextAlignment(.trailing)
+        }
+        .font(.subheadline)
+    }
+}
+
 
 private struct SignForgeSignerView: View
 {
