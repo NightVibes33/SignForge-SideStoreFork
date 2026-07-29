@@ -372,12 +372,6 @@ private extension DatabaseManager
             {
                 guard let localApp = ALTApplication(fileURL: Bundle.main.bundleURL) else { return }
 
-                #if !targetEnvironment(simulator)
-                guard localApp.provisioningProfile != nil else {
-                    completionHandler(.failure(ALTError(.invalidApp)))
-                    return
-                }
-                #endif
 
                 let altStoreSource: Source
 

@@ -154,14 +154,12 @@ public class InstalledApp: BaseEntity, InstalledAppProtocol
         self.refreshedDate = Date()
         self.installedDate = Date()
         
-        #if targetEnvironment(simulator)
-        self.expirationDate = self.refreshedDate.addingTimeInterval(60 * 60 * 24 * 7)
-        #else
-        guard let expirationDate = resignedApp.provisioningProfile?.expirationDate else {
-            throw ALTError.invalidApp(reason: "The app is missing a valid provisioning profile.")
+        if let expirationDate = resignedApp.provisioningProfile?.expirationDate {
+            self.expirationDate = expirationDate
+        } else {
+            // Unsigned and permanently installed builds do not contain an embedded profile.
+            self.expirationDate = .distantFuture
         }
-        self.expirationDate = expirationDate
-        #endif
         
         // In practice this update() is redundant because we always call update() again after init from callers,
         // but better to have an init that is guaranteed to successfully initialize an object

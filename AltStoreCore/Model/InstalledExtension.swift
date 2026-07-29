@@ -41,14 +41,11 @@ public class InstalledExtension: BaseEntity, InstalledAppProtocol
         self.refreshedDate = Date()
         self.installedDate = Date()
         
-        #if targetEnvironment(simulator)
-        self.expirationDate = self.refreshedDate.addingTimeInterval(60 * 60 * 24 * 7)
-        #else
-        guard let expirationDate = resignedAppExtension.provisioningProfile?.expirationDate else {
-            throw ALTError.invalidApp(reason: "The app extension is missing a valid provisioning profile.")
+        if let expirationDate = resignedAppExtension.provisioningProfile?.expirationDate {
+            self.expirationDate = expirationDate
+        } else {
+            self.expirationDate = .distantFuture
         }
-        self.expirationDate = expirationDate
-        #endif
         
         self.update(resignedAppExtension: resignedAppExtension)
     }
