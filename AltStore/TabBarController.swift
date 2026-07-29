@@ -179,7 +179,7 @@ private struct SignForgeSignerView: View
 
                 SwiftUI.Button { model.signAndInstall() } label: {
                     Label(model.isWorking ? "Signing..." : "Sign and install", systemImage: "signature")
-                        .fontWeight(.semibold)
+                        .font(.headline)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
                 }
