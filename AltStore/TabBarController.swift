@@ -159,7 +159,7 @@ private struct SignForgeSignerView: View
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             ProgressView()
-                            Text(model.statusText).fontWeight(.semibold)
+                        .font(.headline)
                         }
                         ProgressView(value: model.fractionCompleted)
                     }
