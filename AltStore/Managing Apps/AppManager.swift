@@ -724,7 +724,7 @@ extension AppManager
         return group
     }
 
-    func installIPA(at ipaURL: URL, context: AuthenticatedOperationContext = AuthenticatedOperationContext(), progressHandler: ((Progress) -> Void)? = nil) async throws -> InstalledApp
+    func installIPA(at ipaURL: URL, presentingViewController: UIViewController? = nil, context: AuthenticatedOperationContext = AuthenticatedOperationContext(), progressHandler: ((Progress) -> Void)? = nil) async throws -> InstalledApp
     {
         guard ipaURL.pathExtension.lowercased() == "ipa" else { throw OperationError.invalidApp }
 
@@ -738,7 +738,7 @@ extension AppManager
         guard let application = ALTApplication(fileURL: unzippedApplicationURL) else { throw OperationError.invalidApp }
 
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstalledApp, Error>) in
-            let group = self.install(application, presentingViewController: nil, context: context) { result in
+            let group = self.install(application, presentingViewController: presentingViewController, context: context) { result in
                 continuation.resume(with: result)
             }
 
