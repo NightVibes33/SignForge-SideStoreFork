@@ -11,5 +11,12 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Inventory all first-party sources and parse every Swift file
+        run: python3 scripts/tests/core_reliability/sweep.py --parse-swift --manifest "$RUNNER_TEMP/first-party-files.txt"
+      - name: Save coverage manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-party-source-inventory
+          path: ${{ runner.temp }}/first-party-files.txt
       - name: Exercise production helpers and inspect call sites
         run: python3 scripts/tests/core_reliability/test_core.py

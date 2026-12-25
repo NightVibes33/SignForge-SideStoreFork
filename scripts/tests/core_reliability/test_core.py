@@ -13,6 +13,10 @@ def read(path):
 def enum(path, name):
     source = read(path)
     return source[source.index('enum ' + name + ' {'):].strip()
+def declaration(path, kind, name):
+    source = read(path)
+    return source[source.index(kind + ' ' + name + ' {'):].strip()
+
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
@@ -33,6 +37,14 @@ def wiring():
     z=read('SideStore/Core/Storage/CacheManager.swift')
     require('newBackgroundContext()' in z and '$0.resignedBundleIdentifier' in z and 'BackupDirectoryPolicy.isOrphan' in z, 'reported cache size uses the same backup retention identity')
     require('url.absoluteString' not in read('SideStore/DeepLinks/URLHandler.swift') and 'tokenParts' not in a and 'download started: ' not in d, 'router, push registration and download-start diagnostics omit raw tokens and URLs')
+    legacy=read('AltStore/Core/Model/StoreApp.swift')
+    require('container.decode(Int64.self, forKey: .size)' in legacy and 'container.decode(Int32.self, forKey: .size)' not in legacy, 'legacy fallback decoder does not truncate package size at 2 GiB')
+    fetch=read(S+'FetchSourceOperation.swift')
+    require('let dates = SideStoreSourceDates()' in fetch and 'dates.parse(text)' in fetch, 'feed and news source dates use the fractional/time-zone aware parser')
+    r=read(P+'RefreshAppOperation.swift')
+    batch=read(S+'InjectBatchProfilesOperation.swift')
+    require('RefreshDates(profiles: profiles, targetID: self.context.targetBundleIdentifier' in r and 'dates.apply(to: installedApp)' in r and 'profiles.values.first!' not in r and 'batch.dates.apply(to: installedApp)' in batch, 'both refresh routes update the correct parent and extension expiry metadata')
+    require('try await BatchRefreshCleanup.run {' in batch and '} restore: {' in batch and 'turnOnDataIfNeeded()' in batch, 'batch failure and cancellation share the same awaited cellular-restoration boundary')
     n=read(S+'ScheduleExpirationWarningNotificationOperation.swift')
     require('withIdentifiers: allIdentifiers' not in n and 'if let firstSchedulingError { throw firstSchedulingError }' in n and 'guard let db = installedApp.managedObjectContext' in n, 'reminder scheduler does not clear every future alert before replacement, or swallow scheduling failure')
     require('try ExportedIPACopy.publish(' in read(P+'ExportResignedIpaOperation.swift') and 'try CompletedBackup.publish(' in read('SideBackup/BackupEngine.swift'), 'staged publication is wired into exports and backups')
@@ -44,6 +56,24 @@ import FoundationNetworking
 #endif
 
 // Only framework boundary doubles: never touch actual Bonjour, UIKit or network permissions.
+final class ALTProvisioningProfile {
+    let creationDate: Date
+    let expirationDate: Date
+    init(_ epoch: Double) {
+        creationDate = Date(timeIntervalSince1970: epoch)
+        expirationDate = Date(timeIntervalSince1970: epoch + 70)
+    }
+}
+final class AuditExtension {
+    let bundleIdentifier: String
+    var refreshedDate = Date.distantPast, expirationDate = Date.distantPast
+    init(_ id: String) { bundleIdentifier = id }
+}
+final class InstalledApp {
+    var refreshedDate = Date.distantPast, expirationDate = Date.distantPast
+    let appExtensions: [AuditExtension]
+    init(_ extensions: [AuditExtension]) { appExtensions = extensions }
+}
 protocol AuditServiceDelegate: AnyObject {}
 final class AuditService: NSObject, @unchecked Sendable {
     nonisolated(unsafe) static var publications: [AuditService] = []
@@ -109,6 +139,37 @@ CHECKS = """
             precondition(result == Data([byte]))
         }
         print("PASS backup first publication, subsequent replacement and cache retention")
+        let dates = SideStoreSourceDates()
+        let fixed=dates.parse("2023-01-01T00:00:00Z")!
+        precondition(dates.parse("2023-01-01") == fixed)
+        precondition(dates.parse("2023-01-01T02:00:00+02:00") == fixed)
+        let fractions=dates.parse("2023-01-01T00:00:00.125Z")!
+        precondition(abs(fractions.timeIntervalSince(fixed) - 0.125) < 0.001)
+        precondition(dates.parse("not a date") == nil)
+        print("PASS source timestamp preserves UTC offsets and fractional seconds, legacy dates and invalid text")
+        let main=ALTProvisioningProfile(10), extensionProfile=ALTProvisioningProfile(20)
+        let profiles=["custom.app.widget":extensionProfile,"custom.app":main]
+        let snap=RefreshDates(profiles:profiles,targetID:"custom.app",originalID:"original.app")!
+        precondition(RefreshDates(profiles:[:],targetID:"missing",originalID:"app") == nil)
+        let ext=AuditExtension("original.app.widget"), absent=AuditExtension("unrelated.app")
+        let app=InstalledApp([ext,absent])
+        snap.apply(to:app)
+        precondition(app.expirationDate==main.expirationDate && app.refreshedDate==main.creationDate)
+        precondition(ext.expirationDate==extensionProfile.expirationDate && absent.expirationDate == .distantPast)
+        print("PASS main versus extension expiry metadata for custom IDs and missing main record (model doubles)")
+        enum Expected: Error { case failed }
+        var sequence:[String]=[]
+        await BatchRefreshCleanup.run { sequence.append("work") } restore: { sequence.append("restore") }
+        do {
+            try await BatchRefreshCleanup.run { sequence.append("fail"); throw Expected.failed } restore: { sequence.append("restore") }
+            fatalError("lost batch failure")
+        } catch Expected.failed {}
+        do {
+            try await BatchRefreshCleanup.run { throw CancellationError() } restore: { sequence.append("cancel-restore") }
+            fatalError("lost batch cancellation")
+        } catch is CancellationError {}
+        precondition(sequence == ["work","restore","fail","restore","cancel-restore"])
+        print("PASS cellular restoration is awaited once on success, error, and cancellation")
         let probe = LocalNetworkPermissionChecker.shared
         let first=Task { await probe.checkPermission() }
         await waitFor { probe.auditWaiters == 1 }
@@ -137,7 +198,7 @@ def swift_tests():
     probe=probe.replace('@preconcurrency import UIKit','').replace('NetServiceDelegate','AuditServiceDelegate').replace('NetService','AuditService').replace('UIApplication','AuditApplication')
     # Expose only waiter count for deterministic scheduling. All logic is the shipping implementation.
     probe=probe.replace('    private var timer:', '    var auditWaiters: Int { waiters.count }\n    private var timer:')
-    inputs=[MOCKS,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),probe,CHECKS]
+    inputs=[MOCKS,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),probe,CHECKS]
     with tempfile.TemporaryDirectory() as temp:
         src=pathlib.Path(temp)/'Audit.swift'; binary=pathlib.Path(temp)/'audit'
         src.write_text('\n'.join(inputs))

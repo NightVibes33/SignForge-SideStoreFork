@@ -78,3 +78,22 @@
 - `AltStore/Core/Model/InstalledApp.swift`
 - `.github/workflows/nightly.yml`
 - `.github/workflows/signforge-verify.yml`
+
+## Second pass: independent whole-tree census and cross-feature contracts
+
+All **412** tracked first-party Swift/ObjC/header files under AltStore (162), AltWidget (17), Shared (16), SideBackup (7), and SideStore (210) were loaded for the second-pass census. Of these 409 are Swift. An automated reader inspected every first-party file for continuation/completion usage, HTTP response handling, storage deletion/replacement, Core Data queue/save usage and timers/cancellation. Candidate matches (not bugs) were found in 26, 23, 10, 28, 57 and 18 files respectively; sets overlap. File inventory/parse can be reproduced with `python3 scripts/tests/core_reliability/sweep.py --parse-swift --manifest first-party-files.txt`. Per-file syntax checks do not resolve cross-target types and do not replace an Xcode build. Coverage excludes dependency internals, historical overlays, generated files and running device services. No exhaustive correctness claim.
+
+Additional traced and fixed:
+- **Mobile data restoration on failure:** the batch refresh path previously called its restoration shortcut only after the last successful operation. A thrown install, save or cancellation could leave it skipped. Cleanup now runs once and is awaited before the original error is returned. This does not change how profiles are issued, verified or installed.
+- **Widgets/expiration/refresh consistency:** the main app's profile has an explicit key (the effective target ID) in both producer paths. Picking a dictionary's first value could show an extension’s date; the cellular batch path only wrote certificate status and never updated app dates. Both paths now apply the same dates to the app and matching extensions after a successful installation, including custom bundle-ID mapping. No credentials/profiles are added to diagnostics.
+- **Older source format:** flattened packages over 2 GiB failed to decode despite the current and legacy persistence fields both supporting 64-bit sizes. The flattened decoder uses the same signed 64-bit type as the current versioned format.
+- **Feed/news timestamp precision:** fractional-second ISO timestamps were not parsed as a fractional timestamp. The decoder now supports fractional timezone-bearing timestamps, retains both older formats and uses immutable formatter configurations per decoding pass.
+
+## Still requires physical or service-level testing
+
+- On-device background execution and system privacy prompts; repeated install/update/deactivate cycles with real network interruption, storage pressure, and removal of an app during refresh.
+- Confirm cellular shortcut restoration on an actual phone when a real install/save fails; confirm the dates shown for an app and its extensions on a device with valid profiles. The automated tests only inject ordinary errors and synthetic metadata, not profiles or credentials.
+- Core Data upgrades from each historical model using copies of real stores; entitlement-specific app-group and device backup/restore behavior; tvOS and widget timelines in their actual processes.
+- Complete unsigned app compilation and installed bundle/extension identity checks are integrated separately. No generated test credential or physical-device claim is implied.
+
+The full machine-readable source inventory is produced by the audit workflow; the paths listed above identify deeper manual tracing and should not be read as the boundaries of the census.
