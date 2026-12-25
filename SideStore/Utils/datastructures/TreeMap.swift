@@ -274,9 +274,14 @@ public class TreeMap<Key: Comparable, Value>: Sequence {
             y = minimum(z.right!)
             let yOriginalColor = y.color
             x = y.right
+            // A nil replacement has no parent pointer. Preserve the parent of
+            // the vacated successor slot before transplant(z, y) moves y.
+            let replacementParent: Node?
             if y.parent === z {
-                if x != nil { x!.parent = y }
+                replacementParent = y
+                x?.parent = y
             } else {
+                replacementParent = y.parent
                 transplant(y, y.right)
                 y.right = z.right
                 y.right?.parent = y
@@ -286,7 +291,7 @@ public class TreeMap<Key: Comparable, Value>: Sequence {
             y.left?.parent = y
             y.color = z.color
             if yOriginalColor == .black {
-                fixAfterDeletion(x, parent: y.parent)
+                fixAfterDeletion(x, parent: replacementParent)
             }
             return
         }
