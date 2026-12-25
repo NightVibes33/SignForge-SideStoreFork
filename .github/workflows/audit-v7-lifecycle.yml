@@ -1,0 +1,19 @@
+name: V7 source cancellation and shared probe regressions
+on:
+  push:
+    branches: [audit/v7-lifecycle-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse shipping Swift
+        run: swiftc -frontend -parse SideStore/Core/Bonjour/LocalNetworkPermissionChecker.swift SideStore/Core/Operations/StandaloneOperations/FetchSourceOperation.swift
+      - name: Run native regressions, including local HTTP and cancellation
+        run: python3 scripts/tests/core_reliability/test_core.py

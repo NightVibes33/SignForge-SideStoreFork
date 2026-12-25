@@ -18,7 +18,7 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
     private var source: Source?
     
     private let session: URLSession
-    private weak var dataTask: URLSessionDataTask?
+    private let transfer = SourceFetchTransfer()
 
     
     
@@ -40,10 +40,18 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
     override func cancel() {
         super.cancel()
         
-        self.dataTask?.cancel()
+        self.transfer.cancel()
     }
     
     override func execute(parentProgress: Progress?) async throws -> Source {
+        try await withTaskCancellationHandler {
+            try await executeFetch(parentProgress: parentProgress)
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    private func executeFetch(parentProgress: Progress?) async throws -> Source {
         let startTime = CFAbsoluteTimeGetCurrent()
         debugLog("[FetchSourceOperation] execute() started")
         defer {
@@ -66,14 +74,17 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
         request.cachePolicy = .reloadIgnoringLocalCacheData     // don't use local caching
         request.timeoutInterval = AppConstants.Sources.fetchTimeout
 
-        let (data, response) = try await self.fetchSourceData(with: request)
+        let (data, response) = try await self.transfer.data(for: request, using: session)
+        try self.transfer.checkCancellation()
         try SideStoreHTTPStatus.validate(response)
         
         let childContext = DatabaseManager.shared.persistentContainer.newBackgroundContext(parent: dbContext)
         childContext.mergePolicy = NSOverwriteMergePolicy
         
         let identifier = try await childContext.perform {
+            try self.transfer.checkCancellation()
             let identifier = try self.performDecodeAndSave(data: data, response: response, childContext: childContext)
+            try self.transfer.checkCancellation()
             try childContext.save()
             return identifier
         }
@@ -87,22 +98,6 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
         }
         self.setProgress(100)
         return fetchedSource
-    }
-    
-    private func fetchSourceData(with request: URLRequest) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            let dataTask = self.session.dataTask(with: request) { (data, response, error) in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if let data = data, let response = response {
-                    continuation.resume(returning: (data, response))
-                } else {
-                    continuation.resume(throwing: OperationError.invalidResponse(reason: "\(URLError(.badServerResponse).localizedDescription): Server returned no data or response."))
-                }
-            }
-            dataTask.resume()
-            self.dataTask = dataTask
-        }
     }
     
     private func verifyExistingSource(_ sourceObjectID: NSManagedObjectID) throws {
@@ -267,5 +262,59 @@ struct SideStoreSourceDates {
 
     func parse(_ string: String) -> Date? {
         return fractional.date(from: string) ?? timestamp.date(from: string) ?? dateOnly.date(from: string)
+    }
+}
+
+/// One transfer per operation. Registration and cancellation share a lock, so a cancel
+/// that beats registration starts no request. Completion belongs to URLSession.
+final class SourceFetchTransfer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var task: URLSessionDataTask?
+
+    func checkCancellation() throws {
+        if lock.withLock({ cancelled }) { throw CancellationError() }
+    }
+
+    func cancel() {
+        let active: URLSessionDataTask? = lock.withLock {
+            guard !cancelled else { return nil }
+            cancelled = true
+            return task
+        }
+        active?.cancel()
+    }
+
+    func data(for request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
+        defer { lock.withLock { task = nil } }
+        do {
+            let result: (Data, URLResponse) = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let started = lock.withLock {
+                        guard !cancelled else { return false }
+                        let requestTask = session.dataTask(with: request) { data, response, error in
+                            if let error {
+                                continuation.resume(throwing: error)
+                            } else if let data, let response {
+                                continuation.resume(returning: (data, response))
+                            } else {
+                                continuation.resume(throwing: URLError(.badServerResponse))
+                            }
+                        }
+                        task = requestTask
+                        requestTask.resume()
+                        return true
+                    }
+                    if !started { continuation.resume(throwing: CancellationError()) }
+                }
+            } onCancel: {
+                self.cancel()
+            }
+            try checkCancellation()
+            return result
+        } catch {
+            try checkCancellation()
+            throw error
+        }
     }
 }
