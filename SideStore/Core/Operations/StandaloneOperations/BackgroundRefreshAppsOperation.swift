@@ -35,11 +35,14 @@ private let ReceivedApplicationState: @convention(c) (CFNotificationCenter?, Uns
 final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationContext, [String: Result<InstalledApp, Error>]>, @unchecked Sendable {
     let installedApps: [InstalledApp]
     
-    var presentsFinishedNotification: Bool = true
+    private let state = BackgroundRefreshState()
+    var presentsFinishedNotification: Bool {
+        get { state.presentsFinishedNotification }
+        set { state.presentsFinishedNotification = newValue }
+    }
     var ignoresServerNotFoundError: Bool = true
     
     private let refreshIdentifier: String = UUID().uuidString
-    private var runningApplications: Set<String> = []
     
     init(installedApps: [InstalledApp], context: OperationContext) throws {
         self.installedApps = installedApps
@@ -53,49 +56,42 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
             debugLog("[BackgroundRefreshAppsOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
-        try await super.executePreconditionCheck(parentProgress: parentProgress)
-        self.setProgress(10)
-        
         let dbContext = self.context.dbBackgroundContext
-        
-        guard !self.installedApps.isEmpty else {
-            let error = OperationError.noInstalledApps
-            self.scheduleFinishedRefreshingNotification(for: .failure(error), delay: 0)
-            throw error
-        }
 
-        if UserDefaults.standard.enableEMPforWireguard {
-            try await startEMProxy()
-        }
-        
-        defer {
-            dbContext.perform {
-                self.stopListeningForRunningApps()
-            }
-        }
-        
         do {
-            if #available(iOS 17, *) {
-                // TODO: iOS 17 and above have a new JIT implementation that is completely broken in SideStore :(
+            try await super.executePreconditionCheck(parentProgress: parentProgress)
+            self.setProgress(10)
+
+            guard !self.installedApps.isEmpty else { throw OperationError.noInstalledApps }
+
+            if UserDefaults.standard.enableEMPforWireguard {
+                try await startEMProxy()
             }
 
-            await dbContext.perform {
-                self.startListeningForRunningApps()
+            // Read registrations from their own context, then filter the app references
+            // on that same queue. Darwin callback threads only use the lock-protected set.
+            let registeredIDs = await dbContext.perform {
+                self.installedApps.map(\.bundleIdentifier)
             }
+            self.startListeningForRunningApps(registeredIDs)
+            defer { self.stopListeningForRunningApps(registeredIDs) }
 
-            // Wait for 1 second (1 now, 1 later in FindServerOperation) to:
-            // a) give us time to discover AltServers
-            // b) give other processes a chance to respond to requestAppState notification
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            // Allow running app notifications to arrive before checking the snapshot.
+            try await Task.sleep(nanoseconds: 1_000_000_000)
 
+            let running = state.runningApplications
             let filteredApps = await dbContext.perform {
-                return self.installedApps.filter { !self.runningApplications.contains($0.bundleIdentifier) }
+                self.installedApps.filter { !running.contains($0.bundleIdentifier) }
             }
 
-            if !self.runningApplications.isEmpty {
-                self.verboseLog("[BackgroundRefreshAppsOperation] Skipping refreshing running apps: \(self.runningApplications)")
+            if !running.isEmpty {
+                self.verboseLog("[BackgroundRefreshAppsOperation] Skipping refreshing running apps: \(running.count)")
             }
-
+            guard !filteredApps.isEmpty else {
+                self.setProgress(100)
+                self.scheduleFinishedRefreshingNotification(for: .success([:]), delay: 0)
+                return [:]
+            }
             let results = try await self.refresh(filteredApps)
             self.scheduleFinishedRefreshingNotification(for: .success(results), delay: 0)
             return results
@@ -107,16 +103,20 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
 
     private func refresh(_ apps: [InstalledApp]) async throws -> [String: Result<InstalledApp, Error>] {
         return try await withCheckedThrowingContinuation { continuation in
-            let group = AppManager.shared.refresh(apps, presentingViewController: nil)
-            group.beginInstallationHandler = { [weak self] (installedApp) in
-                guard let self = self else { return }
-                guard installedApp.bundleIdentifier == StoreApp.altstoreAppID else { return }
+            // Install the callback BEFORE the refresh starts. Fast setup failures and
+            // empty selections can complete before AppManager.refresh returns.
+            let group = RefreshGroup(dbContext: self.context.dbBackgroundContext)
+            group.beginInstallationHandler = { [weak self, weak group] (installedApp) in
+                guard let self = self, let group = group else { return }
+                guard let context = installedApp.managedObjectContext else { return }
+                let bundleID = context.performAndWait { installedApp.bundleIdentifier }
+                guard bundleID == StoreApp.altstoreAppID else { return }
                 
                 if let error = group.context.error {
                     self.scheduleFinishedRefreshingNotification(for: .failure(error))
                 } else {
                     var results = group.results
-                    results[installedApp.bundleIdentifier] = .success(installedApp)
+                    results[bundleID] = .success(installedApp)
                     self.scheduleFinishedRefreshingNotification(for: .success(results))
                 }
             }
@@ -124,28 +124,29 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
                 self.setProgress(100)
                 continuation.resume(returning: results)
             }
+            _ = AppManager.shared.refresh(apps, presentingViewController: nil, group: group)
         }
     }
     
-    private func startListeningForRunningApps() {
+    private func startListeningForRunningApps(_ bundleIDs: [String]) {
         let notificationCenter = CFNotificationCenterGetDarwinNotifyCenter()
         let observer = Unmanaged.passUnretained(self).toOpaque()
         
-        for installedApp in self.installedApps {
-            let appIsRunningNotification = CFNotificationName.appIsRunning(for: installedApp.bundleIdentifier)
+        for bundleID in bundleIDs {
+            let appIsRunningNotification = CFNotificationName.appIsRunning(for: bundleID)
             CFNotificationCenterAddObserver(notificationCenter, observer, ReceivedApplicationState, appIsRunningNotification.rawValue, nil, .deliverImmediately)
             
-            let requestAppStateNotification = CFNotificationName.requestAppState(for: installedApp.bundleIdentifier)
+            let requestAppStateNotification = CFNotificationName.requestAppState(for: bundleID)
             CFNotificationCenterPostNotification(notificationCenter, requestAppStateNotification, nil, nil, true)
         }
     }
     
-    private func stopListeningForRunningApps() {
+    private func stopListeningForRunningApps(_ bundleIDs: [String]) {
         let notificationCenter = CFNotificationCenterGetDarwinNotifyCenter()
         let observer = Unmanaged.passUnretained(self).toOpaque()
         
-        for installedApp in self.installedApps {
-            let appIsRunningNotification = CFNotificationName.appIsRunning(for: installedApp.bundleIdentifier)
+        for bundleID in bundleIDs {
+            let appIsRunningNotification = CFNotificationName.appIsRunning(for: bundleID)
             CFNotificationCenterRemoveObserver(notificationCenter, observer, appIsRunningNotification, nil)
         }
     }
@@ -154,7 +155,7 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
         let baseName = String(CFNotificationName.appIsRunning.rawValue)
         
         let appID = String(notification.rawValue).replacingOccurrences(of: baseName + ".", with: "")
-        self.runningApplications.insert(appID)
+        state.recordRunning(appID)
     }
     
     private func scheduleFinishedRefreshingNotification(for result: Result<[String: Result<InstalledApp, Error>], Error>, delay: TimeInterval = 5) {
@@ -176,7 +177,7 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
                 }
                 
                 content.title = NSLocalizedString("Refreshed Apps", comment: "")
-                content.body = NSLocalizedString("All apps have been refreshed.", comment: "")
+                content.body = NSLocalizedString("App refresh finished.", comment: "")
             } catch let opError as OperationError {
                 switch opError {
                 case .noConnection, .noVPN, .noInstalledApps:
@@ -224,27 +225,61 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
             scheduleFinishedRefreshingNotification()
         }        
         
-        // Perform synchronously to ensure app doesn't quit before we've finishing saving to disk.
-        let dbContext = self.context.dbBackgroundContext
-        let childContext = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
-        childContext.parent = dbContext
-        childContext.performAndWait {
-            self.saveRefreshAttempt(result: result, in: childContext)
-        }
-        dbContext.performAndWait {
-            do { try dbContext.save() }
-            catch { debugLog("Failed to save parent context for refresh attempt. \(error.localizedDescription)") }
+        // Save the refresh attempt independently of the install pipeline's pending mutations.
+        // The same identifier can be recorded before self-install and again on completion.
+        let historyContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        historyContext.performAndWait {
+            self.saveRefreshAttempt(result: result, in: historyContext)
         }
     }
-    
+
     private func saveRefreshAttempt(result: Result<[String: Result<InstalledApp, Error>], Error>, in context: NSManagedObjectContext) {
-        _ = RefreshAttempt(identifier: self.refreshIdentifier, result: result, context: context)
-        
-        do { try context.save() }
-        catch { debugLog("Failed to save refresh attempt. \(error.localizedDescription)") }
+        do {
+            let request = RefreshAttempt.fetchRequest()
+            request.predicate = NSPredicate(format: "%K == %@", #keyPath(RefreshAttempt.identifier), refreshIdentifier)
+            request.fetchLimit = 1
+
+            if let attempt = try context.fetch(request).first {
+                attempt.date = Date()
+                do {
+                    let results = try result.get()
+                    for appResult in results.values { _ = try appResult.get() }
+                    attempt.isSuccess = true
+                    attempt.errorDescription = nil
+                } catch {
+                    attempt.isSuccess = false
+                    attempt.errorDescription = error.localizedDescription
+                }
+            } else {
+                _ = RefreshAttempt(identifier: refreshIdentifier, result: result, context: context)
+            }
+
+            try context.save()
+        } catch {
+            debugLog("Failed to save refresh attempt. \(error.localizedDescription)")
+        }
     }
     
     private func cancelFinishedRefreshingNotification() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [self.refreshIdentifier])
+    }
+}
+
+// MARK: - BackgroundRefreshState
+// Accessed by the refresh worker, AppIntents/Shortcuts handoff and Darwin callback threads.
+final class BackgroundRefreshState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var shouldPresent = true
+    private var running: Set<String> = []
+
+    var presentsFinishedNotification: Bool {
+        get { lock.withLock { shouldPresent } }
+        set { lock.withLock { shouldPresent = newValue } }
+    }
+
+    var runningApplications: Set<String> { lock.withLock { running } }
+
+    func recordRunning(_ bundleIdentifier: String) {
+        lock.withLock { _ = running.insert(bundleIdentifier) }
     }
 }

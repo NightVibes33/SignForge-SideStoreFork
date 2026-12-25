@@ -18,3 +18,16 @@ Base: `f994b610fafe57f2fda7185679236a3ef2b3fa8a`. This is one reliability pass, 
 Run `python3 audit-tests/extensions-settings/run.py` with Swift and Foundation installed. It compiles the production timeout policy, callback bridge, legacy Siri state handling against fake services, localized format initializer, relevance policy, publication order, snapshot codec/publication (stub image and reload service), and real widget log rotation against a temporary directory. It also checks source wiring and parses platform-specific files. These are synthetic/host tests, not end-to-end Apple-platform tests.
 
 On a real phone or TV: run Shortcuts with an unavailable service and an intentionally slow refresh; verify the completion dialog/notification matches reality. Change app activation and expiry without changing the icon, compare the widget with My Apps, corrupt only a test fixture snapshot and relaunch. Check timeline calls, voice output, background reentry and TV focus/action on hardware. No accounts, app group provisioning, signing, entitlements, pairing, or released artifacts were changed.
+
+## V4 post-merge follow-up
+
+Base: `f9fa03404e043d80d25807e4a18336de2c5d333f`
+
+| Interaction | Evidence and fix |
+| --- | --- |
+| AppIntent, SiriKit and background fetch selection | All three formerly selected managed objects in one context, then AppManager created another context whose queue read those objects. Selection now transfers permanent object IDs; a destination queue resolves each ID or fails explicitly. |
+| Background refresh start / notifications | Notification preference used to be assigned from a detached task after the caller could change it. Configure it before scheduling work. Running-app callback and notification state use a lock; capture registered identifiers on the correct context. Install both refresh group callbacks before launching the pipeline, eliminating fast-error races. Use a locked snapshot when reading grouped results from other tasks. |
+| Refresh history and outcome | Keep history separate from the installation transaction. Update the same attempt ID instead of inserting a second matching unique row after self-install. Route setup failures through the existing notification/error mapping. A selection entirely skipped because its apps are running completes without claiming they all refreshed. |
+| Remaining handoffs | PipelineRunner save-failure/result and cellular batch-final widget/notification ordering findings sent to the core/database audit lanes. Rechecked merged widget publisher, date policy, locale fallback and preference diagnostics; no corruption in V4 merge was found. |
+
+The regression script exercises its earlier suite, the real lock-protected running-app state under simulated concurrent callbacks, and the production background-start method (extracted unchanged) against real in-memory Core Data. Device operations remain stubs; tests also check wiring. Actual refresh on a phone, concurrent app-state notifications, notification delivery and after-self-install history retention still require device validation. No device access, signing, entitlements, pairing, or Apple-service behavior changed.

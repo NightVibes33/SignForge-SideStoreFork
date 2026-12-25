@@ -436,9 +436,9 @@ extension AppDelegate
         
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
         context.perform {
-            let installedApps = InstalledApp.fetchAppsForBackgroundRefresh(in: context)
+            let installedAppIDs = InstalledApp.fetchAppsForBackgroundRefresh(in: context).map(\.objectID)
             do {
-                _ = try AppManager.shared.backgroundRefresh(installedApps, completionHandler: refreshAppsCompletionHandler)
+                _ = try AppManager.shared.backgroundRefresh(installedAppIDs, completionHandler: refreshAppsCompletionHandler)
             } catch {
                 refreshAppsCompletionHandler(.failure(error))
             }

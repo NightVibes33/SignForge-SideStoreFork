@@ -527,7 +527,9 @@ final class AppManager: ObservableObject, @unchecked Sendable
                  dbContext: NSManagedObjectContext? = nil,
                  group: RefreshGroup? = nil) -> RefreshGroup
     {
-        debugLog("[AppManager] refresh() called for apps: \(installedApps.map { $0.bundleIdentifier })")
+        let operations = installedApps.map { AppOperation.refresh($0) }
+        let bundleIDs = operations.map(\.bundleIdentifier)
+        debugLog("[AppManager] refresh() called for apps: \(bundleIDs)")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
         
         let actualGroup: RefreshGroup
@@ -540,10 +542,10 @@ final class AppManager: ObservableObject, @unchecked Sendable
         
         actualGroup.activeTask = Task.detached {
             do {
-                try await self.pipelineRunner.perform(installedApps.map { .refresh($0) }, handler: pipelineHandler, group: actualGroup)
+                try await self.pipelineRunner.perform(operations, handler: pipelineHandler, group: actualGroup)
             } catch {
                 actualGroup.error = error
-                let results = Dictionary(uniqueKeysWithValues: installedApps.map { ($0.bundleIdentifier, Result<InstalledApp, Error>.failure(error)) })
+                let results = Dictionary(uniqueKeysWithValues: Set(bundleIDs).map { ($0, Result<InstalledApp, Error>.failure(error)) })
                 actualGroup.completionHandler?(results)
             }
         }
@@ -656,17 +658,26 @@ final class AppManager: ObservableObject, @unchecked Sendable
     }
 
     @discardableResult
-    func backgroundRefresh(_ installedApps: [InstalledApp],
+    func backgroundRefresh(_ installedAppIDs: [NSManagedObjectID],
                            presentsNotifications: Bool = false,
                            completionHandler: @escaping (Result<[String: Result<InstalledApp, Error>], Error>) -> Void) throws -> BackgroundRefreshAppsOperation
     {
         let dbBackgroundContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        // Callers transfer permanent object IDs, never a managed object from another queue.
+        let installedApps = try dbBackgroundContext.performAndWait {
+            try installedAppIDs.map { objectID -> InstalledApp in
+                guard !objectID.isTemporaryID,
+                      let app = try dbBackgroundContext.existingObject(with: objectID) as? InstalledApp else {
+                    throw OperationError.invalidParameters("The selected app no longer exists.")
+                }
+                return app
+            }
+        }
         let context = StandaloneOperationContext(steps: .backgroundRefreshApps, dbBackgroundContext: dbBackgroundContext)
         let backgroundRefreshAppsOperation = try BackgroundRefreshAppsOperation(installedApps: installedApps, context: context)
+        backgroundRefreshAppsOperation.presentsFinishedNotification = presentsNotifications
         Task.detached {
             do {
-                backgroundRefreshAppsOperation.presentsFinishedNotification = presentsNotifications
-                
                 let result = try await backgroundRefreshAppsOperation.execute()
                 completionHandler(.success(result))
             } catch {
