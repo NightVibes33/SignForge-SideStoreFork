@@ -60,6 +60,23 @@ def wiring():
             'try await self.coordinator.coordinateDeleting(intent, queue: self.coordinatorQueue) { url in' in delete and
             'try accessor(request.intent.url)' in c.split('self.coordinate(with: [intent], queue: queue) { error in', 1)[1],
             'cache and backup mutation run in the file-coordinator accessor itself')
+    pipeline=read('SideStore/Core/Operations/PipelineRunner.swift')
+    ordinary=pipeline.split('func performOperation(for',1)[1].split('private func publishCommittedOperation',1)[0]
+    publication=pipeline.split('private func publishCommittedOperation',1)[1].split('private func recordFailure',1)[0]
+    queued=pipeline.split('let pending = group.sharedContext.pendingProfiles',1)[1].split('func performOperation(for',1)[0]
+    require('try await PipelineCommitBoundary.persistThenPublish' in ordinary and
+            'try dbContext.save()' in ordinary and 'group.set(.success' not in ordinary and
+            'await self.publishCommittedOperation' in ordinary,
+            'ordinary app success is published only beyond a completed database save')
+    require('group.sharedContext.pendingProfiles[operationID] != nil' in ordinary and
+            'completionState.record(bundleID)' in queued and 'completionState.contains(bundleID)' in queued and
+            'recordFailure(error, operation: operation, group: group)' in queued and
+            'try Task.checkCancellation()' in batch and
+            batch.index('try dbContext.save()') < batch.index('self.onAppCompleted?'),
+            'queued app success requires its own batch acknowledgement after committed dates, and missing acknowledgements fail')
+    require('newBackgroundContext()' in publication and 'PipelineCommitBoundary.bestEffort' in publication and
+            'self.logger.log' in publication,
+            'post-commit widget snapshot uses saved state and expiration warning failures are diagnostic only')
     n=read(S+'ScheduleExpirationWarningNotificationOperation.swift')
     require('withIdentifiers: allIdentifiers' not in n and 'if let firstSchedulingError { throw firstSchedulingError }' in n and 'guard let db = installedApp.managedObjectContext' in n, 'reminder scheduler does not clear every future alert before replacement, or swallow scheduling failure')
     require('try ExportedIPACopy.publish(' in read(P+'ExportResignedIpaOperation.swift') and 'try CompletedBackup.publish(' in read('SideBackup/BackupEngine.swift'), 'staged publication is wired into exports and backups')
@@ -228,6 +245,33 @@ CHECKS = """
         precondition(baseline.hasNewVersion(app:"fresh",version:"1.0",build:nil))
         precondition(!baseline.isNewNews(source:"first",id:"item") && baseline.isNewNews(source:"second",id:"item"))
         print("PASS previously known build, build-only update, absent build, new app and per-source news IDs")
+        var commitEvents:[String]=[]
+        do {
+            try await PipelineCommitBoundary.persistThenPublish {
+                commitEvents.append("save-failure")
+                throw Expected.failed
+            } publish: {
+                commitEvents.append("unexpected-success")
+            }
+            fatalError("save failure was swallowed")
+        } catch Expected.failed {}
+        await PipelineCommitBoundary.persistThenPublish {
+            commitEvents.append("save-success")
+        } publish: {
+            commitEvents.append("publish-success")
+        }
+        await PipelineCommitBoundary.bestEffort {
+            throw Expected.failed
+        } report: { _ in
+            commitEvents.append("warning-error")
+        }
+        precondition(commitEvents == ["save-failure","save-success","publish-success","warning-error"])
+        let batchAck=PipelineBatchCompletions()
+        precondition(!batchAck.contains("first"))
+        batchAck.record("first")
+        batchAck.record("first")
+        precondition(batchAck.contains("first") && !batchAck.contains("later-failed"))
+        print("PASS failed local write cannot publish success; warning failure does not undo commit; batch acknowledgements distinguish completed items")
         let probe = LocalNetworkPermissionChecker.shared
         let first=Task { await probe.checkPermission() }
         await waitFor { probe.auditWaiters == 1 }
@@ -262,7 +306,8 @@ def swift_tests():
     import_stage=region('SideStore/DeepLinks/FileImportHandler.swift','enum IPAImportStaging','/// Owned URLs')
     temp_policy=region(S+'ClearAppCacheOperation.swift','enum TemporaryCachePolicy','// MARK: - End temporary cleanup policy')
     coord='#if canImport(Darwin)\n'+region(S+'ClearAppCacheOperation.swift','extension NSFileCoordinator {','// MARK: - End coordinated file mutation')+'\n#endif'
-    inputs=[MOCKS,import_stage,temp_policy,coord,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),declaration('AltStore/AppDelegate.swift','struct','BackgroundCatalogBaseline: Sendable'),probe,CHECKS]
+    pipeline_helpers=region('SideStore/Core/Operations/PipelineRunner.swift','enum PipelineCommitBoundary','// MARK: - End pipeline completion boundary')
+    inputs=[MOCKS,pipeline_helpers,import_stage,temp_policy,coord,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),declaration('AltStore/AppDelegate.swift','struct','BackgroundCatalogBaseline: Sendable'),probe,CHECKS]
     with tempfile.TemporaryDirectory() as temp:
         src=pathlib.Path(temp)/'Audit.swift'; binary=pathlib.Path(temp)/'audit'
         src.write_text('\n'.join(inputs))

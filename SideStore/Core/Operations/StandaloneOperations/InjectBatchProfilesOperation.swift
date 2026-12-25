@@ -43,21 +43,26 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
         await CellularRefreshManager.shared.turnOffDataIfNeeded()
         try await BatchRefreshCleanup.run {
             for batch in self.batches {
+                try Task.checkCancellation()
+                guard let installedApp = batch.app, let dbContext = installedApp.managedObjectContext else {
+                    throw OperationError.invalidParameters("Could not find the installed record for the queued app.")
+                }
                 debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
                 for profileData in batch.profiles {
                     try await installProvisioningProfiles(profileData)
                 }
 
-                if let installedApp = batch.app, let dbContext = installedApp.managedObjectContext {
-                    debugLog("[InjectBatchProfilesOperation] Updating database record for \(batch.bundleID)...")
-                    try await dbContext.perform {
-                        batch.dates.apply(to: installedApp)
-                        if let certStatus = batch.certStatus {
-                            installedApp.certificateStatus = certStatus
-                        }
-                        if dbContext.hasChanges {
-                            try dbContext.save()
-                        }
+                debugLog("[InjectBatchProfilesOperation] Updating database record for \(batch.bundleID)...")
+                try await dbContext.perform {
+                    guard !installedApp.isDeleted else {
+                        throw OperationError.invalidParameters("The installed record was removed during refresh.")
+                    }
+                    batch.dates.apply(to: installedApp)
+                    if let certStatus = batch.certStatus {
+                        installedApp.certificateStatus = certStatus
+                    }
+                    if dbContext.hasChanges {
+                        try dbContext.save()
                     }
                 }
 
