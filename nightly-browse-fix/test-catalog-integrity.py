@@ -74,6 +74,21 @@ assert "batch.record(result, for: url)" in add and "record(.failure(error))" in 
 batch_start = add.index("private struct RecommendedSourceResults<Value> {")
 batch_end = add.index("\n}", batch_start) + len("\n}")
 batch_source = add[batch_start:batch_end].replace("private struct", "struct", 1)
+row_start = add.index("private struct SourceButtonRequest<ID: Hashable> {")
+row_end = add.index("\n}", row_start) + len("\n}")
+row_source = add[row_start:row_end].replace("private struct", "struct", 1)
+row_config = method(add, "    func configure(_ cell: AddSourceBannerCell")
+row_request = method(add, "    func updateButtonIcon(")
+row_cell = add[add.index("private final class AddSourceBannerCell:"):]
+assert "register(AddSourceBannerCell.self" in add
+assert add.count("let cell = cell as! AddSourceBannerCell") == 2
+assert "cell.represent(source)" in row_config and "cell.statusRequest.represents(ObjectIdentifier(source))" in row_config
+assert row_config.index("cell.bannerView.button.isEnabled = false") < row_config.index("self.updateButtonIcon(")
+assert "guard let token = cell.statusRequest.begin(for: representedID)" in row_request
+assert "cell.statusTask?.cancel()" in row_request and "guard !Task.isCancelled" in row_request
+assert row_request.index("await source.isAdded()") < row_request.index("cell.statusRequest.owns(token, for: representedID)") < row_request.index("cell.bannerView.button.setImage(")
+assert "statusRequest.clear()" in row_cell and "statusTask?.cancel()" in row_cell
+assert "resetStatus()" in method(row_cell, "    override func prepareForReuse(")
 
 normalizer = method(browse, "    static func normalizedText(")
 assert "guard let text else { return nil }" in method(browse, "    static func predicate(for text:")
@@ -89,6 +104,34 @@ for controller in (browse, featured):
 fixture = r'''
 import Foundation
 
+// INSERT SOURCE BUTTON
+let sourceA = NSObject(), sourceB = NSObject()
+let sourceAID = ObjectIdentifier(sourceA), sourceBID = ObjectIdentifier(sourceB)
+var request = SourceButtonRequest<ObjectIdentifier>()
+var published = [String]()
+func appendIfCurrent(_ token: UUID, _ id: ObjectIdentifier, _ state: String) {
+    if request.owns(token, for: id) { published.append(state) }
+}
+request.represent(sourceAID)
+let oldA = request.begin(for: sourceAID)!
+request.represent(sourceBID)
+let newB = request.begin(for: sourceBID)!
+appendIfCurrent(oldA, sourceAID, "STALE first source")
+appendIfCurrent(newB, sourceBID, "B check")
+precondition(published == ["B check"])
+precondition(!request.represents(sourceAID) && request.begin(for: sourceAID) == nil)
+let repeatedB = request.begin(for: sourceBID)!
+appendIfCurrent(newB, sourceBID, "STALE previous request")
+appendIfCurrent(repeatedB, sourceBID, "B plus")
+request.clear()
+appendIfCurrent(repeatedB, sourceBID, "STALE reuse")
+precondition(request.begin(for: sourceBID) == nil)
+request.represent(sourceAID)
+let freshA = request.begin(for: sourceAID)!
+appendIfCurrent(oldA, sourceAID, "STALE same source")
+appendIfCurrent(freshA, sourceAID, "A plus")
+precondition(published == ["B check", "B plus", "A plus"])
+print("PASS: represented-source status ownership across old-row and old-generation completions, reuse and return.")
 // INSERT RECOMMENDED BATCH
 enum FeedError: Error { case offline, invalid }
 let urlA = URL(string: "https://a.invalid")!, urlB = URL(string: "https://b.invalid")!
@@ -177,7 +220,7 @@ precondition(Menu.normalizedCategoryKeys([], key: "c").isEmpty)
 print("PASS: real scroll cursor: duplicate triggers, interrupted append, failure/retry, empty deleted page, end, filter reset.")
 print("PASS: actual source membership body, \(count) apps, \(reads) identifier reads; order, duplicate identities, stale inverse clearing, nil vs empty; actual category normalizer for missing/unknown/duplicate keys.")
 '''
-fixture = fixture.replace("// INSERT RECOMMENDED BATCH", batch_source).replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor).replace("// INSERT TEXT", normalizer)
+fixture = fixture.replace("// INSERT SOURCE BUTTON", row_source).replace("// INSERT RECOMMENDED BATCH", batch_source).replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor).replace("// INSERT TEXT", normalizer)
 with tempfile.TemporaryDirectory() as directory:
     file = pathlib.Path(directory) / "main.swift"
     file.write_text(fixture)

@@ -83,7 +83,7 @@ class AddSourceViewController: UICollectionViewController
         let layout = self.makeLayout()
         self.collectionView.collectionViewLayout = layout
         
-        self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
+        self.collectionView.register(AddSourceBannerCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         self.collectionView.register(AddSourceTextFieldCell.self, forCellWithReuseIdentifier: ReuseID.textFieldCell.rawValue)
         
         self.collectionView.register(UICollectionViewListCell.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: UICollectionView.elementKindSectionHeader)
@@ -237,7 +237,7 @@ private extension AddSourceViewController
         dataSource.cellConfigurationHandler = { [weak self] cell, source, indexPath in
             guard let self else { return }
             
-            let cell = cell as! AppBannerCollectionViewCell
+            let cell = cell as! AddSourceBannerCell
             self.configure(cell, with: source)
         }
         dataSource.prefetchHandler = { (source, indexPath) in
@@ -264,7 +264,7 @@ private extension AddSourceViewController
         dataSource.cellConfigurationHandler = { [weak self] cell, source, indexPath in
             guard let self else { return }
             
-            let cell = cell as! AppBannerCollectionViewCell
+            let cell = cell as! AddSourceBannerCell
             self.configure(cell, with: source)
         }
         dataSource.prefetchHandler = { (source, indexPath) in
@@ -563,8 +563,9 @@ private extension AddSourceViewController
 
 private extension AddSourceViewController
 {
-    func configure(_ cell: AppBannerCollectionViewCell, with source: Source)
+    func configure(_ cell: AddSourceBannerCell, with source: Source)
     {
+        cell.represent(source)
         cell.bannerView.style = .source
         cell.layoutMargins.top = 5
         cell.layoutMargins.bottom = 5
@@ -577,8 +578,9 @@ private extension AddSourceViewController
         cell.bannerView.iconImageView.image = nil
         cell.bannerView.iconImageView.isIndicatingActivity = true
         
-        let config = UIImage.SymbolConfiguration(scale: .medium)
         cell.bannerView.button.setTitle(nil, for: .normal)
+        cell.bannerView.button.setImage(nil, for: .normal)
+        cell.bannerView.button.isEnabled = false
         cell.bannerView.button.imageView?.contentMode = .scaleAspectFit
         cell.bannerView.button.contentHorizontalAlignment = .fill // Fill entire button with imageView
         cell.bannerView.button.contentVerticalAlignment = .fill
@@ -589,50 +591,50 @@ private extension AddSourceViewController
         // mark the button with label (useful for accessibility and for UITests)
         cell.bannerView.button.accessibilityIdentifier = "add"
         
-        func setButtonIcon()
-        {
-            Task(priority: .userInitiated) { [weak cell] in
-                guard let cell else { return }
-                
-                var isSourceAlreadyPersisted = false
-                do
-                {
-                    isSourceAlreadyPersisted = try await source.isAdded()
-                }
-                catch
-                {
-                    debugLog("Failed to determine if source is added. \(error)")
-                }
-                    
-                // use the plus icon by default
-                var buttonIcon = UIImage(systemName: "plus.circle.fill", withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal)
-                
-                // if the source is already added/staged for adding, use the checkmark icon
-                let isStagedForAdd = self.stagedForAdd[source] == true
-                if isStagedForAdd || isSourceAlreadyPersisted
-                {
-                    buttonIcon = UIImage(systemName: "checkmark.circle.fill", withConfiguration: config)?
-                                    .withTintColor(isSourceAlreadyPersisted ? .green : .white, renderingMode: .alwaysOriginal)
-                }
-                cell.bannerView.button.setImage(buttonIcon, for: .normal)
-                cell.bannerView.button.isEnabled = !isSourceAlreadyPersisted
-            }
-        }
-        
-        // set the icon
-        setButtonIcon()
-        
-        let action = UIAction(identifier: .addSource) { [weak self] _ in
-            guard let self else { return }
-            
-            self.stagedForAdd[source, default: false].toggle()
+        self.updateButtonIcon(for: source, in: cell)
 
-            // update the button icon
-            setButtonIcon()
+        let action = UIAction(identifier: .addSource) { [weak self, weak cell, weak source] _ in
+            guard let self, let cell, let source,
+                  cell.statusRequest.represents(ObjectIdentifier(source)),
+                  cell.bannerView.button.isEnabled,
+                  !source.isDeleted, source.managedObjectContext != nil else { return }
+
+            self.stagedForAdd[source, default: false].toggle()
+            self.updateButtonIcon(for: source, in: cell)
         }
         cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
     }
-    
+
+    func updateButtonIcon(for source: Source, in cell: AddSourceBannerCell)
+    {
+        let representedID = ObjectIdentifier(source)
+        guard let token = cell.statusRequest.begin(for: representedID) else { return }
+        cell.statusTask?.cancel()
+        cell.bannerView.button.isEnabled = false
+        cell.statusTask = Task(priority: .userInitiated) { @MainActor [weak self, weak cell] in
+            var isSourceAlreadyPersisted = false
+            do {
+                isSourceAlreadyPersisted = try await source.isAdded()
+            } catch is CancellationError {
+                return
+            } catch {
+                debugLog("Failed to determine if source is added. \(error)")
+            }
+
+            // A reusable cell or its status request may have changed while awaiting the database.
+            guard !Task.isCancelled, let self, let cell,
+                  cell.statusRequest.owns(token, for: representedID) else { return }
+            cell.statusTask = nil
+            let config = UIImage.SymbolConfiguration(scale: .medium)
+            let isStaged = self.stagedForAdd[source] == true
+            let symbol = (isStaged || isSourceAlreadyPersisted) ? "checkmark.circle.fill" : "plus.circle.fill"
+            let tint: UIColor = isSourceAlreadyPersisted ? .green : .white
+            let icon = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(tint, renderingMode: .alwaysOriginal)
+            cell.bannerView.button.setImage(icon, for: .normal)
+            cell.bannerView.button.isEnabled = !isSourceAlreadyPersisted
+        }
+    }
+
     func configure(_ footerView: PlaceholderCollectionReusableView, with sourcePreviewResults: [SourcePreviewResult?])
     {
         guard self.viewModel.isShowingPreviewStatus else {
@@ -923,4 +925,58 @@ private struct RecommendedSourceResults<Value> {
         if ordered.isEmpty, let firstError { return .failure(firstError) }
         return .success(ordered)
     }
+}
+
+// Each request is bound to both the represented model instance and this status
+// generation, not the row's position (which can be reused after any await).
+private struct SourceButtonRequest<ID: Hashable> {
+    private var representedID: ID?
+    private var token: UUID?
+
+    mutating func represent(_ id: ID) {
+        representedID = id
+        token = nil
+    }
+
+    func represents(_ id: ID) -> Bool { representedID == id }
+
+    mutating func begin(for id: ID) -> UUID? {
+        guard represents(id) else { return nil }
+        let request = UUID()
+        token = request
+        return request
+    }
+
+    func owns(_ request: UUID, for id: ID) -> Bool {
+        represents(id) && token == request
+    }
+
+    mutating func clear() {
+        representedID = nil
+        token = nil
+    }
+}
+
+private final class AddSourceBannerCell: AppBannerCollectionViewCell {
+    var statusRequest = SourceButtonRequest<ObjectIdentifier>()
+    var statusTask: Task<Void, Never>?
+
+    func represent(_ source: Source) {
+        resetStatus()
+        statusRequest.represent(ObjectIdentifier(source))
+    }
+
+    private func resetStatus() {
+        statusTask?.cancel()
+        statusTask = nil
+        statusRequest.clear()
+        bannerView.button.removeAction(identifiedBy: .addSource, for: .primaryActionTriggered)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        resetStatus()
+    }
+
+    deinit { statusTask?.cancel() }
 }
