@@ -50,11 +50,11 @@ final class PipelineRunner: Sendable
                                 completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> RefreshGroup
     {
         let group = RefreshGroup(dbContext: dbContext)
-        group.completionHandler = { (results) in
+        group.completionHandler = { [weak group] (results) in
             do
             {
                 guard let result = results.values.first else {
-                    throw group.error ?? OperationError.unknownResult
+                    throw group?.error ?? OperationError.unknownResult
                 }
                 let installedApp = try result.get()
                 completionHandler(.success(installedApp))
@@ -106,12 +106,17 @@ final class PipelineRunner: Sendable
         let operations = operations.filter { progress.progress(for: $0) == nil || progress.progress(for: $0)?.isCancelled == true }
         guard !operations.isEmpty else { throw OperationError.cancelled }
         
-        let backgroundTaskID = await MainActor.run {
-            var taskID = UIBackgroundTaskIdentifier.invalid
-            taskID = UIApplication.shared.beginBackgroundTask(withName: "com.altstore.AppManager.perform") {
-                UIApplication.shared.endBackgroundTask(taskID)
+        let backgroundLease = PipelineBackgroundLease<UIBackgroundTaskIdentifier>()
+        await MainActor.run {
+            let taskID = UIApplication.shared.beginBackgroundTask(withName: "com.altstore.AppManager.perform") {
+                if let expired = backgroundLease.takeForEnding(), expired != .invalid {
+                    UIApplication.shared.endBackgroundTask(expired)
+                }
             }
-            return taskID
+            // Handle expiration even if delivered before identifier registration.
+            if let expired = backgroundLease.register(taskID), expired != .invalid {
+                UIApplication.shared.endBackgroundTask(expired)
+            }
         }
         
         // Disable the idleTimeout
@@ -137,7 +142,7 @@ final class PipelineRunner: Sendable
                 if UIApplication.shared.isIdleTimerDisabled && !context.isActivelyManagingAnyApp {
                     UIApplication.shared.isIdleTimerDisabled = false
                 }
-                if backgroundTaskID != .invalid {
+                if let backgroundTaskID = backgroundLease.takeForEnding(), backgroundTaskID != .invalid {
                     UIApplication.shared.endBackgroundTask(backgroundTaskID)
                 }
             }
@@ -438,5 +443,29 @@ final class PipelineBatchCompletions: @unchecked Sendable {
     private var acknowledged: Set<String> = []
     func record(_ id: String) { lock.withLock { _ = acknowledged.insert(id) } }
     func contains(_ id: String) -> Bool { lock.withLock { acknowledged.contains(id) } }
+}
+/// The expiration callback and normal completion share one ownership claim.
+/// UIKit is called by the owner *after* this lock is released.
+final class PipelineBackgroundLease<ID: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identifier: ID?
+    private var ended = false
+
+    func register(_ id: ID) -> ID? {
+        lock.withLock {
+            if ended { return id }
+            identifier = id
+            return nil
+        }
+    }
+
+    func takeForEnding() -> ID? {
+        lock.withLock {
+            guard !ended else { return nil }
+            ended = true
+            defer { identifier = nil }
+            return identifier
+        }
+    }
 }
 // MARK: - End pipeline completion boundary
