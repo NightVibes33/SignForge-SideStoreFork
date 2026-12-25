@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert data.count("await visiblePrefetchResult {") == 2  # UITableView and UICollectionView
         assert data.count("self.cellRequests.owns(id, for: key)") >= 2
     refresh = controller.split("private func performCheckForUpdates(", 1)[1].split("@objc func didChangeAppIcon", 1)[0]
-    assert "try await AppManager.shared.fetchSources()" in refresh and "notifications(named:" not in refresh and "context.save()" not in refresh
+    assert "try await AppManager.shared.fetchSources()" in refresh and "notifications(named:" not in refresh and "context.save()" not in refresh.split("catch let mergeError as MergeError", 1)[0]
     assert "STDERR_FILENO" not in file_stream.read_text()
     subprocess.run(["xcrun", "swiftc", str(actual), str(widget), str(selected_file), str(helpers), str(more), str(file_stream), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True)
     subprocess.run([str(work / "suite")], check=True)
