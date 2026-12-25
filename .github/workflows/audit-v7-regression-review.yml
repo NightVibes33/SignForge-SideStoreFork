@@ -1,0 +1,30 @@
+name: V7 test safety and archive verification
+on:
+  push:
+    branches: [audit/v7-regression-review]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/test_ui_reset_guard.py
+      - run: swiftc -frontend -parse SideStore/Tests/UITests/UITests.swift
+      - run: python3 scripts/ci/test_nightly_payload.py
+      # One-time baseline check for this audit: do not copy the pinned download to
+      # future build workflows; verify *their freshly built* SideStore.ipa instead.
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17878603120'
+          run-id: '51856707348'
+          github-token: ${{ github.token }}
+          path: prior
+          merge-multiple: true
+      - name: Check V6's originally delivered IPA, without installing it
+        run: python3 scripts/ci/check_nightly_payload.py prior/SideStore.ipa --commit 40108a15b2ce21b40fb4fedcd7b5d3c5ab06c5b8 --run-number 1

@@ -7,6 +7,7 @@ import argparse
 import io
 import plistlib
 import re
+import struct
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -24,13 +25,68 @@ def inspect_archive(z, label):
     require(len(files) == len(set(files)), label + ": duplicate archive member")
     require(z.testzip() is None, label + ": damaged member")
 
+
+def device_executable(z, path):
+    """Read only the architecture and platform load commands; not a launch/signature test."""
+    total = z.getinfo(path).file_size
+    with z.open(path) as f:
+        def at(offset, length):
+            require(0 <= offset <= total and 0 <= length <= total - offset,
+                    path + ": executable data outside member")
+            f.seek(offset)
+            data = f.read(length)
+            require(len(data) == length, path + ": truncated executable")
+            return data
+
+        magic = at(0, 4)
+        slices = [(0, total)]
+        if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+            wide = magic[-1] == 0xbf
+            count, = struct.unpack(">I", at(4, 4))
+            require(0 < count <= 64, path + ": invalid universal slice count")
+            entry_size = 32 if wide else 20
+            table = at(8, entry_size * count)
+            slices = []
+            for i in range(count):
+                row = table[i * entry_size:(i + 1) * entry_size]
+                cpu, _, off, size = struct.unpack_from(">IIQQ" if wide else ">IIII", row)
+                require(off >= 8 + len(table) and 0 < size <= total - off, path + ": invalid universal slice")
+                if cpu == 0x0100000c:  # CPU_TYPE_ARM64
+                    slices.append((off, size))
+            require(slices, path + ": no arm64 slice")
+        for offset, size in slices:
+            require(size >= 32, path + ": truncated Mach-O header")
+            hdr = struct.unpack("<8I", at(offset, 32))
+            require(hdr[0] == 0xfeedfacf and hdr[1] == 0x0100000c and hdr[3] == 2,
+                    path + ": expected arm64 MH_EXECUTE")
+            ncmds, nbytes = hdr[4:6]
+            require(0 < ncmds <= nbytes // 8 and nbytes <= min(size - 32, 8 << 20),
+                    path + ": invalid Mach-O command table")
+            cmds = at(offset + 32, nbytes)
+            pos, platforms = 0, []
+            for _ in range(ncmds):
+                require(pos + 8 <= nbytes, path + ": truncated load command")
+                cmd, length = struct.unpack_from("<II", cmds, pos)
+                require(length >= 8 and length % 8 == 0 and length <= nbytes - pos,
+                        path + ": invalid load command length")
+                if cmd == 0x32:  # LC_BUILD_VERSION
+                    require(length >= 24, path + ": short build version")
+                    platforms.append(struct.unpack_from("<I", cmds, pos + 8)[0])
+                elif cmd in (0x24, 0x25, 0x2f, 0x30):  # legacy LC_VERSION_MIN_*
+                    require(length >= 16, path + ": short minimum version")
+                    platforms.append(2 if cmd == 0x25 else -1)
+                pos += length
+            require(pos == nbytes and platforms == [2], path + ": expected an iOS device platform")
+
 def bundle(z, prefix, identity, executable, package_type):
     meta = plistlib.loads(z.read(prefix + "Info.plist"))
     require(meta.get("CFBundleIdentifier") == identity, prefix + ": wrong bundle ID")
     require(meta.get("CFBundlePackageType") == package_type, prefix + ": wrong package type")
     require(meta.get("CFBundleExecutable") == executable, prefix + ": wrong declared executable")
-    require(z.getinfo(prefix + executable).file_size > 0, prefix + ": empty executable")
-    require("iPhoneOS" in meta.get("CFBundleSupportedPlatforms", []), prefix + ": not an iPhoneOS bundle")
+    device_executable(z, prefix + executable)
+    require(isinstance(meta.get("CFBundleVersion"), str) and meta["CFBundleVersion"].strip(),
+            prefix + ": missing build version")
+    require(isinstance(meta.get("CFBundleSupportedPlatforms"), list) and "iPhoneOS" in meta["CFBundleSupportedPlatforms"], prefix + ": not an iPhoneOS bundle")
     return meta
 
 def verify(path, expected_commit, run_number):
