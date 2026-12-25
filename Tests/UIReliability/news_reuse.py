@@ -144,3 +144,68 @@ with tempfile.TemporaryDirectory() as d:
     swift.write_text(harness)
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(swift), "-o", str(executable)], check=True, timeout=45)
     subprocess.run([str(executable)], check=True, timeout=30)
+
+# Use the production delete routine with two real SQLite contexts, not mocked row offsets.
+error_log = read("AltStore/Settings/Error Log/ErrorLogViewController.swift")
+swipe = error_log.split("trailingSwipeActionsConfigurationForRowAt", 1)[1].split("let configuration = UISwipeActionsConfiguration", 1)[0]
+assert swipe.index("item(at: indexPath).objectID") < swipe.index("UIContextualAction(")
+assert "indexPath" not in swipe.split("UIContextualAction(", 1)[1]
+assert "try ErrorLogDeletion.delete(errorID, in: context)" in swipe
+deleter = error_log[error_log.index("private enum ErrorLogDeletion"):error_log.index("// MARK: - End ErrorLogDeletion")]
+sqlite = """
+import Foundation
+import CoreData
+""" + deleter + """
+@main struct Runner {
+    static func main() throws {
+        let model = NSManagedObjectModel()
+        let entity = NSEntityDescription()
+        entity.name = "Entry"; entity.managedObjectClassName = "NSManagedObject"
+        let sequence = NSAttributeDescription()
+        sequence.name = "sequence"; sequence.attributeType = .integer64AttributeType
+        entity.properties = [sequence]; model.entities = [entity]
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let url = URL(fileURLWithPath: CommandLine.arguments[1])
+        _ = try coordinator.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil, at: url, options: nil)
+        func context() -> NSManagedObjectContext {
+            let ctx = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+            ctx.persistentStoreCoordinator = coordinator
+            return ctx
+        }
+        let view = context()
+        func insert(_ n: Int) throws -> NSManagedObjectID {
+            let row = NSEntityDescription.insertNewObject(forEntityName: "Entry", into: view)
+            row.setValue(n, forKey: "sequence")
+            try view.save()
+            return row.objectID
+        }
+        func ordered(_ ctx: NSManagedObjectContext) throws -> [NSManagedObjectID] {
+            let request = NSFetchRequest<NSManagedObject>(entityName: "Entry")
+            request.sortDescriptors = [NSSortDescriptor(key: "sequence", ascending: false)]
+            return try ctx.fetch(request).map { $0.objectID }
+        }
+        let selected = try insert(10)
+        let shown = try ordered(view)
+        precondition(shown[0] == selected)
+        let incoming = try insert(20)
+        let shifted = try ordered(view)
+        precondition(shifted[0] == incoming && shifted[1] == selected)
+        try ErrorLogDeletion.delete(selected, in: context())
+        let remaining = try ordered(context())
+        precondition(remaining == [incoming])
+        do {
+            try ErrorLogDeletion.delete(selected, in: context())
+            fatalError("missing selection was reported as a successful delete")
+        } catch {}
+        let afterFailure = try ordered(context())
+        precondition(afterFailure == [incoming])
+        print("PASS: News-adjacent Error Log swipe retains selected identity across inserted row, missing selection leaves surviving row intact")
+    }
+}
+"""
+with tempfile.TemporaryDirectory() as d:
+    swift = Path(d) / "SwipeDelete.swift"
+    exe = Path(d) / "sqlite-suite"
+    swift.write_text(sqlite)
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(swift), "-o", str(exe)], check=True, timeout=45)
+    subprocess.run([str(exe), str(Path(d) / "log.sqlite")], check=True, timeout=30)
