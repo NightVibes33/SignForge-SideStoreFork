@@ -9,6 +9,8 @@ private extension Color {
 
 struct BackupAndRestoreView: View {
     @State private var showingImportFilePicker = false
+    @State private var pickedImportURL: URL?
+    @State private var pendingImportURL: URL?
     @State private var importedData: Data? = nil
     @State private var showingImportPasswordAlert = false
     @State private var importFilePassword = ""
@@ -91,19 +93,31 @@ struct BackupAndRestoreView: View {
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
-        .sheet(isPresented: $showingImportFilePicker) {
+        .sheet(isPresented: $showingImportFilePicker, onDismiss: {
+            // Wait until Files is gone before presenting the next alert.
+            pendingImportURL = pickedImportURL
+            pickedImportURL = nil
+        }) {
             DocumentPickerView(contentTypes: [UTType(filenameExtension: "sideconf") ?? .data]) { url in
-                guard let url = url else { return }
-                do {
-                    _ = url.startAccessingSecurityScopedResource()
-                    defer { url.stopAccessingSecurityScopedResource() }
-                    let data = try Data(contentsOf: url)
-                    self.importedData = data
-                    self.importFilePassword = ""
-                    self.showingImportPasswordAlert = true
-                } catch {
-                    showAlert(title: "Import Error", message: error.localizedDescription)
-                }
+                pickedImportURL = url
+                showingImportFilePicker = false
+            }
+        }
+        .task(id: pendingImportURL) {
+            guard let url = pendingImportURL else { return }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try SelectedImportFile.data(at: url)
+                }.value
+                guard !Task.isCancelled, pendingImportURL == url else { return }
+                importedData = data
+                importFilePassword = ""
+                pendingImportURL = nil
+                showingImportPasswordAlert = true
+            } catch {
+                guard !Task.isCancelled, pendingImportURL == url else { return }
+                pendingImportURL = nil
+                showAlert(title: "Import Error", message: error.localizedDescription)
             }
         }
         .alert("Decrypt Backup", isPresented: $showingImportPasswordAlert) {

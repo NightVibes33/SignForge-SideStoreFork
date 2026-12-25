@@ -10,7 +10,7 @@
 
 // MARK: - Screenshot retry ownership (Foundation only)
 @MainActor
-final class ScreenshotRetryWorker {
+final class ReusableArtworkRequest {
     private var task: Task<Void, Never>?
     func cancel() { task?.cancel(); task = nil }
     @discardableResult
@@ -48,7 +48,7 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
 {
     let imageView: UIImageView
     let reloadImageView: UIImageView
-    private let retryWorker = ScreenshotRetryWorker()
+    private let retryWorker = ReusableArtworkRequest()
     private var retryLoad: (@MainActor () async throws -> UIImage)?
 
     func configureRetry(load: @escaping @MainActor () async throws -> UIImage) {

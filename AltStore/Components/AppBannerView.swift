@@ -58,6 +58,8 @@ class AppBannerView: NibView
     
     var style: Style = .app
     
+    private let sourceIconRequest = ReusableArtworkRequest()
+    private var representedSourceIconURL: URL?
     private var originalTintColor: UIColor?
     
     @IBOutlet var titleLabel: UILabel!
@@ -180,43 +182,8 @@ extension AppBannerView
         }
         self.buttonLabel.isHidden = true
         
-        if let source = app.storeApp?.source, showSourceIcon
-        {
-            self.sourceIconImageView.isHidden = false
-            self.sourceIconImageView.backgroundColor = source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
-            
-            if let iconURL = source.effectiveIconURL
-            {
-                if let cached = ImagePipeline.shared.cache[iconURL]
-                {
-                    self.sourceIconImageView.backgroundColor = .white
-                    self.sourceIconImageView.image = cached.image
-                }
-                else
-                {
-                    self.sourceIconImageView.image = nil
-                    
-                    Task { [weak self] in
-                        do
-                        {
-                            let image = try await ImagePipeline.shared.image(for: iconURL)
-                            guard let self else { return }
-                            self.sourceIconImageView.image = image
-                            self.sourceIconImageView.backgroundColor = .white
-                        }
-                        catch
-                        {
-                            debugLog("Failed to fetch source icon from \(iconURL). \(error.localizedDescription)")
-                        }
-                    }
-                }
-            }
-        }
-        else
-        {
-            self.sourceIconImageView.isHidden = true
-        }
-        
+        self.configureSourceIcon(for: showSourceIcon ? app.storeApp?.source : nil)
+
         let buttonAction: AppAction
         
         if let action
@@ -338,6 +305,8 @@ extension AppBannerView
     func configure(for source: Source)
     {
         self.style = .source
+        self.configureSourceIcon(for: nil)
+        self.betaBadgeView.isHidden = true
         
         let subtitle: String
         if let text = source.subtitle
@@ -366,6 +335,43 @@ extension AppBannerView
 
 private extension AppBannerView
 {
+    func configureSourceIcon(for source: Source?)
+    {
+        let url = source?.effectiveIconURL
+        self.sourceIconImageView.isHidden = source == nil
+        let placeholderColor = source?.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
+        // Reconfiguring an unchanged row must not restart a pending request.
+        if let url, url == self.representedSourceIconURL
+        {
+            if self.sourceIconImageView.image == nil { self.sourceIconImageView.backgroundColor = placeholderColor }
+            return
+        }
+
+        // This also invalidates an old completion when the replacement has no URL or is cached.
+        self.sourceIconRequest.cancel()
+        self.representedSourceIconURL = url
+        self.sourceIconImageView.image = nil
+        self.sourceIconImageView.backgroundColor = placeholderColor
+        guard let url else { return }
+        if let cached = ImagePipeline.shared.cache[url]
+        {
+            self.sourceIconImageView.image = cached.image
+            self.sourceIconImageView.backgroundColor = .white
+            return
+        }
+        self.sourceIconRequest.start(load: { try await ImagePipeline.shared.image(for: url) }) { [weak self] result in
+            guard let self else { return }
+            switch result
+            {
+            case .success(let image):
+                self.sourceIconImageView.image = image
+                self.sourceIconImageView.backgroundColor = .white
+            case .failure:
+                self.representedSourceIconURL = nil // Allow a later configuration to retry.
+            }
+        }
+    }
+
     func update()
     {
         self.clipsToBounds = true
