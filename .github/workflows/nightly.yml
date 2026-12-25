@@ -1,7 +1,7 @@
 name: Nightly SideStore build
 on:
   push:
-    branches: [main]
+    branches: [main, audit/integrated-v4]
   workflow_dispatch:
   workflow_call:
 permissions:
