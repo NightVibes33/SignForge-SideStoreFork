@@ -29,6 +29,19 @@ cursor = browse.split("struct CatalogScrollCursor<ID: Hashable> {", 1)[1].split(
 load_page = method(browse, "    func loadCatalogPage(")
 featured = (root / "AltStore/Browse/FeaturedViewController.swift").read_text()
 
+# V6: no per-record view-context validation during append, and empty results
+# must not turn off the only gesture that can ask the source to refresh.
+assert "liveContext.perform {" in load_page and "existingCatalogIDs(candidates, in: liveContext)" in load_page
+assert "availableApp(with:" not in load_page
+base_data = (root / "AltStore/Core/DataSources/CellContentDataSource.swift").read_text()
+assert "if contentView.refreshControl == nil { contentView.isScrollEnabled = false }" in method(base_data, "    private func showPlaceholderView(")
+assert "contentView.isScrollEnabled = previousScrollEnabled" in method(base_data, "    private func hidePlaceholderView(")
+title_icon = method(browse, "    func updateTitleIcon(")
+assert "if titleIconURL != url { clearTitleIcon() }" in title_icon
+assert "guard titleIconTask == nil" in title_icon and "!Task.isCancelled" in title_icon
+assert "self.titleIconURL == url" in title_icon
+assert "card.configure(for: app, showSourceIcon: false)" in featured
+
 # Both screens must keep the source-query sentinel and append rather than replacing
 # the user's previous page. The UI never enables the old page navigation selectors.
 for controller in (browse, featured):

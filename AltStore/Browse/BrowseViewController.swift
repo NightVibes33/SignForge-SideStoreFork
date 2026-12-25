@@ -50,10 +50,15 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     }()
     private var catalogError: Error?
     private var catalogTask: Task<Void, Never>?
+    private var titleIconURL: URL?
+    private var titleIconTask: Task<Void, Never>?
     private var inlineSearchText: String?
     private var inlineSearchPredicate: NSPredicate?
     private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
     
+    // Checks at most one page against today's store, never the scroll session's pinned snapshot.
+    private lazy var liveCatalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+
     private var preferredAppSorting: AppSorting = UserDefaults.standard.preferredAppSorting
     
     private var cancellables = Set<AnyCancellable>()
@@ -186,6 +191,7 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
 
     deinit {
         catalogTask?.cancel()
+        titleIconTask?.cancel()
     }
 
     func updateSearchResults(for searchController: UISearchController) {
@@ -393,6 +399,7 @@ private extension BrowseViewController
 
         let request = makeFetchRequest(page: requested)
         let context = catalogContext
+        let liveContext = liveCatalogContext
         let pageSize = self.pageSize
         let began = CFAbsoluteTimeGetCurrent()
         catalogTask = Task { [weak self] in
@@ -409,9 +416,13 @@ private extension BrowseViewController
                     return try context.fetch(request)
                 }
                 try Task.checkCancellation()
+                let candidates = Array(ids.prefix(pageSize))
+                let liveIDs = try await liveContext.perform {
+                    try existingCatalogIDs(candidates, in: liveContext)
+                }
+                try Task.checkCancellation()
                 guard let self, self.pageCursor.owns(requestToken) else { return }
-                let liveIDs = ids.prefix(pageSize).filter { self.availableApp(with: $0) != nil }
-                guard let additions = self.pageCursor.accept(requestToken, ids: Array(liveIDs), hasMore: ids.count > pageSize) else { return }
+                guard let additions = self.pageCursor.accept(requestToken, ids: liveIDs, hasMore: ids.count > pageSize) else { return }
                 if !self.pageCursor.hasMore {
                     releaseCatalogReadSnapshot(context)
                 }
@@ -546,6 +557,7 @@ private extension BrowseViewController
         
         if let source = self.source, source.isDeleted || source.managedObjectContext == nil {
             tintColor = .altPrimary
+            clearTitleIcon()
             self.title = NSLocalizedString("Source unavailable", comment: "")
             self.titleSourceIconView.isHidden = true
             self.titleCategoryIconView.isHidden = true
@@ -556,27 +568,9 @@ private extension BrowseViewController
             
             self.title = source.name
                         
-            self.titleSourceIconView.backgroundColor = tintColor
             self.titleSourceIconView.isHidden = false
-            
             self.titleCategoryIconView.isHidden = true
-            
-            if let iconURL = source.effectiveIconURL
-            {
-                Task { [weak self] in
-                    do
-                    {
-                        let image = try await ImagePipeline.shared.image(for: iconURL)
-                        guard let self else { return }
-                        self.titleSourceIconView.image = image
-                        self.titleSourceIconView.backgroundColor = .white
-                    }
-                    catch
-                    {
-                        debugLog("Failed to fetch source icon at \(iconURL). \(error.localizedDescription)")
-                    }
-                }
-            }
+            self.updateTitleIcon(url: source.effectiveIconURL, tint: tintColor)
         }
         else if let category = self.category
         {
@@ -627,6 +621,35 @@ private extension BrowseViewController
         }
     }
     
+    func clearTitleIcon() {
+        titleIconTask?.cancel()
+        titleIconTask = nil
+        titleIconURL = nil
+        titleSourceIconView.image = nil
+    }
+
+    func updateTitleIcon(url: URL?, tint: UIColor) {
+        if titleIconURL != url { clearTitleIcon() }
+        guard let url else {
+            titleSourceIconView.backgroundColor = tint
+            return
+        }
+        // Appends call update() twice. Do not reset the white background of an
+        // already loaded image, or start another request while the first is pending.
+        guard titleSourceIconView.image == nil else { return }
+        titleSourceIconView.backgroundColor = tint
+        guard titleIconTask == nil else { return }
+        titleIconURL = url
+        titleIconTask = Task { @MainActor [weak self] in
+            let image = try? await ImagePipeline.shared.image(for: url)
+            guard !Task.isCancelled, let self, self.titleIconURL == url else { return }
+            self.titleIconTask = nil
+            guard let image else { return }
+            self.titleSourceIconView.image = image
+            self.titleSourceIconView.backgroundColor = .white
+        }
+    }
+
     func makeCategoryActions() async -> [UIAction]
     {
         let handler = { [weak self] (category: StoreCategory) in
@@ -904,6 +927,19 @@ enum BrowseCatalogSearch {
             #keyPath(StoreApp.developerName), #keyPath(StoreApp.bundleIdentifier)
         ])
     }
+}
+
+// Caller is on the unpinned verification context's queue. Check the page in one
+// store query, without realizing a page of managed objects on the main queue.
+// The input contains ordered IDs from the pinned reader; the IN result is unordered.
+nonisolated func existingCatalogIDs(_ candidates: [NSManagedObjectID], in context: NSManagedObjectContext) throws -> [NSManagedObjectID] {
+    guard !candidates.isEmpty else { return [] }
+    let request = NSFetchRequest<NSManagedObjectID>(entityName: "StoreApp")
+    request.resultType = .managedObjectIDResultType
+    request.includesPendingChanges = false
+    request.predicate = NSPredicate(format: "SELF IN %@", candidates as NSArray)
+    let present = Set(try context.fetch(request))
+    return candidates.filter { present.contains($0) }
 }
 
 // Schedule release in order on the private context. Do not suspend the
