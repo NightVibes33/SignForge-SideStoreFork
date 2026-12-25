@@ -150,7 +150,7 @@ private struct ActiveAppsWidgetView: View
                                 Text(app.name)
                                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                                 
-                                let text = if entry.date > app.expirationDate
+                                let text = if entry.date >= app.expirationDate
                                 {
                                     Text("Expired")
                                 }

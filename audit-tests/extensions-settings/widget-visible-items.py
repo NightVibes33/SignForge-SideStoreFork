@@ -15,6 +15,11 @@ assert 'WidgetCountdownPolicy.fraction(' in countdown
 assert provider.count('self.fetchApps(for: selection, in: context)') == 2
 assert active.count('for: .active, in: widgetData') == 2
 assert 'fetchActiveAppBundleIDs' not in (provider + active)
+assert 'WidgetTimelineClock.entryDates(expirations: snapshots.map(' in provider
+assert 'let policy: TimelineReloadPolicy = entries.count > 1 ? .atEnd : .after(' in provider
+assert 'entry.date >= app.expirationDate' in widget
+assert 'date >= app.expirationDate' in src('AltWidget/Widgets/AppDetailWidget.swift')
+assert 'self.date >= expirationDate' in src('AltWidget/Widgets/LockScreenWidget.swift')
 
 swift = src('SideStore/Widget/WidgetData/WidgetModels.swift') + '\n'
 swift += src('AltWidget/Manager/PageInfoManager.swift') + '\n'
@@ -78,6 +83,22 @@ swift += r'''
         for (remaining,total,expected) in [(0,0,0.0),(3,0,0.0),(2,-1,0.0),(-1,7,0.0),(35,7,1.0),(3,6,0.5)] {
             precondition(WidgetCountdownPolicy.fraction(remaining: remaining, total: total) == expected)
         }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/Chicago")!
+        func dt(_ d: Int, _ h: Int) -> Date {
+            cal.date(from: DateComponents(year: 2026, month: 3, day: d, hour: h))!
+        }
+        // DST starts March 8. Midnight March 9 is 23 real hours after midnight March 8.
+        let now = dt(7, 10), midday = dt(7, 12), midnight = dt(8, 0), final = dt(9, 15)
+        precondition(WidgetTimelineClock.entryDates(expirations: [], now: now, calendar: cal) == [now])
+        precondition(WidgetTimelineClock.entryDates(expirations: [dt(7, 8), now], now: now, calendar: cal) == [now])
+        precondition(WidgetTimelineClock.entryDates(expirations: [midday], now: now, calendar: cal) == [now, midday])
+        let actual = WidgetTimelineClock.entryDates(expirations: [dt(6, 23), midday, midday, midnight, final], now: now, calendar: cal)
+        precondition(actual == [now, midday, midnight, dt(9, 0), final])
+        precondition(dt(9, 0).timeIntervalSince(midnight) == 23 * 3600)
+        let week = WidgetTimelineClock.entryDates(expirations: [dt(29, 12)], now: now, calendar: cal)
+        precondition(week.count == 8 && week.first == now && week.last == dt(14, 0))
+        print("PASS: exact expiry, midnight deduplication, DST, seven-day cap, terminal timelines")
         print("PASS: one snapshot per request, only visible icons opened, page clamp, selections, finite countdown")
     }
 }
@@ -88,5 +109,6 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(['swiftc','-parse-as-library',str(main),'-o',str(exe)],check=True,timeout=90)
     subprocess.run([str(exe)],check=True,timeout=30)
     for path in ('AltWidget/Components/Countdown.swift','AltWidget/Widgets/ActiveAppsWidget.swift',
-                 'AltWidget/Providers/ActiveAppsTimelineProvider.swift','AltWidget/Providers/AppsTimelineProvider.swift'):
+                 'AltWidget/Providers/ActiveAppsTimelineProvider.swift','AltWidget/Providers/AppsTimelineProvider.swift',
+                 'AltWidget/Widgets/AppDetailWidget.swift','AltWidget/Widgets/LockScreenWidget.swift'):
         subprocess.run(['swiftc','-frontend','-parse',str(root/path)],check=True,timeout=20)

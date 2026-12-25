@@ -62,7 +62,10 @@ class AppsTimelineProviderBase<T>
 
             let entries = self.makeEntries(for: apps, in: context)
             verboseLog("[AppsTimelineProvider] Generated timeline with \(entries.count) entries")
-            let timeline = Timeline(entries: entries, policy: .atEnd)
+            // A single empty or fully expired entry has no future transition.
+            // Back off instead of immediately asking WidgetKit for the same entry.
+            let policy: TimelineReloadPolicy = entries.count > 1 ? .atEnd : .after(Date().addingTimeInterval(3600))
+            let timeline = Timeline(entries: entries, policy: policy)
             return timeline
         }
         catch
@@ -70,7 +73,7 @@ class AppsTimelineProviderBase<T>
             debugLog("Failed to prepare widget timeline: \(error)")
             
             let entry = Entry(date: Date(), apps: [], context: context)
-            let timeline = Timeline(entries: [entry], policy: .atEnd)
+            let timeline = Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(3600)))
             return timeline
         }
     }
@@ -103,44 +106,14 @@ extension AppsTimelineProviderBase
             return [Entry(date: Date(), apps: [], context: context)]
         }
         
-        let currentDate = Calendar.current.startOfDay(for: Date())
-        let numberOfDays = lastExpiringApp.expirationDate.numberOfCalendarDays(since: currentDate)
-        
-        // Generate a timeline consisting of one entry per day.
-        var entries: [AppsEntry<T>] = []
-        
-        switch numberOfDays
-        {
-        case ..<0:
-            let entry = Entry(date: currentDate, relevance: TimelineEntryRelevance(score: 0.0), apps: snapshots, context: context)
-            entries.append(entry)
-            
-        default:
-            // To reduce memory consumption, we only generate entries for the next week. This includes:
-            // * 1 for each day the "least expired" app is valid (up to 7)
-            // * 1 "0 days remaining"
-            // * 1 "Expired"
-            
-            let numberOfEntries = min(numberOfDays, 7) + 2
-            
-            let appEntries = (0 ..< numberOfEntries).map { (dayOffset) -> Entry in
-                let entryDate = Calendar.current.date(byAdding: .day, value: dayOffset, to: currentDate) ?? currentDate.addingTimeInterval(Double(dayOffset) * 60 * 60 * 24)
-                                
-                let score = WidgetRelevancePolicy.score(
-                    on: entryDate,
-                    firstRefresh: firstExpiringApp.refreshedDate,
-                    firstExpiry: firstExpiringApp.expirationDate,
-                    lastExpiry: lastExpiringApp.expirationDate
-                )
-
-                let entry = Entry(date: entryDate, relevance: TimelineEntryRelevance(score: score), apps: snapshots, context: context)
-                return entry
-            }
-            
-            entries.append(contentsOf: appEntries)
+        let dates = WidgetTimelineClock.entryDates(expirations: snapshots.map(\.expirationDate), now: Date())
+        return dates.map { date in
+            let score = WidgetRelevancePolicy.score(on: date,
+                firstRefresh: firstExpiringApp.refreshedDate,
+                firstExpiry: firstExpiringApp.expirationDate,
+                lastExpiry: lastExpiringApp.expirationDate)
+            return Entry(date: date, relevance: TimelineEntryRelevance(score: score), apps: snapshots, context: context)
         }
-        
-        return entries
     }
     
 }
@@ -197,7 +170,7 @@ enum WidgetRelevancePolicy {
         let entryDay = calendar.startOfDay(for: day)
         let refreshDay = calendar.startOfDay(for: firstRefresh)
         let expiryDay = calendar.startOfDay(for: firstExpiry)
-        guard entryDay <= calendar.startOfDay(for: lastExpiry) else { return 0 }
+        guard day < lastExpiry else { return 0 }
         guard entryDay < expiryDay else { return 1 }
         let lifetime = calendar.dateComponents([.day], from: refreshDay, to: expiryDay).day ?? 0
         let elapsed = calendar.dateComponents([.day], from: refreshDay, to: entryDay).day ?? 0
@@ -224,5 +197,23 @@ enum WidgetAppSelection {
                 ($0.name, $0.bundleIdentifier) < ($1.name, $1.bundleIdentifier)
             }
         }
+    }
+}
+
+enum WidgetTimelineClock {
+    /// Start with the actual request time; midnight is too early for today's expired apps.
+    /// Include both civil-day countdown boundaries and each visible app's exact expiry.
+    static func entryDates(expirations: [Date], now: Date, calendar: Calendar = .current) -> [Date] {
+        guard let latest = expirations.max(), latest > now else { return [now] }
+        let today = calendar.startOfDay(for: now)
+        guard let horizon = calendar.date(byAdding: .day, value: 7, to: today) else { return [now] }
+        let end = min(latest, horizon)
+        var entries: Set<Date> = [now]
+        for offset in 1...7 {
+            guard let date = calendar.date(byAdding: .day, value: offset, to: today), date <= end else { break }
+            if date > now { entries.insert(date) }
+        }
+        for expiry in expirations where expiry > now && expiry <= end { entries.insert(expiry) }
+        return entries.sorted()
     }
 }
