@@ -58,6 +58,32 @@ private final class AppBannerFooterView: UICollectionReusableView
     }
 }
 
+// MARK: - News size cache (Foundation only)
+private final class NewsSizingCache<Key: AnyObject> {
+    struct Inputs: Equatable {
+        let title, caption: String
+        let hasImage: Bool
+        let width, left, right: CGFloat
+        let textCategory: String
+    }
+    private final class Entry: NSObject {
+        let inputs: Inputs
+        let size: CGSize
+        init(_ inputs: Inputs, _ size: CGSize) { self.inputs = inputs; self.size = size }
+    }
+    private let entries = NSCache<Key, Entry>()
+    init() { entries.countLimit = 256 }
+    func removeAll() { entries.removeAllObjects() }
+    func size(for key: Key, inputs: Inputs) -> CGSize? {
+        guard let entry = entries.object(forKey: key), entry.inputs == inputs else { return nil }
+        return entry.size
+    }
+    func store(_ size: CGSize, for key: Key, inputs: Inputs) {
+        entries.setObject(Entry(inputs, size), forKey: key)
+    }
+}
+// MARK: - End News size cache
+
 class NewsViewController: UICollectionViewController
 {
     // Nil == Show news from all sources.
@@ -70,7 +96,7 @@ class NewsViewController: UICollectionViewController
     private var prototypeCell: NewsCollectionViewCell!
     
     // Cache
-    private var cachedCellSizes = [String: CGSize]()
+    private let cachedCellSizes = NewsSizingCache<NSManagedObjectID>()
     private var appliedHorizontalMargins = [CGFloat]()
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
@@ -580,9 +606,13 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize
     {        
         let item = self.dataSource.item(at: indexPath)
-        let globallyUniqueID = "\(item.globallyUniqueID ?? item.identifier)@\(collectionView.availableItemWidth)-\(collectionView.layoutMargins.left)-\(collectionView.layoutMargins.right)"
-        
-        if let previousSize = self.cachedCellSizes[globallyUniqueID]
+        let id = item.objectID
+        let (left, right) = UIView.contentMargins(from: self.view)
+        let inputs = NewsSizingCache<NSManagedObjectID>.Inputs(
+            title: item.title, caption: item.caption, hasImage: item.imageURL != nil,
+            width: collectionView.availableItemWidth, left: left, right: right,
+            textCategory: self.traitCollection.preferredContentSizeCategory.rawValue)
+        if let previousSize = self.cachedCellSizes.size(for: id, inputs: inputs)
         {
             return previousSize
         }
@@ -595,7 +625,7 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
         
         var size = self.prototypeCell.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         size.width = collectionView.availableItemWidth
-        self.cachedCellSizes[globallyUniqueID] = size
+        self.cachedCellSizes.store(size, for: id, inputs: inputs)
         return size
     }
     

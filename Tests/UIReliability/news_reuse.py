@@ -19,6 +19,8 @@ assert "Task.detached(priority:" in picker and "SelectedImportFile.data(at: url)
 assert "pendingImportURL = pickedImportURL" in picker and "guard !Task.isCancelled, pendingImportURL == url" in picker
 assert "startAccessingSecurityScopedResource" not in picker
 
+sizing = news[news.index("private final class NewsSizingCache"):news.index("// MARK: - End News size cache")]
+assert "self.cachedCellSizes.size(for: id, inputs: inputs)" in news and "self.cachedCellSizes.store(size, for: id, inputs: inputs)" in news
 harness = """
 import Foundation
 enum Color { case altPrimary, white, blue; var adjustedForDisplay: Self { self } }
@@ -41,7 +43,7 @@ final class ImageView {
         return try await withCheckedThrowingContinuation { pending[url] = $0 }
     }
 }
-""" + worker + """
+""" + worker + sizing + """
 @MainActor final class BadgeHarness {
     let sourceIconImageView = ImageView()
     let sourceIconRequest = ReusableArtworkRequest()
@@ -110,6 +112,20 @@ final class NewsHarness {
         pipeline.pending.removeValue(forKey: c)!.resume(returning: 44)
         await eventually { badge.sourceIconImageView.image == 44 }
 
+        let heights = NewsSizingCache<NSString>()
+        let item = "story" as NSString
+        func inputs(_ caption: String = "Short", _ image: Bool = false, _ width: CGFloat = 320,
+                    _ scale: String = "M") -> NewsSizingCache<NSString>.Inputs {
+            .init(title: "Title", caption: caption, hasImage: image, width: width,
+                  left: 8, right: 8, textCategory: scale)
+        }
+        heights.store(CGSize(width: 320, height: 50), for: item, inputs: inputs())
+        precondition(heights.size(for: item, inputs: inputs())?.height == 50)
+        for changed in [inputs("Much longer"), inputs("Short", true), inputs("Short", false, 640), inputs("Short", false, 320, "XL")] {
+            precondition(heights.size(for: item, inputs: changed) == nil)
+        }
+        heights.removeAll()
+        precondition(heights.size(for: item, inputs: inputs()) == nil)
         let news = NewsHarness()
         let first = AppBannerFooterView(7), second = AppBannerFooterView(7), unrelated = AppBannerFooterView(8)
         news.collectionView.visible = [unrelated, NSObject(), second, first]
