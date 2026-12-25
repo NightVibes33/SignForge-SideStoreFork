@@ -320,11 +320,12 @@ internal extension Source
 {
     func setFeaturedApps(_ featuredApps: [StoreApp]?)
     {
-        // Explicitly update relationships for all apps to ensure featuredApps merges correctly.
-        
+        // Keep the feed's ordering below, but use a membership index to update inverses.
+        // A feed featuring every app must not require apps.count * featuredApps.count lookups.
+        let featuredIDs = Set((featuredApps ?? []).lazy.map(\.bundleIdentifier))
         for case let storeApp as StoreApp in self._apps
         {
-            if let featuredApps, featuredApps.contains(where: { $0.bundleIdentifier == storeApp.bundleIdentifier })
+            if featuredIDs.contains(storeApp.bundleIdentifier)
             {
                 storeApp.featuringSource = self
             }

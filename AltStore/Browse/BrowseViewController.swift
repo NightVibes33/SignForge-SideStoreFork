@@ -45,7 +45,6 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     private var inlineSearchText = ""
     private var inlineSearchPredicate: NSPredicate?
     private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-    private var hasLoadedCatalog = false
     
     private var preferredAppSorting: AppSorting = UserDefaults.standard.preferredAppSorting
     
@@ -125,8 +124,12 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
         {
             let categoriesMenu = UIMenu(children: [
                 UIDeferredMenuElement.uncached { [weak self] completion in
-                    let actions = self?.makeCategoryActions() ?? []
-                    completion(actions)
+                    guard let self else { completion([]); return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { completion([]); return }
+                        let actions = await self.makeCategoryActions()
+                        completion(actions)
+                    }
                 }
             ])
             
@@ -196,7 +199,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     {
         super.viewWillAppear(animated)
         // Refresh after returning from an app detail or source-management screen.
-        if hasLoadedCatalog && !catalogLoading { self.loadCatalogPage(reset: false) }
+        // Retry even when the very first local read failed. No network refresh is needed.
+        if !catalogLoading { self.loadCatalogPage(reset: false) }
         else { self.update() }
     }
     
@@ -354,7 +358,6 @@ private extension BrowseViewController
                 try Task.checkCancellation()
                 guard let self, self.catalogGeneration == generation else { return }
                 self.catalogLoading = false
-                self.hasLoadedCatalog = true
                 if ids.isEmpty && self.pageIndex > 0 {
                     self.pageIndex = 0
                     self.loadCatalogPage(reset: false, scrollToTop: true)
@@ -434,12 +437,11 @@ private extension BrowseViewController
             
             guard case .failure(let error) = result else { return }
             
-            if self.dataSource.itemCount > 0
-            {
-                let toastView = ToastView(error: error)
-                toastView.addTarget(nil, action: #selector(TabBarController.presentSources), for: .touchUpInside)
-                toastView.show(in: self)
-            }
+            // An empty catalog is often exactly why the user pulled to refresh.
+            // Report this explicit action's failure instead of silently leaving “No Apps”.
+            let toastView = ToastView(error: error)
+            toastView.addTarget(nil, action: #selector(TabBarController.presentSources), for: .touchUpInside)
+            toastView.show(in: self)
         }
     }
     
@@ -544,28 +546,30 @@ private extension BrowseViewController
         }
     }
     
-    func makeCategoryActions() -> [UIAction]
+    func makeCategoryActions() async -> [UIAction]
     {
         let handler = { [weak self] (category: StoreCategory) in
             self?.category = category
         }
-        
-        let fetchRequest = NSFetchRequest(entityName: StoreApp.entity().name!) as NSFetchRequest<NSDictionary>
-        fetchRequest.resultType = .dictionaryResultType
-        fetchRequest.returnsDistinctResults = true
-        fetchRequest.propertiesToFetch = [#keyPath(StoreApp._category)]
-        fetchRequest.predicate = StoreApp.visibleAppsPredicate
-        
+
         do
         {
-            let dictionaries = try DatabaseManager.shared.viewContext.fetch(fetchRequest)
-            
-            // Keep nil values
-            let categories = dictionaries.map { $0[#keyPath(StoreApp._category)] as? String? ?? nil }.map { rawCategory -> StoreCategory in
-                guard let rawCategory else { return .other }
-                return StoreCategory(rawValue: rawCategory) ?? .other
+            let context = self.catalogContext
+            // Execute the DISTINCT and collapse unknown raw values on the private queue.
+            // Only recognized keys cross to UIKit, never a managed object or NSDictionary.
+            let rawCategories: [String] = try await context.perform {
+                let key = #keyPath(StoreApp._category)
+                let fetchRequest = NSFetchRequest<NSDictionary>(entityName: "StoreApp")
+                fetchRequest.resultType = .dictionaryResultType
+                fetchRequest.includesPendingChanges = false
+                fetchRequest.returnsDistinctResults = true
+                fetchRequest.propertiesToFetch = [key]
+                fetchRequest.predicate = StoreApp.visibleAppsPredicate
+                let rows = try context.fetch(fetchRequest)
+                return Self.normalizedCategoryKeys(rows, key: key)
             }
-            
+            let categories = rawCategories.compactMap(StoreCategory.init(rawValue:))
+
             var sortedCategories = Set(categories).sorted(by: { $0.localizedName.localizedStandardCompare($1.localizedName) == .orderedAscending })
             if let otherIndex = sortedCategories.firstIndex(of: .other)
             {
@@ -591,6 +595,16 @@ private extension BrowseViewController
         }
     }
     
+    // SQL NULL, missing fields and unknown category keys all belong to Other.
+    nonisolated static func normalizedCategoryKeys(_ rows: [NSDictionary], key: String) -> [String] {
+        var keys = Set<String>()
+        for row in rows {
+            let category = (row[key] as? String).flatMap(StoreCategory.init(rawValue:)) ?? .other
+            keys.insert(category.rawValue)
+        }
+        return Array(keys)
+    }
+
     func prepareAppSorting()
     {
         if self.preferredAppSorting == .default && self.source == nil

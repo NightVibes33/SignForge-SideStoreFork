@@ -1,0 +1,18 @@
+name: Catalog integrity audit
+on:
+  push:
+    branches: ['audit/v3-catalog-recheck-xhigh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 nightly-browse-fix/test-catalog-integrity.py
+      - run: swift nightly-browse-fix/CatalogPagingRegression.swift
+      - run: swiftc -frontend -parse AltStore/Browse/BrowseViewController.swift AltStore/Core/Model/Source.swift
