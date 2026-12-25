@@ -25,7 +25,7 @@ class ActiveAppsTimelineProvider<T:  WidgetInfo>: AppsTimelineProviderBase<Widge
         debugLog("[ActiveAppsTimelineProvider] Initialized for widgetKind: \(widgetKind)")
     }
     
-    override func getUpdatedData(_ apps: [AppSnapshot], _ context: WidgetInfo?) -> [AppSnapshot] {
+    override func visibleItems(_ apps: [WidgetAppItem], _ context: WidgetInfo?) -> [WidgetAppItem] {
         let perPage = Int(ActiveAppsWidget.Constants.MAX_ROWS_PER_PAGE)
         guard let context = context else { return Array(apps.prefix(perPage)) }
         let range = PageInfoManager.shared.range(kind: widgetKind,
@@ -46,8 +46,7 @@ extension ActiveAppsTimelineProvider: AppIntentTimelineProvider {
         // system retains the previously configured ID value and posts the same here
         let widgetData = WidgetData(ID: intent.ID)
         
-        let bundleIDs = await super.fetchActiveAppBundleIDs()
-        let snapshot = await self.snapshot(for: bundleIDs, in: widgetData)
+        let snapshot = await self.snapshot(for: .active, in: widgetData)
         
         return snapshot
     }
@@ -57,8 +56,7 @@ extension ActiveAppsTimelineProvider: AppIntentTimelineProvider {
         // system retains the previously configured ID value and posts the same here
         let widgetData = WidgetData(ID: intent.ID)
 
-        let bundleIDs = await self.fetchActiveAppBundleIDs()
-        let timeline = await self.timeline(for: bundleIDs, in: widgetData)
+        let timeline = await self.timeline(for: .active, in: widgetData)
 
         return timeline
     }

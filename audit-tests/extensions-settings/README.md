@@ -31,3 +31,9 @@ Base: `f9fa03404e043d80d25807e4a18336de2c5d333f`
 | Remaining handoffs | PipelineRunner save-failure/result and cellular batch-final widget/notification ordering findings sent to the core/database audit lanes. Rechecked merged widget publisher, date policy, locale fallback and preference diagnostics; no corruption in V4 merge was found. |
 
 The regression script exercises its earlier suite, the real lock-protected running-app state under simulated concurrent callbacks, and the production background-start method (extracted unchanged) against real in-memory Core Data. Device operations remain stubs; tests also check wiring. Actual refresh on a phone, concurrent app-state notifications, notification delivery and after-self-install history retention still require device validation. No device access, signing, entitlements, pairing, or Apple-service behavior changed.
+
+## V5 follow-up: Siri confirmation and visible widget data
+
+A canceled legacy Siri confirmation previously started the refresh. Confirmation is now read-only; simultaneous handle callbacks share the same operation and all receive its result or the in-progress handoff. The widget extension reads one snapshot per request. It selects the three visible metadata rows *before* opening their cached icons rather than opening every active icon. Its registered kind remains the original `ActiveApps - 1` regardless of construction count. The countdown ring clamps to its supported range, including zero-day and reversed intervals.
+
+The host regression uses the production provider selection and page methods with 1,500 synthetic apps, counting snapshot reads and instrumented icon opens. It checks default, explicit, missing, empty and clamped selections, stable widget kind wiring, countdown interval bounds, read-only confirmation and two simultaneous handles. Actual Siri cancellation, widget-extension process restarts and rendered timelines still require device checks.

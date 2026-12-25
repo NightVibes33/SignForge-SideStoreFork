@@ -30,14 +30,9 @@ struct ActiveAppsWidget: Widget
         static let MAX_ROWS_PER_PAGE: UInt = 3
     }
     
-    private static var id: Int = 1
-    private let widgetKind: String
-    
-    init(){
-        widgetKind = "ActiveApps - \(Self.id)"
-        Self.id += 1
-        debugLog("[ActiveAppsWidget] Initialized instance with widgetKind: \(widgetKind)")
-    }
+    // Preserve the original registered kind. WidgetKit may evaluate its bundle more
+    // than once in a process; a configuration ID identifies instances, not kinds.
+    private let widgetKind = "ActiveApps - 1"
     
     public var body: some WidgetConfiguration {
         

@@ -29,16 +29,14 @@ class AppsTimelineProviderBase<T>
         return Entry(date: Date(), apps: [], isPlaceholder: true)
     }
     
-    func snapshot(for appBundleIDs: [String], in context: T? = nil) async -> AppsEntry<T>
+    func snapshot(for selection: WidgetAppSelection, in context: T? = nil) async -> AppsEntry<T>
     {
-        debugLog("[AppsTimelineProvider] Snapshot requested for bundleIDs: \(appBundleIDs)")
+        debugLog("[AppsTimelineProvider] Snapshot requested")
         do
         {
             try await self.prepare()
             
-            var apps = try await self.fetchApps(withBundleIDs: appBundleIDs)
-            
-            apps = getUpdatedData(apps, context)
+            let apps = self.fetchApps(for: selection, in: context)
             
             verboseLog("[AppsTimelineProvider] Prepared snapshot entry with \(apps.count) app(s)")
             let entry = Entry(date: Date(), apps: apps, context: context)
@@ -53,16 +51,14 @@ class AppsTimelineProviderBase<T>
         }
     }
     
-    func timeline(for appBundleIDs: [String], in context: T? = nil) async -> Timeline<AppsEntry<T>>
+    func timeline(for selection: WidgetAppSelection, in context: T? = nil) async -> Timeline<AppsEntry<T>>
     {
-        debugLog("[AppsTimelineProvider] Timeline requested for bundleIDs: \(appBundleIDs)")
+        debugLog("[AppsTimelineProvider] Timeline requested")
         do
         {
             try await self.prepare()
             
-            var apps = try await self.fetchApps(withBundleIDs: appBundleIDs)
-
-            apps = getUpdatedData(apps, context)
+            let apps = self.fetchApps(for: selection, in: context)
 
             let entries = self.makeEntries(for: apps, in: context)
             verboseLog("[AppsTimelineProvider] Generated timeline with \(entries.count) entries")
@@ -79,7 +75,7 @@ class AppsTimelineProviderBase<T>
         }
     }
     
-    func getUpdatedData(_ apps: [AppSnapshot], _ context: T?) -> [AppSnapshot]{
+    func visibleItems(_ apps: [WidgetAppItem], _ context: T?) -> [WidgetAppItem]{
         // override in subclasses as required
         return apps
     }
@@ -92,14 +88,12 @@ extension AppsTimelineProviderBase
         // No-op in push-pull architecture: widget snapshot JSON is read directly from App Group container.
     }
     
-    private func fetchApps(withBundleIDs bundleIDs: [String]) async throws -> [AppSnapshot]
+    private func fetchApps(for selection: WidgetAppSelection, in context: T?) -> [AppSnapshot]
     {
         let snapshot = WidgetDataManager.shared.fetchSnapshot()
-        let requested = Set(bundleIDs)
-        let matchingItems = snapshot.allApps.filter { requested.contains($0.bundleIdentifier) }
-        let apps = matchingItems.map { AppSnapshot(item: $0) }
-        let sortedApps = apps.sorted { $0.name < $1.name }
-        return sortedApps
+        let items = selection.items(in: snapshot, fallback: Bundle.Info.storeAppBundleIdentifier)
+        // AppSnapshot.init(item:) opens the cached icon. Never open off-page images.
+        return visibleItems(items, context).map { AppSnapshot(item: $0) }
     }
     
     func makeEntries(for snapshots: [AppSnapshot], in context: T? = nil) -> [AppsEntry<T>]
@@ -149,12 +143,6 @@ extension AppsTimelineProviderBase
         return entries
     }
     
-    func fetchActiveAppBundleIDs() async -> [String]
-    {
-        let snapshot = WidgetDataManager.shared.fetchSnapshot()
-        let bundleIDs = snapshot.activeApps.map { $0.bundleIdentifier }
-        return bundleIDs.isEmpty ? [Bundle.Info.storeAppBundleIdentifier] : bundleIDs
-    }
 }
 
 typealias Intent = ViewAppIntent
@@ -165,8 +153,7 @@ class AppsTimelineProvider: AppsTimelineProviderBase<Intent>, IntentTimelineProv
     {
         debugLog("[AppsTimelineProvider] Legacy getSnapshot for app: \(intent.app?.identifier ?? "default")")
         Task {
-            let bundleID = await self.resolvedBundleID(for: intent)
-            let snapshot = await self.snapshot(for: [bundleID], in: intent)
+            let snapshot = await self.snapshot(for: .selected(intent.app?.identifier), in: intent)
             completion(snapshot)
         }
     }
@@ -175,21 +162,11 @@ class AppsTimelineProvider: AppsTimelineProviderBase<Intent>, IntentTimelineProv
     {
         debugLog("[AppsTimelineProvider] Legacy getTimeline for app: \(intent.app?.identifier ?? "default")")
         Task {
-            let bundleID = await self.resolvedBundleID(for: intent)
-            let timeline = await self.timeline(for: [bundleID], in: intent)
+            let timeline = await self.timeline(for: .selected(intent.app?.identifier), in: intent)
             completion(timeline)
         }
     }
     
-    private func resolvedBundleID(for intent: Intent) async -> String
-    {
-        if let id = intent.app?.identifier {
-            return id
-        }
-        let activeIDs = await self.fetchActiveAppBundleIDs()
-        let resolved = activeIDs.first ?? Bundle.Info.storeAppBundleIdentifier
-        return resolved
-    }
 }
 
 // Modern AppIntents-based provider for AppDetailWidget on iOS 17+.
@@ -203,30 +180,15 @@ class SelectAppTimelineProvider: AppsTimelineProviderBase<SelectAppIntent>, AppI
     func snapshot(for intent: SelectAppIntent, in context: Context) async -> AppsEntry<SelectAppIntent>
     {
         debugLog("[SelectAppTimelineProvider] AppIntent snapshot for app: \(intent.app?.id ?? "none") (isPreview: \(context.isPreview))")
-        let bundleID = await resolvedBundleID(for: intent)
-        return await self.snapshot(for: [bundleID], in: intent)
+        return await self.snapshot(for: .selected(intent.app?.id), in: intent)
     }
 
     func timeline(for intent: SelectAppIntent, in context: Context) async -> Timeline<AppsEntry<SelectAppIntent>>
     {
         debugLog("[SelectAppTimelineProvider] AppIntent timeline for app: \(intent.app?.id ?? "none") (isPreview: \(context.isPreview))")
-        let bundleID = await resolvedBundleID(for: intent)
-        return await self.timeline(for: [bundleID], in: intent)
+        return await self.timeline(for: .selected(intent.app?.id), in: intent)
     }
 
-    // If the user hasn't picked an app yet, fall back to the first active app
-    // rather than a hardcoded bundle ID that may not exist in the database.
-    private func resolvedBundleID(for intent: SelectAppIntent) async -> String
-    {
-        if let id = intent.app?.id {
-            verboseLog("[SelectAppTimelineProvider] resolvedBundleID from intent: \(id)")
-            return id
-        }
-        let activeIDs = await self.fetchActiveAppBundleIDs()
-        let resolved = activeIDs.first ?? Bundle.Info.storeAppBundleIdentifier
-        verboseLog("[SelectAppTimelineProvider] resolvedBundleID fallback: \(resolved)")
-        return resolved
-    }
 }
 
 // MARK: - WidgetRelevancePolicy
@@ -241,5 +203,26 @@ enum WidgetRelevancePolicy {
         let elapsed = calendar.dateComponents([.day], from: refreshDay, to: entryDay).day ?? 0
         guard lifetime > 0 else { return 0 }
         return Float(min(max(0, elapsed + 1), lifetime + 1)) / Float(lifetime + 1)
+    }
+}
+
+// Resolve active IDs, defaults and displayed metadata from the same atomic JSON read.
+enum WidgetAppSelection {
+    case active
+    case selected(String?)
+
+    func items(in snapshot: WidgetDataSnapshot, fallback: String) -> [WidgetAppItem] {
+        switch self {
+        case .selected(let explicit):
+            let id = explicit ?? snapshot.activeApps.first?.bundleIdentifier ?? fallback
+            return snapshot.allApps.first { $0.bundleIdentifier == id }.map { [$0] } ?? []
+        case .active:
+            guard !snapshot.activeApps.isEmpty else {
+                return snapshot.allApps.first { $0.bundleIdentifier == fallback }.map { [$0] } ?? []
+            }
+            return snapshot.activeApps.sorted {
+                ($0.name, $0.bundleIdentifier) < ($1.name, $1.bundleIdentifier)
+            }
+        }
     }
 }
