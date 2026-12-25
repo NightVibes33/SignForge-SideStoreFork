@@ -97,3 +97,9 @@ Additional traced and fixed:
 - Complete unsigned app compilation and installed bundle/extension identity checks are integrated separately. No generated test credential or physical-device claim is implied.
 
 The full machine-readable source inventory is produced by the audit workflow; the paths listed above identify deeper manual tracing and should not be read as the boundaries of the census.
+
+### Source refresh caller reconciliation
+
+The catalog writer commits once (including successful feeds when others fail) and rolls back on an actual save failure. The aggregate UI consumer now preserves that outcome and makes no second save attempt. Database failure fetching the initial source list is distinguished from an empty list.
+
+The background notification reader previously queried the “old” catalog after the writer had already committed the new one. It now snapshots update/build pairs and source-scoped news IDs on its own background context **before** starting fetch; post-commit decisions use this baseline and skip notifications if the snapshot could not be obtained. This also fixes repeated update alerts caused by discarding the old nonempty build string. On mixed feed outcomes, already committed changes can produce notifications while the caller still receives the aggregate error. OS notification delivery remains an on-device validation item.

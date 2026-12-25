@@ -45,6 +45,10 @@ def wiring():
     batch=read(S+'InjectBatchProfilesOperation.swift')
     require('RefreshDates(profiles: profiles, targetID: self.context.targetBundleIdentifier' in r and 'dates.apply(to: installedApp)' in r and 'profiles.values.first!' not in r and 'batch.dates.apply(to: installedApp)' in batch, 'both refresh routes update the correct parent and extension expiry metadata')
     require('try await BatchRefreshCleanup.run {' in batch and '} restore: {' in batch and 'turnOnDataIfNeeded()' in batch, 'batch failure and cancellation share the same awaited cellular-restoration boundary')
+    mgr=read('AltStore/Managing Apps/AppManager.swift')
+    update=mgr[mgr.index('    func updateAllSources('):mgr.index('    func install(',mgr.index('    func updateAllSources('))]
+    require('try context.save()' not in update and 'completion(output)' in update and 'case .failure(let failure)' in update and 'try managedObjectContext.fetch(Source.fetchRequest())' in mgr, 'aggregate refresh forwards mixed/database failure and does not resave completed transactions')
+    require(a.index('let previous = try? self.notificationBaseline') < a.index('self.refreshCatalog(previous: previous') and 'previous?.hasNewVersion' in a and 'previous?.isNewNews' in a, 'new-item detection snapshots before fetching and compares after the source transaction')
     n=read(S+'ScheduleExpirationWarningNotificationOperation.swift')
     require('withIdentifiers: allIdentifiers' not in n and 'if let firstSchedulingError { throw firstSchedulingError }' in n and 'guard let db = installedApp.managedObjectContext' in n, 'reminder scheduler does not clear every future alert before replacement, or swallow scheduling failure')
     require('try ExportedIPACopy.publish(' in read(P+'ExportResignedIpaOperation.swift') and 'try CompletedBackup.publish(' in read('SideBackup/BackupEngine.swift'), 'staged publication is wired into exports and backups')
@@ -170,6 +174,16 @@ CHECKS = """
         } catch is CancellationError {}
         precondition(sequence == ["work","restore","fail","restore","cancel-restore"])
         print("PASS cellular restoration is awaited once on success, error, and cancellation")
+        var baseline=BackgroundCatalogBaseline()
+        baseline.versions["app"] = .init(version:"1.0",build:"511")
+        baseline.versions["old"] = .init(version:"1.0",build:nil)
+        baseline.news.insert(.init(source:"first",id:"item"))
+        precondition(!baseline.hasNewVersion(app:"app",version:"1.0",build:"511"))
+        precondition(baseline.hasNewVersion(app:"app",version:"1.0",build:"512"))
+        precondition(!baseline.hasNewVersion(app:"old",version:"1.0",build:nil))
+        precondition(baseline.hasNewVersion(app:"fresh",version:"1.0",build:nil))
+        precondition(!baseline.isNewNews(source:"first",id:"item") && baseline.isNewNews(source:"second",id:"item"))
+        print("PASS previously known build, build-only update, absent build, new app and per-source news IDs")
         let probe = LocalNetworkPermissionChecker.shared
         let first=Task { await probe.checkPermission() }
         await waitFor { probe.auditWaiters == 1 }
@@ -198,7 +212,7 @@ def swift_tests():
     probe=probe.replace('@preconcurrency import UIKit','').replace('NetServiceDelegate','AuditServiceDelegate').replace('NetService','AuditService').replace('UIApplication','AuditApplication')
     # Expose only waiter count for deterministic scheduling. All logic is the shipping implementation.
     probe=probe.replace('    private var timer:', '    var auditWaiters: Int { waiters.count }\n    private var timer:')
-    inputs=[MOCKS,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),probe,CHECKS]
+    inputs=[MOCKS,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),declaration('AltStore/AppDelegate.swift','struct','BackgroundCatalogBaseline: Sendable'),probe,CHECKS]
     with tempfile.TemporaryDirectory() as temp:
         src=pathlib.Path(temp)/'Audit.swift'; binary=pathlib.Path(temp)/'audit'
         src.write_text('\n'.join(inputs))

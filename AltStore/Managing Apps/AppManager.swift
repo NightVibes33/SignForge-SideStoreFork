@@ -270,11 +270,14 @@ final class AppManager: ObservableObject, @unchecked Sendable
         Task.detached(priority: .utility) {
             let managedObjectContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
             
-            var sourceData = [(objectID: NSManagedObjectID, sourceURL: URL)]()
-            
-            managedObjectContext.performAndWait {
-                let sources = Source.all(in: managedObjectContext)
-                sourceData = sources.map { ($0.objectID, $0.sourceURL) }
+            let sourceData: [(objectID: NSManagedObjectID, sourceURL: URL)]
+            do {
+                sourceData = try managedObjectContext.performAndWait {
+                    try managedObjectContext.fetch(Source.fetchRequest()).map { ($0.objectID, $0.sourceURL) }
+                }
+            } catch {
+                completionHandler(.failure(.init(error)))
+                return
             }
             
             guard !sourceData.isEmpty else {
@@ -392,62 +395,23 @@ final class AppManager: ObservableObject, @unchecked Sendable
     {
         self.updateSourcesResult = nil
         
-        self.fetchSources() { (result) in
-            do
-            {
-                // Check if the result is failure and rethrow
-                if case .failure(let error) = result {
-                    throw error  // Rethrow the error
-                }
-                
-                do
-                {
-                    let (_, context) = try result.get()
-                    try context.save()
-                    
-                    DispatchQueue.main.async {
-                        self.updateSourcesResult = .success(())
-                        completion(.success(()))
-                    }
-                }
-                catch let error as AppManager.FetchSourcesError
-                {
-                    try error.managedObjectContext?.save()
-                    throw error
-                }
-                catch let mergeError as MergeError
-                {
-                    guard let sourceID = mergeError.sourceID else { throw mergeError }
-                    
-                    let sanitizedError = (mergeError as NSError).sanitizedForSerialization()
-                    DatabaseManager.shared.persistentContainer.performBackgroundTask { context in
-                        do
-                        {
-                            guard let source = Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), sourceID), in: context) else { return }
-                            
-                            source.error = sanitizedError
-                            try context.save()
-                        }
-                        catch
-                        {
-                            debugLog("Failed to assign error \(sanitizedError.localizedErrorCode) to source \(sourceID). \(error.localizedDescription)")
-                        }
-                    }
-                    
-                    throw mergeError
-                }
-            }
-            catch var error as NSError
-            {
-                if error.localizedTitle == nil
-                {
+        self.fetchSources { result in
+            // fetchSources is the sole owner of this write. Mixed success has already saved
+            // the successful feeds and per-feed errors; a failed database save was rolled back.
+            let output: Result<Void, Error>
+            switch result {
+            case .success:
+                output = .success(())
+            case .failure(let failure):
+                var error = failure as NSError
+                if error.localizedTitle == nil {
                     error = error.withLocalizedTitle(NSLocalizedString("Unable to Refresh Store", comment: ""))
                 }
-                
-                DispatchQueue.main.async {
-                    self.updateSourcesResult = .failure(error)
-                    completion(.failure(error))
-                }
+                output = .failure(error)
+            }
+            DispatchQueue.main.async {
+                self.updateSourcesResult = output
+                completion(output)
             }
         }
     }
