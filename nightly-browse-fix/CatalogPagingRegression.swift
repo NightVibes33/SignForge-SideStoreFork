@@ -121,7 +121,7 @@ func fetchPage(_ index: Int, predicate: NSPredicate? = nil, filteredSource: NSMa
         let fixture = FixtureController(pageIndex: index, source: sourceRow, category: category,
                                         searchPredicate: predicate, inlineSearchPredicate: inline,
                                         preferredAppSorting: sorting)
-        let request = fixture.makeFetchRequest()
+        let request = fixture.makeFetchRequest(/* @PRODUCTION_REQUEST_ARGS@ */)
         precondition(request.resultType == .managedObjectIDResultType && !request.includesPendingChanges)
         precondition(request.fetchLimit == 49 && request.fetchOffset == index * 48)
         return try reader.fetch(request)

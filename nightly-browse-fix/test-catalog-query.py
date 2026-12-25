@@ -11,17 +11,21 @@ import sys
 
 here = Path(__file__).resolve().parent
 source = (here.parent / "AltStore/Browse/BrowseViewController.swift").read_text()
-signature = "    func makeFetchRequest() -> NSFetchRequest<NSManagedObjectID>"
-start = source.index(signature)
+signature = re.search(r"^    func makeFetchRequest\((?P<args>page: Int|)\) -> NSFetchRequest<NSManagedObjectID>$", source, re.M)
+if signature is None:
+    raise RuntimeError("Unrecognized shipping Browse query-builder signature")
+start = signature.start()
+args = "page: index" if signature["args"] else ""
 end = source.index("\n    }", start) + len("\n    }")
 size = re.search(r"\b(?:private\s+)?let pageSize\s*=\s*(\d+)\b", source)
 if size is None:
     raise RuntimeError("Cannot find production Browse page size")
 template = (here / "CatalogPagingRegression.swift").read_text()
-for token in ("// @PRODUCTION_REQUEST_BUILDER@", "/* @PRODUCTION_PAGE_SIZE@ */"):
+for token in ("// @PRODUCTION_REQUEST_BUILDER@", "/* @PRODUCTION_PAGE_SIZE@ */", "/* @PRODUCTION_REQUEST_ARGS@ */"):
     if template.count(token) != 1:
         raise RuntimeError("Invalid catalog fixture template: " + token)
 script = template.replace("// @PRODUCTION_REQUEST_BUILDER@", source[start:end]).replace("/* @PRODUCTION_PAGE_SIZE@ */", size[1])
+script = script.replace("/* @PRODUCTION_REQUEST_ARGS@ */", args)
 if sys.argv[1:] == ["--generate"]:
     print(script)
 else:
