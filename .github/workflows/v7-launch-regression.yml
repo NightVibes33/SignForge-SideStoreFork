@@ -1,0 +1,17 @@
+name: V7 launch catalog regression
+on:
+  push:
+    branches: [audit/v7-launch-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise shipping launch order writer on SQLite
+        run: bash scripts/tests/launch-catalog/run.sh

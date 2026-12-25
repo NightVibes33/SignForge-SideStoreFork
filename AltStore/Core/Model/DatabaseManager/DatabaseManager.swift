@@ -119,43 +119,21 @@ public class DatabaseManager: @unchecked Sendable
     
     public func updateFeaturedSortIDs() async
     {
-        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy // DON'T use our custom merge policy, because that one ignores changes to featuredSortID.
+        // The order is still freshly randomized on every explicit shuffle and startup.
+        // Only IDs span the full catalog; no save dirties more than one bounded page.
+        let context = self.persistentContainer.newBackgroundContext()
+        context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+        context.undoManager = nil
+        // A disposable writer doesn't consume incoming change notifications.
+        context.automaticallyMergesChangesFromParent = false
         await context.performAsync {
-            do
-            {
-                // Randomize source order
-                let fetchRequest = Source.fetchRequest()
-                let sources = try context.fetch(fetchRequest)
-                
-                for source in sources
-                {
-                    source.featuredSortID = UUID().uuidString
+            for entity in ["Source", "StoreApp"] {
+                do {
+                    try FeaturedOrderWriter.randomize(entity: entity, in: context)
+                } catch {
+                    context.reset()
+                    debugLog("Failed to update featured order for \(entity). \(error.localizedDescription)")
                 }
-                
-                try context.save()
-            }
-            catch
-            {
-                debugLog("Failed to update source order. \(error.localizedDescription)")
-            }
-            
-            do
-            {
-                // Randomize app order
-                let fetchRequest = StoreApp.fetchRequest()
-                let apps = try context.fetch(fetchRequest)
-                
-                for app in apps
-                {
-                    app.featuredSortID = UUID().uuidString
-                }
-                
-                try context.save()
-            }
-            catch
-            {
-                debugLog("Failed to update app order. \(error.localizedDescription)")
             }
         }
     }
@@ -415,3 +393,33 @@ public class DatabaseManager: @unchecked Sendable
         exit(104)
     }
 }
+
+// MARK: - Featured order writer
+/// Run only on the queue of a dedicated disposable context; resetting is intentional.
+enum FeaturedOrderWriter {
+    static let pageSize = 384
+
+    static func randomize(entity: String, in context: NSManagedObjectContext) throws {
+        precondition(!context.hasChanges)
+        let snapshot = NSFetchRequest<NSManagedObjectID>(entityName: entity)
+        snapshot.resultType = .managedObjectIDResultType
+        snapshot.includesPropertyValues = false
+        snapshot.includesPendingChanges = false
+        let ids = try context.fetch(snapshot)
+        for offset in stride(from: 0, to: ids.count, by: pageSize) {
+            try autoreleasepool {
+                let end = min(offset + pageSize, ids.count)
+                let page = NSFetchRequest<NSManagedObject>(entityName: entity)
+                // Resolve live IDs together; rows removed after the snapshot are skipped.
+                page.predicate = NSPredicate(format: "SELF IN %@", Array(ids[offset..<end]))
+                page.returnsObjectsAsFaults = false
+                for row in try context.fetch(page) {
+                    row.setValue(UUID().uuidString, forKey: "featuredSortID")
+                }
+                if context.hasChanges { try context.save() }
+                context.reset()
+            }
+        }
+    }
+}
+// MARK: - End featured order writer
