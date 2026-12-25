@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import CoreData
 
 import Nuke
 
@@ -126,8 +127,11 @@ class ClearAppCacheOperation: BaseStandaloneOperation<StandaloneOperationContext
             throw OperationError.missingAppGroup(name: Bundle.baseAltStoreAppGroupID)
         }
         
-        let installedAppBundleIDs = await DatabaseManager.shared.persistentContainer.performBackgroundTask { context in
-            Set(InstalledApp.all(in: context).map { $0.bundleIdentifier })
+        // Backup directories use the installed (resigned) ID. Retain legacy original-ID
+        // directories too, and never treat a failed database read as an empty install list.
+        let installedAppBundleIDs = try await DatabaseManager.shared.persistentContainer.performBackgroundTask { context in
+            let installed = try context.fetch(InstalledApp.fetchRequest())
+            return Set(installed.flatMap { [$0.bundleIdentifier, $0.resignedBundleIdentifier] })
         }
         
         let intent = NSFileAccessIntent.writingIntent(with: backupsDirectory, options: [.forDeleting])
@@ -165,7 +169,7 @@ class ClearAppCacheOperation: BaseStandaloneOperation<StandaloneOperationContext
                 let resourceValues = try backupDirectory.resourceValues(forKeys: [.isDirectoryKey, .nameKey])
                 guard let isDir = resourceValues.isDirectory, let bundleID = resourceValues.name else { continue }
                 
-                if isDir && !installedBundleIDs.contains(bundleID) && !AppManager.shared.isActivelyManagingApp(withBundleID: bundleID) {
+                if isDir && BackupDirectoryPolicy.isOrphan(bundleID, installed: installedBundleIDs) && !AppManager.shared.isActivelyManagingApp(withBundleID: bundleID) {
                     self.verboseLog("[ClearAppCacheOperation] Removing backup directory for uninstalled app: \(bundleID)")
                     try FileManager.default.removeItem(at: backupDirectory)
                 }
@@ -192,5 +196,12 @@ extension NSFileCoordinator {
                 }
             }
         }
+    }
+}
+
+enum BackupDirectoryPolicy {
+    static func isOrphan(_ name: String, installed: Set<String>) -> Bool {
+        // "Temp" is the live staging area written by SideBackup, not an uninstalled app.
+        return name != "Temp" && !installed.contains(name)
     }
 }

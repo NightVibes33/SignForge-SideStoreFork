@@ -390,13 +390,8 @@ extension AppDelegate
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data)
     {
-        let tokenParts = deviceToken.map { data -> String in
-            return String(format: "%02.2hhx", data)
-        }
-        
-        let token = tokenParts.joined()
         #if DEBUG
-        debugLog("[AppDelegate] Apple Push Notification(APN) Token: \(token)")
+        debugLog("[AppDelegate] Registered for Apple push notifications.")
         #endif
     }
     
@@ -456,6 +451,9 @@ extension AppDelegate
     func performBackgroundFetch(backgroundFetchCompletionHandler: @escaping (UIBackgroundFetchResult) -> Void,
                                 refreshAppsCompletionHandler: @escaping (Result<[String: Result<InstalledApp, Error>], Error>) -> Void)
     {
+        // Use one decision for both branches. A preference change mid-fetch must not
+        // skip or duplicate the extended background task's completion callback.
+        let shouldRefreshApps = UserDefaults.standard.isBackgroundRefreshEnabled
         self.fetchSources { (result) in
             switch result
             {
@@ -463,17 +461,23 @@ extension AppDelegate
             case .success: backgroundFetchCompletionHandler(.newData)
             }
             
-            if !UserDefaults.standard.isBackgroundRefreshEnabled
+            if !shouldRefreshApps
             {
                 refreshAppsCompletionHandler(.success([:]))
             }
         }
         
-        guard UserDefaults.standard.isBackgroundRefreshEnabled else { return }
+        guard shouldRefreshApps else { return }
         
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        let installedApps = InstalledApp.fetchAppsForBackgroundRefresh(in: context)
-        _ = try? AppManager.shared.backgroundRefresh(installedApps, completionHandler: refreshAppsCompletionHandler)
+        context.perform {
+            let installedApps = InstalledApp.fetchAppsForBackgroundRefresh(in: context)
+            do {
+                _ = try AppManager.shared.backgroundRefresh(installedApps, completionHandler: refreshAppsCompletionHandler)
+            } catch {
+                refreshAppsCompletionHandler(.failure(error))
+            }
+        }
     }
 }
 

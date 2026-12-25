@@ -29,11 +29,11 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
 
         let center = UNUserNotificationCenter.current()
         let now = Date()
-        var expirationDate = Date()
-        self.setProgress(30)
-        installedApp.managedObjectContext?.performAndWait {
-            expirationDate = installedApp.expirationDate
+        guard let db = installedApp.managedObjectContext else {
+            throw OperationError.invalidParameters("Cannot read the app expiration date.")
         }
+        self.setProgress(30)
+        let expirationDate = db.performAndWait { installedApp.expirationDate }
 
         let milestones: [(id: String, timeBeforeExp: TimeInterval, title: String, body: String)] = [
             ("24h", 24 * 60 * 60, "SideStore Expiring Soon", "SideStore will expire in 24 hours. Open the app and refresh it to prevent it from expiring."),
@@ -41,15 +41,14 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
             ("0h",   0,           "SideStore Expired", "SideStore has expired. Please refresh or reinstall the app.")
         ]
 
-        let allIdentifiers = milestones.map { "\(AppManager.expirationWarningNotificationID).\($0.id)" }
         self.setProgress(50)
-        center.removePendingNotificationRequests(withIdentifiers: allIdentifiers)
 
         let startProgress = self.progress.completedUnitCount
         let endProgress: Int64 = 95
         #if !os(tvOS)
         let range = endProgress - startProgress
         let count = milestones.count
+        var firstSchedulingError: Error?
         
         for (index, milestone) in milestones.enumerated() {
             if range > 0 {
@@ -62,7 +61,10 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
             let triggerInterval = targetDate.timeIntervalSince(now)
 
             // Skip milestones that are already in the past
-            guard triggerInterval > 0 else { continue }
+            guard triggerInterval > 0 else {
+                center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                continue
+            }
 
             let content = UNMutableNotificationContent()
             content.title = NSLocalizedString(milestone.title, comment: "")
@@ -75,9 +77,11 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
             do {
                 try await center.add(request)
             } catch {
+                if firstSchedulingError == nil { firstSchedulingError = error }
                 debugLog("[ScheduleExpirationWarningNotificationOperation] Failed to schedule notification '\(identifier)': \(error)")
             }
         }
+        if let firstSchedulingError { throw firstSchedulingError }
         #else
         NotificationCenter.default.post(name: NSNotification.Name("TVTopShelfItemsDidChangeNotification"), object: nil)
         #endif

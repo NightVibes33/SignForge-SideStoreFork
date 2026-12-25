@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Test real Swift helper bodies, plus structural checks of their production call sites."""
+import argparse
+import pathlib
+import subprocess
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+S = 'SideStore/Core/Operations/StandaloneOperations/'
+P = 'SideStore/Core/Operations/PipelineOperations/'
+def read(path):
+    return (ROOT / path).read_text()
+def enum(path, name):
+    source = read(path)
+    return source[source.index('enum ' + name + ' {'):].strip()
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+    print('PASS', message, flush=True)
+
+def wiring():
+    d = read(S + 'DownloadAppOperation.swift')
+    require('try self.verify(latestSupportedVersion)' in d and 'self.download(latestSupportedVersion)' in d and 'guard let sourceURL = app.url' in d and 'self.sourceURL' not in d, 'fallback selects and verifies the URL of the version actually requested')
+    require('self.context.releaseTrack = track' in d[d.index('private func download(@Managed'):d.index('func downloadIPA')], 'release track follows the version being fetched')
+    require('try SideStoreHTTPStatus.validate(response)' in d[d.index('private func download(_ dependency:'):d.index('struct AltStorePlist')] and 'try SideStoreHTTPStatus.validate(response)' in d[d.index('didFinishDownloadingTo'):], 'archive and dependencies check HTTP result before accepting bytes')
+    for f in ['FetchSourceOperation.swift','UpdateKnownSourcesOperation.swift']:
+        require('try SideStoreHTTPStatus.validate(response)' in read(S + f), f + ' validates HTTP before persistence')
+    a=read('AltStore/AppDelegate.swift')
+    bg=a[a.index('    func performBackgroundFetch(backgroundFetchCompletionHandler:'):a.index('private extension AppDelegate',a.index('    func performBackgroundFetch(backgroundFetchCompletionHandler:'))]
+    require(bg.count('UserDefaults.standard.isBackgroundRefreshEnabled') == 1 and 'if !shouldRefreshApps' in bg and 'guard shouldRefreshApps else' in bg and 'refreshAppsCompletionHandler(.failure(error))' in bg and '_ = try?' not in bg, 'preference changes and synchronous startup errors cannot lose the background-task completion')
+    c=read(S+'ClearAppCacheOperation.swift')
+    require('try context.fetch(InstalledApp.fetchRequest())' in c and '$0.resignedBundleIdentifier' in c and 'BackupDirectoryPolicy.isOrphan' in c, 'cache cleanup data source retains both IDs and stops when the database read fails')
+    z=read('SideStore/Core/Storage/CacheManager.swift')
+    require('newBackgroundContext()' in z and '$0.resignedBundleIdentifier' in z and 'BackupDirectoryPolicy.isOrphan' in z, 'reported cache size uses the same backup retention identity')
+    require('url.absoluteString' not in read('SideStore/DeepLinks/URLHandler.swift') and 'tokenParts' not in a and 'download started: ' not in d, 'router, push registration and download-start diagnostics omit raw tokens and URLs')
+    n=read(S+'ScheduleExpirationWarningNotificationOperation.swift')
+    require('withIdentifiers: allIdentifiers' not in n and 'if let firstSchedulingError { throw firstSchedulingError }' in n and 'guard let db = installedApp.managedObjectContext' in n, 'reminder scheduler does not clear every future alert before replacement, or swallow scheduling failure')
+    require('try ExportedIPACopy.publish(' in read(P+'ExportResignedIpaOperation.swift') and 'try CompletedBackup.publish(' in read('SideBackup/BackupEngine.swift'), 'staged publication is wired into exports and backups')
+
+MOCKS = """
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// Only framework boundary doubles: never touch actual Bonjour, UIKit or network permissions.
+protocol AuditServiceDelegate: AnyObject {}
+final class AuditService: NSObject, @unchecked Sendable {
+    nonisolated(unsafe) static var publications: [AuditService] = []
+    weak var delegate: AuditServiceDelegate?
+    init(domain: String, type: String, name: String, port: Int) {}
+    func publish() { Self.publications.append(self) }
+    func stop() {}
+}
+@MainActor enum AuditApplication {
+    enum State { case active }
+    static let shared = State.active
+}
+extension AuditApplication.State { var applicationState: Self { self } }
+"""
+CHECKS = """
+@main struct Checks {
+    @MainActor static func waitFor(_ predicate: () -> Bool) async {
+        for _ in 0..<10000 {
+            if predicate() { return }
+            await Task.yield()
+        }
+        fatalError("Probe failed to reach expected state")
+    }
+
+    @MainActor static func main() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let url = URL(string:"https://example.invalid/file")!
+        for status in [200,201,206,299,300,304,401,403,404,410,429,500,503] {
+            let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:nil)!
+            var accepted = true
+            do { try SideStoreHTTPStatus.validate(response) } catch { accepted = false }
+            precondition(accepted == (200..<300).contains(status))
+        }
+        try SideStoreHTTPStatus.validate(URLResponse(url:dir,mimeType:nil,expectedContentLength:0,textEncodingName:nil))
+        print("PASS HTTP acceptance for success, redirect, authentication, missing, throttled, server and non-HTTP responses")
+        let src = dir.appendingPathComponent("input"), dst = dir.appendingPathComponent("output")
+        try Data([1,2]).write(to:src)
+        try ExportedIPACopy.publish(from:src,to:dst)
+        try Data([3]).write(to:src)
+        try ExportedIPACopy.publish(from:src,to:dst)
+        let actual = try Data(contentsOf:dst)
+        precondition(actual == Data([3]))
+        do { try ExportedIPACopy.publish(from:dir.appendingPathComponent("not-present"),to:dst); fatalError("accepted absent source") } catch {}
+        let old = try Data(contentsOf:dst)
+        precondition(old == actual)
+        let children = try fm.contentsOfDirectory(atPath:dir.path)
+        precondition(!children.contains(where:{$0.hasPrefix(".export-")}))
+        print("PASS export first publish, replacement, failed copy preserves old bytes, temporary staging cleanup")
+        let installed: Set<String> = ["original.id","resigned.id"]
+        precondition(!BackupDirectoryPolicy.isOrphan("original.id",installed:installed))
+        precondition(!BackupDirectoryPolicy.isOrphan("resigned.id",installed:installed))
+        precondition(!BackupDirectoryPolicy.isOrphan("Temp",installed:[]))
+        precondition(BackupDirectoryPolicy.isOrphan("removed.id",installed:installed))
+        let from=dir.appendingPathComponent("staged"),to=dir.appendingPathComponent("backup")
+        for byte:UInt8 in [1,2] {
+            try fm.createDirectory(at:from,withIntermediateDirectories:true)
+            try Data([byte]).write(to:from.appendingPathComponent("payload"))
+            try CompletedBackup.publish(staged:from,destination:to)
+            let result = try Data(contentsOf:to.appendingPathComponent("payload"))
+            precondition(result == Data([byte]))
+        }
+        print("PASS backup first publication, subsequent replacement and cache retention")
+        let probe = LocalNetworkPermissionChecker.shared
+        let first=Task { await probe.checkPermission() }
+        await waitFor { probe.auditWaiters == 1 }
+        let second=Task { await probe.checkPermission() }
+        await waitFor { probe.auditWaiters == 2 }
+        precondition(AuditService.publications.count == 1)
+        let previous=AuditService.publications[0]
+        probe.netServiceDidPublish(previous)
+        let one=await first.value, two=await second.value
+        precondition(one && two)
+        let third=Task { await probe.checkPermission() }
+        await waitFor { AuditService.publications.count == 2 }
+        probe.netServiceDidPublish(previous)
+        for _ in 0..<100 { await Task.yield() }
+        precondition(probe.auditWaiters == 1)
+        probe.netService(AuditService.publications[1],didNotPublish:[:])
+        let three=await third.value
+        precondition(!three && probe.auditWaiters == 0)
+        print("PASS overlapping permission callers, later permission denial and stale callback isolation (framework doubles)")
+    }
+}
+"""
+
+def swift_tests():
+    probe=read('SideStore/Core/Bonjour/LocalNetworkPermissionChecker.swift')
+    probe=probe.replace('@preconcurrency import UIKit','').replace('NetServiceDelegate','AuditServiceDelegate').replace('NetService','AuditService').replace('UIApplication','AuditApplication')
+    # Expose only waiter count for deterministic scheduling. All logic is the shipping implementation.
+    probe=probe.replace('    private var timer:', '    var auditWaiters: Int { waiters.count }\n    private var timer:')
+    inputs=[MOCKS,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),probe,CHECKS]
+    with tempfile.TemporaryDirectory() as temp:
+        src=pathlib.Path(temp)/'Audit.swift'; binary=pathlib.Path(temp)/'audit'
+        src.write_text('\n'.join(inputs))
+        subprocess.run(['swiftc','-parse-as-library',str(src),'-o',str(binary)],check=True)
+        subprocess.run([str(binary)],check=True)
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    p.add_argument('--wiring-only',action='store_true')
+    args=p.parse_args()
+    wiring()
+    if not args.wiring_only:
+        swift_tests()

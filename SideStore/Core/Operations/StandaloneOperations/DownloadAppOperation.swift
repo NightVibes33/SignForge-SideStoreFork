@@ -15,7 +15,6 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
 
     private let appName: String
     private let bundleIdentifier: String
-    private var sourceURL: URL?
     private let destinationURL: URL
 
     private let session = URLSession(configuration: .default)
@@ -32,7 +31,6 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
 
         self.appName = app.name
         self.bundleIdentifier = context.bundleIdentifier
-        self.sourceURL = app.url
         self.destinationURL = destinationURL
 
         try super.init(context: context)
@@ -78,11 +76,6 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
 
             if let appVersion {
                 try self.verify(appVersion)
-                
-                // set release Track for install/update
-                if let track = appVersion.releaseTrack {
-                    self.context.releaseTrack = track
-                }
             }
 
             return try await self.download(appVersion ?? app)
@@ -112,6 +105,7 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
             )
 
             if shouldDownload {
+                try self.verify(latestSupportedVersion)
                 return try await self.download(latestSupportedVersion)
             } else {
                 throw OperationError.cancelled
@@ -128,7 +122,7 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
     }
     
     private func download(@Managed _ app: AppProtocol) async throws -> ALTApplication {
-        guard let sourceURL = self.sourceURL else {
+        guard let sourceURL = app.url else {
             throw OperationError.invalidParameters("Missing download URL for '\(self.appName)'.")
         }
         if let appVersion = app as? AppVersion {
@@ -136,6 +130,9 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
             // always an AppVersion if downloading from a source,
             // so context.appVersion != nil means downloading from source.
             self.context.appVersion = appVersion
+            if let track = appVersion.releaseTrack {
+                self.context.releaseTrack = track
+            }
         }
         
         let appBundle = try await downloadIPA(from: sourceURL)
@@ -224,7 +221,7 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
     }
     
     func downloadFile(from downloadURL: URL) async throws -> URL {
-        debugLog("[DownloadAppOperation] download started: \(downloadURL)")
+        debugLog("[DownloadAppOperation] download started")
         let fileURL: URL = try await withCheckedThrowingContinuation { continuation in
             let delegate = DownloadProgressDelegate(progress: self.progress) { result in
                 continuation.resume(with: result)
@@ -260,8 +257,9 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
     
     private func download(_ dependency: Dependency, for appBundle: ALTApplication) async throws -> URL {
         do {
-            let (fileURL, _) = try await self.session.download(from: dependency.downloadURL)
+            let (fileURL, response) = try await self.session.download(from: dependency.downloadURL)
             defer { try? FileManager.default.removeItem(at: fileURL) }
+            try SideStoreHTTPStatus.validate(response)
             
             let path = dependency.path ?? dependency.preferredFilename
             let destinationURL = appBundle.fileURL.appendingPathComponent(path)
@@ -362,17 +360,12 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         defer { session.finishTasksAndInvalidate() }
-        if let resp = downloadTask.response as? HTTPURLResponse {
-            debugLog("[DownloadAppOperation] downloadFile: completed with status \(resp.statusCode) at \(location.path)")
-            if resp.statusCode == 403 {
-                finish(with: .failure(URLError(.noPermissionsToReadFile)))
-                return
-            }
-            if resp.statusCode == 404 {
-                let error = CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: downloadTask.originalRequest?.url ?? location])
-                finish(with: .failure(error))
-                return
-            }
+        do {
+            guard let response = downloadTask.response else { throw URLError(.badServerResponse) }
+            try SideStoreHTTPStatus.validate(response)
+        } catch {
+            finish(with: .failure(error))
+            return
         }
         let tempDestination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tmp")
         do {
@@ -397,5 +390,19 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
         hasResumed = true
         continuation?(result)
         continuation = nil
+    }
+}
+
+// Shared by source, archive and dependency downloads. A transport success is not an HTTP success.
+enum SideStoreHTTPStatus {
+    static func validate(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        switch http.statusCode {
+        case 200..<300: return
+        case 403: throw URLError(.noPermissionsToReadFile)
+        case 404: throw CocoaError(.fileNoSuchFile)
+        default:
+            throw URLError(.badServerResponse, userInfo: [NSLocalizedFailureReasonErrorKey: "HTTP \(http.statusCode)"])
+        }
     }
 }

@@ -53,23 +53,23 @@ final class ExportResignedIpaOperation: BasePipelineOperation<InstallAppOperatio
         let destPath = isSideBackup ? resignedAppBundle.name + "-sidebackup" : resignedAppBundle.name
         let destinationURL = resignedAppsURL.appendingPathComponent(destPath + ".ipa")
         self.setProgress(60)
-        do {
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try FileManager.default.removeItem(at: destinationURL)
-            }
-        } catch {
-            debugLog("Failed to delete existing file at destination: \(error)")
-            throw error
-        }
-        self.setProgress(80)
-        do {
-            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-            debugLog("File copied to: \(destinationURL.path)")
-        } catch {
-            debugLog("Failed to copy file to destination: \(error)")
-            throw error
-        }
+        try ExportedIPACopy.publish(from: sourceURL, to: destinationURL)
         self.setProgress(100)
         return destinationURL
+    }
+}
+
+enum ExportedIPACopy {
+    /// Stage on the destination volume so a copy error cannot delete a user's previous export.
+    static func publish(from source: URL, to destination: URL, fileManager: FileManager = .default) throws {
+        let directory = destination.deletingLastPathComponent()
+        let stagingURL = directory.appendingPathComponent(".export-" + UUID().uuidString)
+        defer { try? fileManager.removeItem(at: stagingURL) }
+        try fileManager.copyItem(at: source, to: stagingURL)
+        if fileManager.fileExists(atPath: destination.path) {
+            _ = try fileManager.replaceItemAt(destination, withItemAt: stagingURL)
+        } else {
+            try fileManager.moveItem(at: stagingURL, to: destination)
+        }
     }
 }

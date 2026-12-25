@@ -71,6 +71,7 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
         request.timeoutInterval = AppConstants.Sources.fetchTimeout
 
         let (data, response) = try await self.fetchSourceData(with: request)
+        try SideStoreHTTPStatus.validate(response)
         
         let childContext = DatabaseManager.shared.persistentContainer.newBackgroundContext(parent: dbContext)
         childContext.mergePolicy = NSOverwriteMergePolicy
