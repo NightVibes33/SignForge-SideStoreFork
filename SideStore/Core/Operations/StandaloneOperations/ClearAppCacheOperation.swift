@@ -83,16 +83,18 @@ class ClearAppCacheOperation: BaseStandaloneOperation<StandaloneOperationContext
     
     private func clearTemporaryDirectory() async throws {
         let intent = NSFileAccessIntent.writingIntent(with: FileManager.default.temporaryDirectory, options: [.forDeleting])
-        try await self.coordinator.coordinate(with: [intent], queue: self.coordinatorQueue)
-        try self.clearTempDirItems(at: intent.url, coordinatorError: nil)
+        try await self.coordinator.coordinateDeleting(intent, queue: self.coordinatorQueue) { url in
+            try self.clearTempDirItems(at: url)
+        }
     }
     
-    private func clearTempDirItems(at url: URL, coordinatorError: Error?) throws {
-        if let coordinatorError { throw coordinatorError }
-        
-        let fileURLs = try FileManager.default.contentsOfDirectory(at: url,
-                                                                   includingPropertiesForKeys: [],
-                                                                   options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles])
+    private func clearTempDirItems(at url: URL) throws {
+        // Pending imports are not cache entries. Pipeline work directories are also in tmp.
+        // Leave the sweep for later if an install or refresh is currently registered.
+        guard !AppManager.shared.isActivelyManagingAnyApp else {
+            throw OperationError.invalidParameters("Temporary files are in use. Clear cache after app management operations finish.")
+        }
+        let fileURLs = try TemporaryCachePolicy.clearableItems(in: url)
         var errors = [Error]()
         let count = fileURLs.count
         let startProgress = self.progress.completedUnitCount
@@ -104,6 +106,9 @@ class ClearAppCacheOperation: BaseStandaloneOperation<StandaloneOperationContext
         }
         
         for (index, fileURL) in fileURLs.enumerated() {
+            guard !AppManager.shared.isActivelyManagingAnyApp else {
+                throw OperationError.invalidParameters("An app operation has started. Remaining temporary files were kept.")
+            }
             if range > 0 {
                 let percent = startProgress + Int64(Double(index + 1) / Double(count) * Double(range))
                 self.setProgress(percent)
@@ -135,13 +140,12 @@ class ClearAppCacheOperation: BaseStandaloneOperation<StandaloneOperationContext
         }
         
         let intent = NSFileAccessIntent.writingIntent(with: backupsDirectory, options: [.forDeleting])
-        try await self.coordinator.coordinate(with: [intent], queue: self.coordinatorQueue)
-        try self.removeBackupDirItems(at: intent.url, installedBundleIDs: installedAppBundleIDs, coordinatorError: nil)
+        try await self.coordinator.coordinateDeleting(intent, queue: self.coordinatorQueue) { url in
+            try self.removeBackupDirItems(at: url, installedBundleIDs: installedAppBundleIDs)
+        }
     }
     
-    private func removeBackupDirItems(at url: URL, installedBundleIDs: Set<String>, coordinatorError: Error?) throws {
-        if let coordinatorError { throw coordinatorError }
-        
+    private func removeBackupDirItems(at url: URL, installedBundleIDs: Set<String>) throws {
         guard let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey]), resourceValues.isDirectory == true else {
             self.setProgress(90)
             return
@@ -185,19 +189,45 @@ class ClearAppCacheOperation: BaseStandaloneOperation<StandaloneOperationContext
     }
 }
 
+// MARK: - Coordinated file mutation
 extension NSFileCoordinator {
-    func coordinate(with intents: [NSFileAccessIntent], queue: OperationQueue) async throws {
+    // NSFileAccessIntent is read only inside the system's coordinated accessor.
+    private struct IntentAccess: @unchecked Sendable {
+        let intent: NSFileAccessIntent
+    }
+
+    func coordinateDeleting(_ intent: NSFileAccessIntent, queue: OperationQueue,
+                            accessor: @escaping @Sendable (URL) throws -> Void) async throws {
+        let request = IntentAccess(intent: intent)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.coordinate(with: intents, queue: queue) { error in
-                if let error = error {
+            self.coordinate(with: [intent], queue: queue) { error in
+                if let error {
                     continuation.resume(throwing: error)
-                } else {
+                    return
+                }
+                do {
+                    // Complete the mutation before returning from the coordinator's accessor.
+                    // Awaiting a bare access callback would release the file coordination too early.
+                    try accessor(request.intent.url)
                     continuation.resume(returning: ())
+                } catch {
+                    continuation.resume(throwing: error)
                 }
             }
         }
     }
 }
+// MARK: - End coordinated file mutation
+
+// MARK: - Temporary cleanup policy
+enum TemporaryCachePolicy {
+    static func clearableItems(in directory: URL, fileManager: FileManager = .default) throws -> [URL] {
+        try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
+                                            options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles])
+            .filter { !IPAImportStaging.isStagedDirectory($0) }
+    }
+}
+// MARK: - End temporary cleanup policy
 
 enum BackupDirectoryPolicy {
     static func isOrphan(_ name: String, installed: Set<String>) -> Bool {

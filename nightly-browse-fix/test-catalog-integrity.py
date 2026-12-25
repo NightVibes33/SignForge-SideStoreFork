@@ -21,17 +21,33 @@ menu = method(browse, "    func makeCategoryActions(")
 assert "try await context.perform {" in menu and "viewContext.fetch" not in menu
 assert "StoreApp.visibleAppsPredicate" in menu and "Self.normalizedCategoryKeys(rows," in menu
 appear = method(browse, "    override func viewWillAppear(")
-assert "if !catalogLoading" in appear and "hasLoadedCatalog" not in appear
+assert "pageCursor.nextPage == 0" in appear and "needsCatalogRefresh" in appear
 refresh = method(browse, "    func updateSources()")
 assert "guard case .failure" in refresh and "itemCount >" not in refresh
 
-cursor = browse.split("private struct BrowseCatalogPageCursor {", 1)[1].split("\n}", 1)[0]
+cursor = browse.split("struct CatalogScrollCursor<ID: Hashable> {", 1)[1].split("\n}", 1)[0]
 load_page = method(browse, "    func loadCatalogPage(")
-assert "if reset { self.dataSource.items = [] }" in load_page
-assert load_page.index("viewContext.existingObject") < load_page.index("self.pageCursor.commit(") < load_page.index("self.dataSource.items = apps")
-assert "pageCursor" not in load_page.split("} catch is CancellationError", 1)[1]
 featured = (root / "AltStore/Browse/FeaturedViewController.swift").read_text()
-assert featured.index("let resolvedShelves:") < featured.index("if resolvedShelves.isEmpty") < featured.index("self.shelves = resolvedShelves")
+
+# Both screens must keep the source-query sentinel and append rather than replacing
+# the user's previous page. The UI never enables the old page navigation selectors.
+for controller in (browse, featured):
+    assert "override func scrollViewDidScroll" in controller
+    assert "maybeLoadMore()" in controller
+    assert "pageCursor.begin()" in controller and "pageCursor.owns(" in controller
+    assert "pageCursor.accept(" in controller and "pageCursor.reject(" in controller
+    assert "context.setQueryGenerationFrom(.current)" in controller
+    assert "collectionView.performBatchUpdates" in controller
+    assert "previousCatalogPage" not in controller and "nextCatalogPage" not in controller
+    assert "nextShelfPage" not in controller and "previousShelfPage" not in controller
+assert "self.dataSource.items = []" in load_page and "if reset {" in load_page
+assert load_page.index("pageCursor.begin()") < load_page.index("self.dataSource.items = []")
+assert "self.dataSource.items + additions" in load_page
+assert "ArrayCollectionViewDataSource<NSManagedObjectID>" in browse
+assert "private var shelves: [(source: NSManagedObjectID, apps: [NSManagedObjectID])]" in featured
+assert "self.shelves.append(contentsOf: additions)" in featured
+assert "self.collectionView.insertSections(sections)" in featured
+assert "if requested == 0 {" in featured and "q.fetchLimit = pageSize + 1" in featured
 
 normalizer = method(browse, "    static func normalizedText(")
 assert "guard let text else { return nil }" in method(browse, "    static func predicate(for text:")
@@ -69,17 +85,33 @@ enum Search { // INSERT TEXT
 precondition(Search.normalizedText(nil) == nil && Search.normalizedText("  \n\t") == nil)
 precondition(Search.normalizedText("  Café  \t Tools \n") == "Café Tools")
 precondition(Search.normalizedText("com.tool-7") == "com.tool-7")
-struct Cursor { // INSERT CURSOR
+struct Cursor<ID: Hashable> { // INSERT CURSOR
 }
-var cursor = Cursor()
-precondition(cursor.commit(requested: 0, rowCount: 48, hasNext: true))
-precondition(cursor.index == 0 && cursor.hasNext)
-precondition(!cursor.commit(requested: 1, rowCount: 0, hasNext: false))
-precondition(cursor.index == 0 && cursor.hasNext, "Disappeared page cannot change visible cursor")
-precondition(cursor.commit(requested: 1, rowCount: 1, hasNext: false))
-precondition(cursor.index == 1 && !cursor.hasNext)
-precondition(cursor.commit(requested: 0, rowCount: 0, hasNext: false))
-precondition(cursor.index == 0 && !cursor.hasNext)
+var cursor = Cursor<Int>()
+let first = cursor.begin()!
+precondition(cursor.isLoading && cursor.begin() == nil, "Repeated bottom trigger must not issue a second request")
+precondition(cursor.accept(first, ids: Array(0..<48), hasMore: true) == Array(0..<48))
+precondition(cursor.nextPage == 1 && cursor.hasMore && !cursor.isLoading)
+let failed = cursor.begin()!
+precondition(cursor.reject(failed) && cursor.nextPage == 1, "Failed append must retain the SQL offset")
+let retry = cursor.begin()!
+precondition(cursor.accept(failed, ids: [999], hasMore: false) == nil)
+precondition(cursor.accept(retry, ids: [45, 46, 47, 48, 49, 49], hasMore: true) == [48, 49])
+precondition(cursor.nextPage == 2)
+let deleted = cursor.begin()!
+precondition(cursor.accept(deleted, ids: [], hasMore: true) == [])
+precondition(cursor.nextPage == 3 && cursor.hasMore, "An all-deleted page can advance without inserting cells")
+let cancelled = cursor.begin()!
+cursor.cancelRequest()
+precondition(cursor.accept(cancelled, ids: [50], hasMore: false) == nil && cursor.nextPage == 3)
+let tail = cursor.begin()!
+precondition(cursor.accept(tail, ids: [50], hasMore: false) == [50])
+precondition(!cursor.hasMore && cursor.begin() == nil)
+let stale = first
+cursor = Cursor<Int>()
+let fresh = cursor.begin()!
+precondition(cursor.accept(stale, ids: [4000], hasMore: true) == nil)
+precondition(cursor.accept(fresh, ids: [0], hasMore: false) == [0], "Fresh filter clears dedup state")
 let count = 12_000
 let apps = (0..<count).map { StoreApp("id.\($0)") }
 let twin = StoreApp(apps[7].value)
@@ -104,6 +136,7 @@ let rows: [NSDictionary] = [["c": "utilities"], ["c": "games"], [:], ["c": NSNul
 let keys = Menu.normalizedCategoryKeys(rows, key: "c")
 precondition(keys.count == 3 && Set(keys) == Set(["games","utilities","other"]))
 precondition(Menu.normalizedCategoryKeys([], key: "c").isEmpty)
+print("PASS: real scroll cursor: duplicate triggers, interrupted append, failure/retry, empty deleted page, end, filter reset.")
 print("PASS: actual source membership body, \(count) apps, \(reads) identifier reads; order, duplicate identities, stale inverse clearing, nil vs empty; actual category normalizer for missing/unknown/duplicate keys.")
 '''
 fixture = fixture.replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor).replace("// INSERT TEXT", normalizer)

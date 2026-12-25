@@ -163,7 +163,7 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 }
             )
 
-            return .result(dialog: "All apps have been refreshed.")
+            return .result(dialog: "App refresh finished.")
         }
         catch
         {
@@ -182,10 +182,10 @@ private extension RefreshAllAppsIntent
         
         try Task.checkCancellation()
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
+        let installedAppIDs = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context).map(\.objectID) }
         
         try await RefreshIntentExecution.start { finish in
-            let operation = try AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: self.presentsNotifications) { result in
+            let operation = try AppManager.shared.backgroundRefresh(installedAppIDs, presentsNotifications: self.presentsNotifications) { result in
                 do
                 {
                     let results = try result.get()

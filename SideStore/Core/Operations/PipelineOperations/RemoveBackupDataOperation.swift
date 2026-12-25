@@ -43,10 +43,10 @@ final class RemoveBackupDataOperation: BasePipelineOperation<InstallAppOperation
         
         self.setProgress(60)
         let intent = NSFileAccessIntent.writingIntent(with: backupDirectoryURL, options: [.forDeleting])
-        try await self.coordinator.coordinate(with: [intent], queue: self.coordinatorQueue)
-        
-        self.setProgress(80)
-        try self.removeBackupItem(at: intent.url, backupDirectoryURL: backupDirectoryURL, coordinatorError: nil)
+        try await self.coordinator.coordinateDeleting(intent, queue: self.coordinatorQueue) { url in
+            self.setProgress(80)
+            try self.removeBackupItem(at: url, backupDirectoryURL: backupDirectoryURL)
+        }
         
         self.setProgress(100)
         return true
@@ -56,8 +56,7 @@ final class RemoveBackupDataOperation: BasePipelineOperation<InstallAppOperation
         FileManager.default.backupDirectoryURL(for: installedApp)
     }
     
-    private func removeBackupItem(at url: URL, backupDirectoryURL: URL, coordinatorError: Error?) throws {
-        if let coordinatorError { throw coordinatorError }
+    private func removeBackupItem(at url: URL, backupDirectoryURL: URL) throws {
         guard FileManager.default.fileExists(atPath: url.path) else {
             debugLog("[RemoveBackupDataOperation] Backup directory does not exist at coordinated URL: \(url.path)")
             return

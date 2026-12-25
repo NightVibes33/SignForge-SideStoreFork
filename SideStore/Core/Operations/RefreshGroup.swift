@@ -22,7 +22,10 @@ final class RefreshGroup: NSObject
     var completionHandler: (([String: Result<InstalledApp, Error>]) -> Void)?
     var beginInstallationHandler: ((InstalledApp) -> Void)?
         
-    private(set) var results = [String: Result<InstalledApp, Error>]()
+    private var resultStorage = [String: Result<InstalledApp, Error>]()
+    var results: [String: Result<InstalledApp, Error>] {
+        lock.withLock { resultStorage }
+    }
     
     // Keep strong references to managed object contexts
     // so they don't die out from under us.
@@ -41,7 +44,7 @@ final class RefreshGroup: NSObject
     func set(_ result: Result<InstalledApp, Error>, forAppWithBundleIdentifier bundleIdentifier: String)
     {
         self.lock.withLock {
-            self.results[bundleIdentifier] = result
+            self.resultStorage[bundleIdentifier] = result
             
             switch result
             {

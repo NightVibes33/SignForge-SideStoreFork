@@ -45,27 +45,53 @@ private enum ExpectedFailure: Error { case failed }
         var rejected = false
         do { try await mixed.loadPersistentStores() } catch { rejected = true }
         precondition(rejected, "a partially loaded stack must report an error")
-        let gate = DatabaseStartupGate(), counter = Counter()
+        let gate = DatabaseStartupGate(), loadAttempts = Counter(), prepareAttempts = Counter()
+        let retryContainer = container()
+        retryContainer.persistentStoreDescriptions = [descriptor(dir.appendingPathComponent("retry.sqlite"))]
         do {
-            try await gate.start { throw ExpectedFailure.failed }
-            fatalError("first start must fail")
+            try await gate.start(loadStores: {
+                await loadAttempts.increment()
+                throw ExpectedFailure.failed
+            }, prepare: {
+                fatalError("preparation must not run after a load failure")
+            })
+            fatalError("first load must fail")
         } catch ExpectedFailure.failed {}
         precondition(!gate.isStarted)
+        do {
+            try await gate.start(loadStores: {
+                await loadAttempts.increment()
+                try await retryContainer.loadPersistentStores()
+            }, prepare: {
+                await prepareAttempts.increment()
+                throw ExpectedFailure.failed
+            })
+            fatalError("first preparation must fail")
+        } catch ExpectedFailure.failed {}
+        precondition(!gate.isStarted && retryContainer.persistentStoreCoordinator.persistentStores.count == 1)
+
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 0..<100 {
                 group.addTask {
-                    try await gate.start {
-                        await counter.increment()
+                    try await gate.start(loadStores: {
+                        fatalError("already-open database must not be reopened on preparation retry")
+                    }, prepare: {
+                        await prepareAttempts.increment()
                         try await Task.sleep(nanoseconds: 50_000_000)
-                    }
+                    })
                 }
             }
             try await group.waitForAll()
         }
-        try await gate.start { fatalError("a successful start must not run again") }
-        let attempts = await counter.value
-        precondition(attempts == 1 && gate.isStarted)
-        print("PASS: failed start can be retried; 100 concurrent callers share one successful retry")
+        try await gate.start(loadStores: {
+            fatalError("successful start must not open again")
+        }, prepare: {
+            fatalError("successful start must not prepare again")
+        })
+        let loads = await loadAttempts.value, preparations = await prepareAttempts.value
+        precondition(loads == 2 && preparations == 2 && gate.isStarted)
+        precondition(retryContainer.persistentStoreCoordinator.persistentStores.count == 1)
+        print("PASS: failed load retries, failed preparation keeps SQLite store open, 100 concurrent retries share one preparation")
         print("PASS: real SQLite two-store async load, explicit empty configuration error, mixed success/failure propagates once")
     }
 }

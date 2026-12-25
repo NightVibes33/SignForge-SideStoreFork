@@ -1,7 +1,7 @@
 name: Core reliability audit
 on:
   push:
-    branches: [audit/app-core-reliability]
+    branches: [audit/app-core-reliability, audit/v4-core-postmerge]
   workflow_dispatch:
 permissions:
   contents: read

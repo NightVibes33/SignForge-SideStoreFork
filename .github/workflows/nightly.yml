@@ -54,6 +54,8 @@ jobs:
           "$RUNNER_TEMP/model-regression"
           swiftc -swift-version 5 AltStore/Core/Model/DatabaseManager/PersistentContainer.swift AltStore/Core/Model/MergePolicies/RelationshipPreservingMergePolicy.swift scripts/tests/database-model/ContainerRegression.swift -o "$RUNNER_TEMP/container-regression"
           "$RUNNER_TEMP/container-regression"
+          swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift AltStore/Core/Model/LoggedError.swift scripts/tests/database-model/LoggedErrorRegression.swift -o "$RUNNER_TEMP/logged-error-regression"
+          "$RUNNER_TEMP/logged-error-regression"
       - name: Build unsigned SideStore Nightly IPA
         run: |
           set -euo pipefail

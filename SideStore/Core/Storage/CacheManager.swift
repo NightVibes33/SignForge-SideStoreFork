@@ -83,7 +83,11 @@ public final class CacheManager {
         }
         
         // 2. Temporary directory size
-        totalSize += getDirectorySize(at: fileManager.temporaryDirectory)
+        // Match actual reclaimable entries; a pending import is owned work, not cache.
+        if !AppManager.shared.isActivelyManagingAnyApp,
+           let tempItems = try? TemporaryCachePolicy.clearableItems(in: fileManager.temporaryDirectory) {
+            totalSize += tempItems.reduce(Int64(0)) { $0 + calculateSize(of: $1) }
+        }
         
         // 3. Uninstalled app backup directories size
         if let backupsDirectory = fileManager.appBackupsDirectory,

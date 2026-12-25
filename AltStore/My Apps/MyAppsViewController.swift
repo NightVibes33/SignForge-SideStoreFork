@@ -49,6 +49,32 @@ enum BackupSnapshotPromotion {
 }
 // MARK: - End backup promotion
 
+// MARK: - Backup UI ownership (Foundation only)
+struct BackupActionGate {
+    private var active: Set<String> = []
+    mutating func begin(_ key: String) -> Bool { active.insert(key).inserted }
+    mutating func finish(_ key: String) { active.remove(key) }
+    func isBusy(_ key: String) -> Bool { active.contains(key) }
+}
+
+enum BackupExportStaging {
+    static func prepare(name: String, parent: URL = FileManager.default.temporaryDirectory,
+                        write: (URL) throws -> Void) throws -> URL {
+        let folder = parent.appendingPathComponent("SideStore-backup-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let fileName = name.replacingOccurrences(of: "/", with: "-")
+        let output = folder.appendingPathComponent("\(fileName) Backup.zip")
+        do {
+            try write(output)
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+}
+// MARK: - End backup UI ownership
+
 private let maximumCollapsedUpdatesCount = 2
 
 extension MyAppsViewController
@@ -86,6 +112,7 @@ class MyAppsViewController: UICollectionViewController
     private var refreshGroup: RefreshGroup?
     private var sideloadingProgress: Progress?
     private var dropDestinationIndexPath: IndexPath?
+    private var backupActions = BackupActionGate()
     private var isCheckingForUpdates = false
     private var didChangeActiveApps = false
     private var previousInactiveAppsCount = 0
@@ -1747,6 +1774,14 @@ private extension MyAppsViewController
         self.present(alertController, animated: true, completion: nil)
     }
     
+    private func beginBackupAction(_ key: String) -> Bool {
+        guard backupActions.begin(key) else {
+            ToastView(text: NSLocalizedString("A backup operation is already running.", comment: ""), detailText: nil).show(in: self)
+            return false
+        }
+        return true
+    }
+
     func backup(_ installedApp: InstalledApp)
     {
         debugLog("[UI] User clicked 'Back Up' for app: \(installedApp.bundleIdentifier)")
@@ -1759,8 +1794,11 @@ private extension MyAppsViewController
             
             let actionTitle = String(format: NSLocalizedString("Back Up %@", comment: ""), installedApp.name)
             alertController.addAction(UIAlertAction(title: actionTitle, style: .default, handler: { (action) in
+                let key = installedApp.bundleIdentifier
+                guard self.beginBackupAction(key) else { return }
                 debugLog("[UI] User confirmed backup dialog for app: \(installedApp.bundleIdentifier). Triggering AppManager.shared.backup.")
                 AppManager.shared.backup(installedApp, presentingViewController: self) { (result) in
+                    DispatchQueue.main.async { self.backupActions.finish(key) }
                     do
                     {
                         let app = try result.get()
@@ -1795,18 +1833,23 @@ private extension MyAppsViewController
     }
     
     func importBackup(for installedApp: InstalledApp, isZip: Bool = false){
+        let key = installedApp.bundleIdentifier
+        let name = installedApp.name
+        guard presentedViewController == nil, beginBackupAction(key) else { return }
         ImportExport.importBackup(presentingViewController: self, for: installedApp, isZip: isZip) { result in
-            var toast: ToastView
-            switch(result){
-            case .failure(let error):
-                toast = ToastView(error: error, opensLog: false)
-                break
-            case .success:
-                toast = ToastView(text: "Import Backup successful for \(installedApp.name)",
-                                  detailText: "Use 'Restore Backup' option to restore data from this imported backup")
-            }
             DispatchQueue.main.async {
+                self.backupActions.finish(key)
+                if case .failure(let error) = result, error is CancellationError { return }
+                let toast: ToastView
+                switch result {
+                case .failure(let error):
+                    toast = ToastView(error: error, opensLog: false)
+                case .success:
+                    toast = ToastView(text: "Import Backup successful for \(name)",
+                                      detailText: "Use 'Restore Backup' option to restore data from this imported backup")
+                }
                 toast.show(in: self)
+                self.reconfigureVisibleCells()
             }
         }
     }
@@ -1819,8 +1862,11 @@ private extension MyAppsViewController
             alertController.addAction(.cancel)
             alertController.addAction(UIAlertAction(title: NSLocalizedString("Restore Backup", comment: ""), style: .destructive, handler: { (action) in
                 Task { @MainActor in
+                    let key = installedApp.bundleIdentifier
+                    guard self.beginBackupAction(key) else { return }
                     if previous {
                         guard let current = FileManager.default.backupDirectoryURL(for: installedApp) else {
+                            self.backupActions.finish(key)
                             ToastView(error: CocoaError(.fileNoSuchFile), opensLog: false).show(in: self)
                             return
                         }
@@ -1830,11 +1876,13 @@ private extension MyAppsViewController
                                 try BackupSnapshotPromotion.promote(previous: prior, current: current)
                             }.value
                         } catch {
+                            self.backupActions.finish(key)
                             ToastView(error: error, opensLog: false).show(in: self)
                             return
                         }
                     }
                     AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
+                        DispatchQueue.main.async { self.backupActions.finish(key) }
                         do
                         {
                             let app = try result.get()
@@ -1870,33 +1918,56 @@ private extension MyAppsViewController
     func exportBackup(for installedApp: InstalledApp, asZip: Bool = false)
     {
         guard let backupURL = FileManager.default.backupDirectoryURL(for: installedApp) else { return }
-        
+
         #if !os(tvOS)
-        let exportURL: URL
+        let key = installedApp.bundleIdentifier
+        let name = installedApp.name
+        guard beginBackupAction(key) else { return }
         if asZip {
-            let zipURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(installedApp.name) Backup.zip")
+            ToastView(text: NSLocalizedString("Preparing backup archive…", comment: ""), detailText: nil).show(in: self)
+        }
+        Task { @MainActor in
+            let exportURL: URL
             do {
-                try FileManager.default.zipDirectory(at: backupURL, to: zipURL)
-                exportURL = zipURL
+                if asZip {
+                    exportURL = try await Task.detached(priority: .userInitiated) {
+                        try BackupExportStaging.prepare(name: name) { destination in
+                            try FileManager.default.zipDirectory(at: backupURL, to: destination)
+                        }
+                    }.value
+                } else {
+                    exportURL = backupURL
+                }
             } catch {
+                self.backupActions.finish(key)
                 ToastView(error: error, opensLog: true).show(in: self)
                 return
             }
-        } else {
-            exportURL = backupURL
+
+            // Export completion must not route through the IPA import delegate.
+            // The handler owns exactly this sheet and its temporary archive.
+            let finish: (URL?) -> Void = { [weak self] _ in
+                self?.backupActions.finish(key)
+                if asZip {
+                    DispatchQueue.global(qos: .utility).async {
+                        try? FileManager.default.removeItem(at: exportURL.deletingLastPathComponent())
+                    }
+                }
+            }
+            guard self.viewIfLoaded?.window != nil, self._viewDidAppear, self.presentedViewController == nil else {
+                finish(nil)
+                return
+            }
+            let documentPicker = UIDocumentPickerViewController(forExporting: [exportURL], asCopy: true)
+            let handler = DocumentPickerHandler(completion: finish)
+            handler.attach(to: documentPicker)
+            self.present(documentPicker, animated: true)
         }
-        
-        let documentPicker = UIDocumentPickerViewController(forExporting: [exportURL], asCopy: true)
-        
-        // Don't set delegate to avoid conflicting with import callbacks.
-        // documentPicker.delegate = self
-        
-        self.present(documentPicker, animated: true, completion: nil)
         #else
         TVWebFileTransferManager.shared.startExport(fileURL: backupURL, title: "Export App Backup", presentingVC: self)
         #endif
     }
-    
+
     func deleteBackup(for installedApp: InstalledApp)
     {
         let alertController = UIAlertController(
@@ -1907,6 +1978,9 @@ private extension MyAppsViewController
         alertController.addAction(UIAlertAction(title: UIAlertAction.cancel.title, style: UIAlertAction.cancel.style))
         alertController.addAction(UIAlertAction(title: NSLocalizedString("Delete Backup", comment: ""), style: .destructive) { [weak self] _ in
             guard let self = self else { return }
+            let key = installedApp.bundleIdentifier
+            guard self.beginBackupAction(key) else { return }
+            defer { self.backupActions.finish(key) }
             do
             {
                 try FileManager.default.deleteBackup(for: installedApp)

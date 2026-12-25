@@ -44,6 +44,13 @@ with tempfile.TemporaryDirectory() as temp:
     refresh = controller.split("private func performCheckForUpdates(", 1)[1].split("@objc func didChangeAppIcon", 1)[0]
     assert "try await AppManager.shared.fetchSources()" in refresh and "notifications(named:" not in refresh and "context.save()" not in refresh.split("catch let mergeError as MergeError", 1)[0]
     assert "STDERR_FILENO" not in file_stream.read_text()
-    subprocess.run(["xcrun", "swiftc", str(actual), str(widget), str(selected_file), str(helpers), str(more), str(file_stream), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True)
-    subprocess.run([str(work / "suite")], check=True)
+    import_export = (root / "SideStore/Utils/importexport/ImportExport.swift").read_text()
+    backup_helpers = work / "BackupImportTransaction.swift"
+    backup_helpers.write_text("import Foundation\nimport Darwin\n"
+        + import_export[import_export.index("enum BackupImportTransaction"):import_export.index("// MARK: - End backup import transaction")]
+        + controller[controller.index("struct BackupActionGate"):controller.index("// MARK: - End backup UI ownership")])
+    assert "try Self.renameBackupContents" not in import_export
+    assert "importBackupContents(from: selectedURL, to: candidate)" in import_export
+    subprocess.run(["xcrun", "swiftc", str(backup_helpers), str(actual), str(widget), str(selected_file), str(helpers), str(more), str(file_stream), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True, timeout=180)
+    subprocess.run([str(work / "suite")], check=True, timeout=120)
 print("Confirmed destructive file promotion only occurs inside the confirm action.")

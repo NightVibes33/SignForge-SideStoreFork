@@ -33,16 +33,23 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     private lazy var placeholderView = PlaceholderView(frame: .zero)
     
     private var sortButton: UIBarButtonItem?
-    private var previousPageButton: UIBarButtonItem?
-    private var nextPageButton: UIBarButtonItem?
     private let pageSize = 48
-    private var pageCursor = BrowseCatalogPageCursor()
-    private var pageIndex: Int { pageCursor.index }
-    private var hasNextPage: Bool { pageCursor.hasNext }
-    private var catalogLoading = false
+    private var pageCursor = CatalogScrollCursor<NSManagedObjectID>()
+    private var catalogLoading: Bool { pageCursor.isLoading }
+    private var appeared = false
+    private var insertingRows = false
+    private var pendingReset = false
+    private var needsCatalogRefresh = false
+    private var userRequestedRefresh = false
+    private lazy var retryButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.setTitle(NSLocalizedString("Retry", comment: ""), for: .normal)
+        button.addTarget(self, action: #selector(retryCatalog), for: .primaryActionTriggered)
+        button.isHidden = true
+        return button
+    }()
     private var catalogError: Error?
     private var catalogTask: Task<Void, Never>?
-    private var catalogGeneration = UUID()
     private var inlineSearchText: String?
     private var inlineSearchPredicate: NSPredicate?
     private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
@@ -100,6 +107,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
         #endif
 
         self.collectionView.register(AppCardCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
+        self.collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "UnavailableApp")
+        placeholderView.stackView.addArrangedSubview(retryButton)
         self.collectionView.register(BrowseCatalogPageFooter.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "BrowseCatalogPageFooter")
         
         self.collectionView.dataSource = self.dataSource
@@ -196,17 +205,32 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
-        // Refresh after returning from an app detail or source-management screen.
-        // Retry even when the very first local read failed. No network refresh is needed.
-        if !catalogLoading { self.loadCatalogPage(reset: false) }
-        else { self.update() }
+        self.update()
+        // Preserve the accumulated rows and their scroll position after opening an app.
+        if needsCatalogRefresh { self.loadCatalogPage(reset: true) }
+        else if !catalogLoading && pageCursor.nextPage == 0 { self.loadCatalogPage(reset: false) }
+        else if !insertingRows { self.collectionView.reloadData() }
     }
     
-    override func viewDidDisappear(_ animated: Bool) 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        appeared = true
+        maybeLoadMore()
+    }
+
+    override func viewDidDisappear(_ animated: Bool)
     {
         super.viewDidDisappear(animated)
-        
+        appeared = false
+        catalogTask?.cancel()
+        pageCursor.cancelRequest()
+        updateScrollStatus()
         self.navigationController?.navigationBar.tintColor = nil
+    }
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        super.scrollViewDidScroll(scrollView)
+        maybeLoadMore()
     }
 }
 
@@ -219,8 +243,15 @@ private extension BrowseViewController
             .receive(on: RunLoop.main) // Delay to next run loop so we receive _current_ value (not previous value).
             .sink { [weak self] result in
                 guard let self else { return }
-                if case .some(.success) = result { self.loadCatalogPage(reset: false) }
-                else { self.update() }
+                if case .some(.success) = result {
+                    if self.userRequestedRefresh { return }
+                    self.needsCatalogRefresh = true
+                    // Do not unexpectedly discard the accumulated list during a background
+                    // refresh. Explicit pull-to-refresh and re-entry adopt the new generation.
+                    if self.dataSource.items.isEmpty && !self.catalogLoading {
+                        self.loadCatalogPage(reset: true)
+                    }
+                } else { self.update() }
             }
             .store(in: &self.cancellables)
     }
@@ -290,13 +321,23 @@ private extension BrowseViewController
         return fetchRequest
     }
     
-    func makeDataSource() -> ArrayCollectionViewDataSource<StoreApp>
+    func makeDataSource() -> ArrayCollectionViewDataSource<NSManagedObjectID>
     {
-        let dataSource = ArrayCollectionViewDataSource<StoreApp>(items: [])
+        let dataSource = ArrayCollectionViewDataSource<NSManagedObjectID>(items: [])
         dataSource.proxy = self
         dataSource.placeholderView = self.placeholderView
-        dataSource.cellConfigurationHandler = { [weak self] (cell, app, indexPath) in
-            guard let self, let cell = cell as? AppCardCollectionViewCell else { return }
+        dataSource.cellIdentifierHandler = { [weak self] path in
+            self?.availableApp(at: path) == nil ? "UnavailableApp" : CellContentGenericCellIdentifier
+        }
+        dataSource.cellConfigurationHandler = { [weak self] (cell, id, indexPath) in
+            guard let self else { return }
+            if let unavailable = cell as? UICollectionViewListCell {
+                var content = UIListContentConfiguration.cell()
+                content.text = NSLocalizedString("App no longer available", comment: "")
+                unavailable.contentConfiguration = content
+                return
+            }
+            guard let app = self.availableApp(with: id), let cell = cell as? AppCardCollectionViewCell else { return }
             cell.usesBrowseSelfSizing = true
             cell.applyHorizontalMargins(from: self.view)
             cell.configure(for: app, showSourceIcon: self.source == nil)
@@ -314,7 +355,7 @@ private extension BrowseViewController
                 guard !Task.isCancelled, let self, let cell,
                       let current = self.collectionView.indexPath(for: cell),
                       self.dataSource.isValidIndexPath(current),
-                      self.dataSource.item(at: current).objectID == objectID else { return }
+                      self.dataSource.item(at: current) == objectID else { return }
                 cell.bannerView.iconImageView.isIndicatingActivity = false
                 cell.bannerView.iconImageView.image = image
             }
@@ -327,19 +368,27 @@ private extension BrowseViewController
         self.loadCatalogPage(reset: true)
     }
 
-    func loadCatalogPage(reset: Bool, debounce: Bool = false, scrollToTop: Bool = false, targetPage: Int? = nil)
+    func loadCatalogPage(reset: Bool, debounce: Bool = false)
     {
         guard isViewLoaded else { return }
-        catalogTask?.cancel()
-        // The cursor describes the rows on screen, not an uncommitted request.
-        if reset { pageCursor = BrowseCatalogPageCursor() }
-        let requested = targetPage ?? pageIndex
-        let generation = UUID()
-        catalogGeneration = generation
-        catalogLoading = true
+        if insertingRows {
+            if reset { pendingReset = true }
+            return
+        }
+        if reset {
+            catalogTask?.cancel()
+            pageCursor = CatalogScrollCursor()
+        }
+        guard let requestToken = pageCursor.begin() else { return }
+        if reset {
+            needsCatalogRefresh = false
+            self.dataSource.items = []
+            collectionView.setContentOffset(
+                CGPoint(x: collectionView.contentOffset.x, y: -collectionView.adjustedContentInset.top), animated: false)
+        }
+        let requested = pageCursor.nextPage
         catalogError = nil
-        if reset { self.dataSource.items = [] }
-        updatePageControls()
+        updateScrollStatus()
         update()
 
         let request = makeFetchRequest(page: requested)
@@ -351,39 +400,58 @@ private extension BrowseViewController
                 if debounce { try await Task.sleep(nanoseconds: 250_000_000) }
                 try Task.checkCancellation()
                 let ids = try await context.perform {
-                    // Fetch at most one page plus a sentinel from the persistent store.
-                    try context.fetch(request)
+                    // Offset consistency: pin a single SQLite generation per scroll session.
+                    // Starting a fresh session replaces the old pin, including after refresh.
+                    if requested == 0 {
+                        context.reset()
+                        try context.setQueryGenerationFrom(.current)
+                    }
+                    return try context.fetch(request)
                 }
                 try Task.checkCancellation()
-                guard let self, self.catalogGeneration == generation else { return }
-                self.catalogLoading = false
-                let viewContext = DatabaseManager.shared.viewContext
-                let apps: [StoreApp] = ids.prefix(pageSize).compactMap { id in
-                    guard let object = try? viewContext.existingObject(with: id),
-                          let app = object as? StoreApp, !app.isDeleted, app.managedObjectContext != nil else { return nil }
-                    return app
+                guard let self, self.pageCursor.owns(requestToken) else { return }
+                let liveIDs = ids.prefix(pageSize).filter { self.availableApp(with: $0) != nil }
+                guard let additions = self.pageCursor.accept(requestToken, ids: Array(liveIDs), hasMore: ids.count > pageSize) else { return }
+                if !self.pageCursor.hasMore {
+                    releaseCatalogReadSnapshot(context)
                 }
-                if !self.pageCursor.commit(requested: requested, rowCount: apps.count, hasNext: ids.count > pageSize) {
-                    // The final page disappeared, including a deletion between the two reads.
-                    self.loadCatalogPage(reset: true, scrollToTop: true)
-                    return
+                let initialCount = self.dataSource.items.count
+                if !additions.isEmpty {
+                    let combined = self.dataSource.items + additions
+                    if initialCount == 0 {
+                        self.dataSource.items = combined
+                    } else {
+                        let paths = additions.indices.map { IndexPath(item: initialCount + $0, section: 0) }
+                        self.insertingRows = true
+                        UIView.performWithoutAnimation {
+                            self.collectionView.performBatchUpdates({
+                                self.dataSource.setItems(combined, with: [])
+                                self.collectionView.insertItems(at: paths)
+                            }) { [weak self] _ in
+                                guard let self else { return }
+                                self.insertingRows = false
+                                if self.pendingReset {
+                                    self.pendingReset = false
+                                    self.loadCatalogPage(reset: true)
+                                } else {
+                                    self.maybeLoadMore()
+                                }
+                            }
+                        }
+                    }
                 }
-                self.dataSource.items = apps
-                self.updatePageControls()
+                self.updateScrollStatus()
                 self.update()
-                if reset || scrollToTop {
-                    self.collectionView.setContentOffset(
-                        CGPoint(x: self.collectionView.contentOffset.x, y: -self.collectionView.adjustedContentInset.top),
-                        animated: false)
-                }
-                debugLog("Browse page fetched: \(apps.count) apps in \(CFAbsoluteTimeGetCurrent() - began) seconds")
+                // A page containing only deleted/duplicate IDs still advanced the SQL cursor.
+                // Permit the next bounded read if the viewport is still near the end.
+                DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
+                debugLog("Browse appended \(additions.count) apps in \(CFAbsoluteTimeGetCurrent() - began) seconds")
             } catch is CancellationError {
-                // A newer query owns the UI. No stale results.
+                return
             } catch {
-                guard let self, self.catalogGeneration == generation else { return }
-                self.catalogLoading = false
+                guard let self, self.pageCursor.reject(requestToken) else { return }
                 self.catalogError = error
-                self.updatePageControls()
+                self.updateScrollStatus()
                 self.update()
                 if !self.dataSource.items.isEmpty { ToastView(error: error).show(in: self) }
                 debugLog("Browse page fetch failed: \(error.localizedDescription)")
@@ -391,43 +459,53 @@ private extension BrowseViewController
         }
     }
 
-    func updatePageControls()
+    func maybeLoadMore() {
+        guard appeared, !catalogLoading, !insertingRows, catalogError == nil, pageCursor.hasMore,
+              collectionView.bounds.height > 0 else { return }
+        // UIKit's contentSize can lag a just-inserted batch. Also require a
+        // visible item near the tail to prevent an accidental eager catalog scan.
+        if !dataSource.items.isEmpty {
+            let count = dataSource.items.count
+            guard collectionView.indexPathsForVisibleItems.contains(where: { $0.item >= max(0, count - 6) }) else { return }
+        }
+        let remaining = collectionView.contentSize.height
+            - (collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom)
+        if remaining <= max(600, collectionView.bounds.height * 1.25) {
+            loadCatalogPage(reset: false)
+        }
+    }
+
+    @objc func retryCatalog() {
+        guard !catalogLoading else { return }
+        loadCatalogPage(reset: false)
+    }
+
+    func updateScrollStatus()
     {
-        previousPageButton?.isEnabled = !catalogLoading && pageIndex > 0
-        nextPageButton?.isEnabled = !catalogLoading && hasNextPage
+        retryButton.isHidden = catalogLoading || catalogError == nil
         if isViewLoaded {
             for case let footer as BrowseCatalogPageFooter in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
                 configureFooter(footer)
             }
         }
-        #if !os(tvOS)
-        navigationItem.prompt = catalogLoading ? NSLocalizedString("Loading…", comment: "") : "Page \(pageIndex + 1)"
-        #endif
     }
 
     func configureFooter(_ footer: BrowseCatalogPageFooter) {
-        footer.pageLabel.text = "Page \(pageIndex + 1)"
-        footer.previousButton.isEnabled = !catalogLoading && pageIndex > 0
-        footer.nextButton.isEnabled = !catalogLoading && hasNextPage
-        footer.onPrevious = { [weak self] in self?.previousCatalogPage() }
-        footer.onNext = { [weak self] in self?.nextCatalogPage() }
-    }
-
-    @objc func previousCatalogPage()
-    {
-        guard !catalogLoading, pageIndex > 0 else { return }
-        loadCatalogPage(reset: false, scrollToTop: true, targetPage: pageIndex - 1)
-    }
-
-    @objc func nextCatalogPage()
-    {
-        guard !catalogLoading, hasNextPage else { return }
-        loadCatalogPage(reset: false, scrollToTop: true, targetPage: pageIndex + 1)
+        footer.configure(loading: catalogLoading, error: catalogError != nil, hasMore: pageCursor.hasMore)
+        footer.onRetry = { [weak self] in self?.retryCatalog() }
     }
 
     func updateSources()
     {
+        userRequestedRefresh = true
         AppManager.shared.updateAllSources { result in
+            // AppManager may publish and call completion in the same run loop. Keep
+            // explicit refresh handling here instead of relying on publisher ordering.
+            if case .success = result {
+                self.loadCatalogPage(reset: true)
+            }
+            // Allow the publisher's enqueued event to see this as explicit.
+            DispatchQueue.main.async { [weak self] in self?.userRequestedRefresh = false }
             #if !os(tvOS)
             self.collectionView.refreshControl?.endRefreshing()
             #endif
@@ -651,14 +729,8 @@ private extension BrowseViewController
         let sortButton = UIBarButtonItem(title: NSLocalizedString("Sort by…", comment: ""), image: sortIcon, primaryAction: nil, menu: sortMenu)
         self.sortButton = sortButton
         
-        let previous = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(previousCatalogPage))
-        let next = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(nextCatalogPage))
-        previous.accessibilityLabel = "Previous catalog page"
-        next.accessibilityLabel = "Next catalog page"
-        self.previousPageButton = previous
-        self.nextPageButton = next
-        self.navigationItem.rightBarButtonItems = [sortButton, next, previous]
-        self.updatePageControls()
+        self.navigationItem.rightBarButtonItems = [sortButton]
+        self.updateScrollStatus()
     }
 }
 
@@ -666,8 +738,13 @@ private extension BrowseViewController
 {
     func availableApp(at path: IndexPath) -> StoreApp? {
         guard dataSource.isValidIndexPath(path) else { return nil }
-        let app = dataSource.item(at: path)
-        return !app.isDeleted && app.managedObjectContext != nil ? app : nil
+        return availableApp(with: dataSource.item(at: path))
+    }
+
+    func availableApp(with id: NSManagedObjectID) -> StoreApp? {
+        guard let app = (try? DatabaseManager.shared.viewContext.existingObject(with: id)) as? StoreApp,
+              !app.isDeleted, app.managedObjectContext != nil else { return nil }
+        return app
     }
 
     @IBAction func performAppAction(_ sender: PillButton)
@@ -735,7 +812,7 @@ private extension BrowseViewController
                     }
                     
                     UIView.performWithoutAnimation {
-                        if let index = self.dataSource.items.firstIndex(where: { $0.objectID == requestedID })
+                        if let index = self.dataSource.items.firstIndex(of: requestedID)
                         {
                             let indexPath = IndexPath(item: index, section: 0)
                             debugLog("BrowseViewController.finish: reloading item at \(indexPath)")
@@ -761,7 +838,7 @@ private extension BrowseViewController
 extension BrowseViewController: UICollectionViewDelegateFlowLayout
 {
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, referenceSizeForFooterInSection section: Int) -> CGSize {
-        guard !dataSource.items.isEmpty, pageIndex > 0 || hasNextPage else { return .zero }
+        guard !dataSource.items.isEmpty else { return .zero }
         return CGSize(width: collectionView.bounds.width, height: 70)
     }
 
@@ -769,6 +846,12 @@ extension BrowseViewController: UICollectionViewDelegateFlowLayout
         let footer = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "BrowseCatalogPageFooter", for: indexPath) as! BrowseCatalogPageFooter
         configureFooter(footer)
         return footer
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if indexPath.item >= max(0, dataSource.items.count - 6) {
+            DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
+        }
     }
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
@@ -823,50 +906,88 @@ enum BrowseCatalogSearch {
     }
 }
 
-// Only commit after the ID fetch AND main-context resolution succeed. A cancelled or
-// failed request must leave the rows, footer, page number and retry direction intact.
-private struct BrowseCatalogPageCursor {
-    private(set) var index = 0
-    private(set) var hasNext = false
+// Schedule release in order on the private context. Do not suspend the
+// main actor between accepting the final page and updating its collection.
+func releaseCatalogReadSnapshot(_ context: NSManagedObjectContext) {
+    context.perform {
+        context.reset()
+        try? context.setQueryGenerationFrom(nil)
+    }
+}
 
-    mutating func commit(requested: Int, rowCount: Int, hasNext: Bool) -> Bool {
-        guard requested == 0 || rowCount > 0 else { return false }
-        self.index = requested
-        self.hasNext = hasNext
+// A cursor belongs to one query generation. Only object IDs/keys accumulate;
+// no StoreApp objects, decoded artwork, or cell instances are retained here.
+struct CatalogScrollCursor<ID: Hashable> {
+    private(set) var nextPage = 0
+    private(set) var hasMore = true
+    private var pending: UUID?
+    private var seen = Set<ID>()
+    var isLoading: Bool { pending != nil }
+
+    mutating func begin() -> UUID? {
+        guard pending == nil, hasMore else { return nil }
+        let token = UUID()
+        pending = token
+        return token
+    }
+
+    func owns(_ token: UUID) -> Bool { pending == token }
+
+    mutating func cancelRequest() { pending = nil }
+
+    @discardableResult
+    mutating func reject(_ token: UUID) -> Bool {
+        guard owns(token) else { return false }
+        pending = nil
         return true
+    }
+
+    mutating func accept(_ token: UUID, ids: [ID], hasMore: Bool) -> [ID]? {
+        guard owns(token) else { return nil }
+        pending = nil
+        nextPage += 1
+        self.hasMore = hasMore
+        return ids.filter { seen.insert($0).inserted }
     }
 }
 
 private final class BrowseCatalogPageFooter: UICollectionReusableView {
-    let previousButton = UIButton(type: .system)
-    let nextButton = UIButton(type: .system)
-    let pageLabel = UILabel()
-    var onPrevious: (() -> Void)?
-    var onNext: (() -> Void)?
+    private let status = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let retry = UIButton(type: .system)
+    var onRetry: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        previousButton.setTitle(NSLocalizedString("Previous", comment: ""), for: .normal)
-        nextButton.setTitle(NSLocalizedString("Next", comment: ""), for: .normal)
-        previousButton.addTarget(self, action: #selector(goPrevious), for: .primaryActionTriggered)
-        nextButton.addTarget(self, action: #selector(goNext), for: .primaryActionTriggered)
-        pageLabel.textAlignment = .center
-        pageLabel.font = .preferredFont(forTextStyle: .subheadline)
-        pageLabel.adjustsFontForContentSizeCategory = true
-        let stack = UIStackView(arrangedSubviews: [previousButton, pageLabel, nextButton])
+        status.textAlignment = .center
+        status.font = .preferredFont(forTextStyle: .subheadline)
+        status.adjustsFontForContentSizeCategory = true
+        spinner.hidesWhenStopped = true
+        retry.setTitle(NSLocalizedString("Retry", comment: ""), for: .normal)
+        retry.addTarget(self, action: #selector(retryTapped), for: .primaryActionTriggered)
+        let stack = UIStackView(arrangedSubviews: [spinner, status, retry])
         stack.axis = .horizontal
-        stack.distribution = .fillEqually
+        stack.spacing = 8
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12)
         ])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    @objc private func goPrevious() { onPrevious?() }
-    @objc private func goNext() { onNext?() }
+
+    func configure(loading: Bool, error: Bool, hasMore: Bool) {
+        retry.isHidden = !error
+        if loading { spinner.startAnimating() } else { spinner.stopAnimating() }
+        status.text = error ? NSLocalizedString("Unable to load more", comment: "") :
+            loading ? NSLocalizedString("Loading more apps…", comment: "") :
+            hasMore ? NSLocalizedString("Scroll to load more", comment: "") :
+            NSLocalizedString("All apps loaded", comment: "")
+    }
+
+    @objc private func retryTapped() { onRetry?() }
 }

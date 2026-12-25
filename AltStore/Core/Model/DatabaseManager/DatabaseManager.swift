@@ -87,11 +87,14 @@ public class DatabaseManager: @unchecked Sendable
 
     public func start() async throws
     {
-        try await self.startupGate.start { try await self.performStart() }
+        try await self.startupGate.start(
+            loadStores: { try await self.loadDatabaseStores() },
+            prepare: { try await self.prepareDatabase() }
+        )
     }
 
 
-    private func performStart() async throws
+    private func loadDatabaseStores() async throws
     {
         if self.persistentContainer.isMigrationRequired
         {
@@ -101,7 +104,6 @@ public class DatabaseManager: @unchecked Sendable
         }
 
         try await self.persistentContainer.loadPersistentStores()
-        try await self.prepareDatabase()
     }
 
     public func purgeLoggedErrors(before date: Date? = nil) async throws

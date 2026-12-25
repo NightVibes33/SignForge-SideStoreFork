@@ -61,11 +61,11 @@ final class IntentHandler: NSObject, RefreshAllIntentHandling
             do {
                 try await DatabaseManager.shared.start()
                 let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-                let apps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
+                let appIDs = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context).map(\.objectID) }
                 self.queue.async {
                     self.sendReady(session)
                     do {
-                        session.operation = try AppManager.shared.backgroundRefresh(apps, presentsNotifications: session.handedOff) { result in
+                        session.operation = try AppManager.shared.backgroundRefresh(appIDs, presentsNotifications: session.handedOff) { result in
                             let response: Response
                             do {
                                 let results = try result.get()
