@@ -95,7 +95,8 @@ extension AppsTimelineProviderBase
     private func fetchApps(withBundleIDs bundleIDs: [String]) async throws -> [AppSnapshot]
     {
         let snapshot = WidgetDataManager.shared.fetchSnapshot()
-        let matchingItems = snapshot.allApps.filter { bundleIDs.contains($0.bundleIdentifier) }
+        let requested = Set(bundleIDs)
+        let matchingItems = snapshot.allApps.filter { requested.contains($0.bundleIdentifier) }
         let apps = matchingItems.map { AppSnapshot(item: $0) }
         let sortedApps = apps.sorted { $0.name < $1.name }
         return sortedApps
@@ -120,10 +121,6 @@ extension AppsTimelineProviderBase
             let entry = Entry(date: currentDate, relevance: TimelineEntryRelevance(score: 0.0), apps: snapshots, context: context)
             entries.append(entry)
             
-        case 0:
-            let entry = Entry(date: currentDate, relevance: TimelineEntryRelevance(score: 1.0), apps: snapshots, context: context)
-            entries.append(entry)
-            
         default:
             // To reduce memory consumption, we only generate entries for the next week. This includes:
             // * 1 for each day the "least expired" app is valid (up to 7)
@@ -135,16 +132,13 @@ extension AppsTimelineProviderBase
             let appEntries = (0 ..< numberOfEntries).map { (dayOffset) -> Entry in
                 let entryDate = Calendar.current.date(byAdding: .day, value: dayOffset, to: currentDate) ?? currentDate.addingTimeInterval(Double(dayOffset) * 60 * 60 * 24)
                                 
-                let daysSinceRefresh = entryDate.numberOfCalendarDays(since: firstExpiringApp.refreshedDate)
-                let totalNumberOfDays = firstExpiringApp.expirationDate.numberOfCalendarDays(since: firstExpiringApp.refreshedDate)
-                
-                var score = (entryDate <= firstExpiringApp.expirationDate) ? Float(daysSinceRefresh + 1) / Float(totalNumberOfDays + 1) : 1 // Expired apps have a score of 1.
-                if snapshots.allSatisfy({ $0.expirationDate > currentDate })
-                {
-                    // Unless ALL apps are expired, in which case relevance is 0.
-                    score = 0
-                }
-                
+                let score = WidgetRelevancePolicy.score(
+                    on: entryDate,
+                    firstRefresh: firstExpiringApp.refreshedDate,
+                    firstExpiry: firstExpiringApp.expirationDate,
+                    lastExpiry: lastExpiringApp.expirationDate
+                )
+
                 let entry = Entry(date: entryDate, relevance: TimelineEntryRelevance(score: score), apps: snapshots, context: context)
                 return entry
             }
@@ -232,5 +226,20 @@ class SelectAppTimelineProvider: AppsTimelineProviderBase<SelectAppIntent>, AppI
         let resolved = activeIDs.first ?? Bundle.Info.storeAppBundleIdentifier
         verboseLog("[SelectAppTimelineProvider] resolvedBundleID fallback: \(resolved)")
         return resolved
+    }
+}
+
+// MARK: - WidgetRelevancePolicy
+enum WidgetRelevancePolicy {
+    static func score(on day: Date, firstRefresh: Date, firstExpiry: Date, lastExpiry: Date, calendar: Calendar = .current) -> Float {
+        let entryDay = calendar.startOfDay(for: day)
+        let refreshDay = calendar.startOfDay(for: firstRefresh)
+        let expiryDay = calendar.startOfDay(for: firstExpiry)
+        guard entryDay <= calendar.startOfDay(for: lastExpiry) else { return 0 }
+        guard entryDay < expiryDay else { return 1 }
+        let lifetime = calendar.dateComponents([.day], from: refreshDay, to: expiryDay).day ?? 0
+        let elapsed = calendar.dateComponents([.day], from: refreshDay, to: entryDay).day ?? 0
+        guard lifetime > 0 else { return 0 }
+        return Float(min(max(0, elapsed + 1), lifetime + 1)) / Float(lifetime + 1)
     }
 }

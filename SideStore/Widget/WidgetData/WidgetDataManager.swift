@@ -17,6 +17,8 @@ import TVServices
 public final class WidgetDataManager: @unchecked Sendable {
     public static let shared = WidgetDataManager()
 
+    let publicationOrder = WidgetPublicationOrder()
+
     private let fileName = "widget_data.json"
     private let iconFolderName = "WidgetIcons"
 
@@ -74,13 +76,15 @@ public final class WidgetDataManager: @unchecked Sendable {
         return image
     }
 
-    public func publishWidgetData(activeItems: [WidgetAppItem], allItems: [WidgetAppItem], icons: [String: UIImage] = [:]) {
+    @discardableResult
+    public func publishWidgetData(activeItems: [WidgetAppItem], allItems: [WidgetAppItem], icons: [String: UIImage] = [:]) -> Bool {
         print("[WidgetDataManager] publishWidgetData: \(activeItems.count) active, \(allItems.count) all items, \(icons.count) icons")
         let snapshot = WidgetDataSnapshot(activeApps: activeItems, allApps: allItems, lastUpdated: Date())
         for (bundleID, iconImage) in icons {
             cacheIcon(iconImage, for: bundleID)
         }
-        guard writeSnapshot(snapshot) else { return }
+        guard writeSnapshot(snapshot) else { return false }
+        pruneRemovedIcons(keeping: Set(allItems.map(\.bundleIdentifier)))
         #if !os(tvOS)
         WidgetCenter.shared.reloadAllTimelines()
         print("[WidgetDataManager] Triggered WidgetCenter.shared.reloadAllTimelines()")
@@ -88,6 +92,17 @@ public final class WidgetDataManager: @unchecked Sendable {
         NotificationCenter.default.post(name: .TVTopShelfItemsDidChange, object: nil)
         print("[WidgetDataManager] Triggered TVTopShelfItemsDidChange notification")
         #endif
+        return true
+    }
+
+    private func pruneRemovedIcons(keeping bundleIdentifiers: Set<String>) {
+        guard let directory = iconDirectoryURL,
+              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return }
+        let keep = Set(bundleIdentifiers.map { $0 + ".png" })
+        for file in files where file.pathExtension == "png" && !keep.contains(file.lastPathComponent) {
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// True when the cached PNG for `bundleIdentifier` is missing or differs from `iconImage`.

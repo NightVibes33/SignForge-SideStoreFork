@@ -7,6 +7,7 @@
 //
 
 import AppIntents
+import Foundation
 
 // Shouldn't conform types we don't own to protocols we don't own, so make custom
 // NSError subclass that conforms to CustomLocalizedStringResourceConvertible instead.
@@ -179,6 +180,7 @@ private extension RefreshAllAppsIntent
     {
         try await DatabaseManager.shared.start()
         
+        try Task.checkCancellation()
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
         let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
         
@@ -214,14 +216,63 @@ private extension RefreshAllAppsIntent
 // MARK: - RefreshIntentExecution
 // Kept independent of AppIntents so timing and error paths can be regression tested without an account.
 enum RefreshIntentExecution {
-    static func start(_ body: (@escaping @Sendable (Result<Void, Error>) -> Void) throws -> Void) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            do {
-                try body { continuation.resume(with: $0) }
-            } catch {
-                // AppManager can fail constructing its operation, before scheduling any callback.
-                continuation.resume(throwing: error)
+    // The store operation can already be in flight when the host cancels the shortcut. Stop
+    // waiting without racing its eventual callback or interrupting a device-side install.
+    private final class Completion: @unchecked Sendable {
+        typealias Continuation = CheckedContinuation<Void, Error>
+        private enum State {
+            case idle, waiting(Continuation), finished(Result<Void, Error>)
+        }
+        private let lock = NSLock()
+        private var state: State = .idle
+
+        func register(_ continuation: Continuation) -> Bool {
+            lock.lock()
+            switch state {
+            case .idle:
+                state = .waiting(continuation)
+                lock.unlock()
+                return true
+            case .finished(let result):
+                lock.unlock()
+                continuation.resume(with: result)
+                return false
+            case .waiting:
+                lock.unlock()
+                preconditionFailure("A refresh has one waiter")
             }
+        }
+
+        func finish(_ result: Result<Void, Error>) {
+            lock.lock()
+            switch state {
+            case .idle:
+                state = .finished(result)
+                lock.unlock()
+            case .waiting(let continuation):
+                state = .finished(result)
+                lock.unlock()
+                continuation.resume(with: result)
+            case .finished:
+                lock.unlock()
+            }
+        }
+    }
+
+    static func start(_ body: (@escaping @Sendable (Result<Void, Error>) -> Void) throws -> Void) async throws {
+        let completion = Completion()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard completion.register(continuation) else { return }
+                do {
+                    try Task.checkCancellation()
+                    try body { completion.finish($0) }
+                } catch {
+                    completion.finish(.failure(error))
+                }
+            }
+        } onCancel: {
+            completion.finish(.failure(CancellationError()))
         }
     }
 

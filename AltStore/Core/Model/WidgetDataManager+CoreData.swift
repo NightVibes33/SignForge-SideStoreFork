@@ -12,6 +12,7 @@ import SideSign
 
 extension WidgetDataManager {
     public static func publishCurrentInstalledAppsIfNeeded(in context: NSManagedObjectContext) async {
+        let ticket = WidgetDataManager.shared.publicationOrder.issue()
         // This launch/foreground check compares committed data only. Avoid decoding icons and
         // comparing PNGs on the view context (and therefore on the UI thread).
         let checkContext = await context.performAsync { () -> NSManagedObjectContext in
@@ -21,7 +22,7 @@ extension WidgetDataManager {
             reader.persistentStoreCoordinator = coordinator
             return reader
         }
-        await publish(in: checkContext, onlyIfChanged: true)
+        await publish(in: checkContext, onlyIfChanged: true, ticket: ticket)
     }
 
     private static func currentIcon(for app: InstalledApp) -> UIImage? {
@@ -32,10 +33,11 @@ extension WidgetDataManager {
     }
 
     public static func publishCurrentInstalledApps(in context: NSManagedObjectContext) async {
-        await publish(in: context, onlyIfChanged: false)
+        let ticket = WidgetDataManager.shared.publicationOrder.issue()
+        await publish(in: context, onlyIfChanged: false, ticket: ticket)
     }
 
-    private static func publish(in context: NSManagedObjectContext, onlyIfChanged: Bool) async {
+    private static func publish(in context: NSManagedObjectContext, onlyIfChanged: Bool, ticket: UInt64) async {
         await context.performAsync {
             let activeFetch = InstalledApp.activeAppsFetchRequest()
             activeFetch.returnsObjectsAsFaults = false
@@ -77,17 +79,19 @@ extension WidgetDataManager {
             }
 
             let manager = WidgetDataManager.shared
-            let cached = onlyIfChanged ? manager.readSnapshot() : nil
-            let metadataMatches = cached?.activeApps == activeItems && cached?.allApps == allItems
-            var icons: [String: UIImage] = [:]
-            for app in sortedAllApps {
-                if let icon = currentIcon(for: app),
-                   !metadataMatches || manager.isCachedIconStale(icon, for: app.bundleIdentifier) {
-                    icons[app.bundleIdentifier] = icon
+            manager.publicationOrder.commit(ticket) {
+                let cached = onlyIfChanged ? manager.readSnapshot() : nil
+                let metadataMatches = cached?.activeApps == activeItems && cached?.allApps == allItems
+                var icons: [String: UIImage] = [:]
+                for app in sortedAllApps {
+                    if let icon = currentIcon(for: app),
+                       !metadataMatches || manager.isCachedIconStale(icon, for: app.bundleIdentifier) {
+                        icons[app.bundleIdentifier] = icon
+                    }
                 }
+                if metadataMatches && icons.isEmpty { return true }
+                return manager.publishWidgetData(activeItems: activeItems, allItems: allItems, icons: icons)
             }
-            if metadataMatches && icons.isEmpty { return }
-            manager.publishWidgetData(activeItems: activeItems, allItems: allItems, icons: icons)
         }
     }
 }
