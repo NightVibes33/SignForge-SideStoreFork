@@ -11,10 +11,18 @@ import MinimuxerCommon
 
 // MARK: - Local import staging (Foundation only)
 enum IPAImportStaging {
+    private static let directoryPrefix = "SideStore-import-"
+
+    static func isStagedDirectory(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        guard name.hasPrefix(directoryPrefix) else { return false }
+        return UUID(uuidString: String(name.dropFirst(directoryPrefix.count))) != nil
+    }
+
     /// Never alter the incoming file. Own only the uniquely-created staging directory.
     static func copy(_ input: URL, into parent: URL = FileManager.default.temporaryDirectory) throws -> URL {
         let fm = FileManager.default
-        let dir = parent.appendingPathComponent("SideStore-import-" + UUID().uuidString, isDirectory: true)
+        let dir = parent.appendingPathComponent(directoryPrefix + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false)
         do {
             let output = dir.appendingPathComponent(input.lastPathComponent)

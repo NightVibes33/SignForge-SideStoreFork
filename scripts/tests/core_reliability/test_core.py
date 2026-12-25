@@ -49,6 +49,17 @@ def wiring():
     update=mgr[mgr.index('    func updateAllSources('):mgr.index('    func install(',mgr.index('    func updateAllSources('))]
     require('try context.save()' not in update and 'completion(output)' in update and 'case .failure(let failure)' in update and 'try managedObjectContext.fetch(Source.fetchRequest())' in mgr, 'aggregate refresh forwards mixed/database failure and does not resave completed transactions')
     require(a.index('let previous = try? self.notificationBaseline') < a.index('self.refreshCatalog(previous: previous') and 'previous?.hasNewVersion' in a and 'previous?.isNewNews' in a, 'new-item detection snapshots before fetching and compares after the source transaction')
+    source_import=read('SideStore/DeepLinks/FileImportHandler.swift')
+    require('directoryPrefix + UUID().uuidString' in source_import and
+            'IPAImportStaging.isStagedDirectory($0)' in c and
+            'TemporaryCachePolicy.clearableItems' in z and
+            'guard !AppManager.shared.isActivelyManagingAnyApp' in c,
+            'pending IPA staging is excluded from cache deletion and accounting, and active app operations stop temp cleanup')
+    delete=read(P+'RemoveBackupDataOperation.swift')
+    require(c.count('try await self.coordinator.coordinateDeleting(intent, queue: self.coordinatorQueue) { url in') == 2 and
+            'try await self.coordinator.coordinateDeleting(intent, queue: self.coordinatorQueue) { url in' in delete and
+            'try accessor(request.intent.url)' in c.split('self.coordinate(with: [intent], queue: queue) { error in', 1)[1],
+            'cache and backup mutation run in the file-coordinator accessor itself')
     n=read(S+'ScheduleExpirationWarningNotificationOperation.swift')
     require('withIdentifiers: allIdentifiers' not in n and 'if let firstSchedulingError { throw firstSchedulingError }' in n and 'guard let db = installedApp.managedObjectContext' in n, 'reminder scheduler does not clear every future alert before replacement, or swallow scheduling failure')
     require('try ExportedIPACopy.publish(' in read(P+'ExportResignedIpaOperation.swift') and 'try CompletedBackup.publish(' in read('SideBackup/BackupEngine.swift'), 'staged publication is wired into exports and backups')
@@ -143,6 +154,39 @@ CHECKS = """
             precondition(result == Data([byte]))
         }
         print("PASS backup first publication, subsequent replacement and cache retention")
+        let inboxDir = dir.appendingPathComponent("inbox")
+        try fm.createDirectory(at:inboxDir,withIntermediateDirectories:false)
+        let queued = try IPAImportStaging.copy(src, into:inboxDir)
+        let disposable = inboxDir.appendingPathComponent("disposable")
+        try Data([7]).write(to:disposable)
+        let hidden = inboxDir.appendingPathComponent(".hidden")
+        try Data([8]).write(to:hidden)
+        let reclaimable = try TemporaryCachePolicy.clearableItems(in:inboxDir)
+        precondition(reclaimable.map(\\.lastPathComponent) == ["disposable"])
+        for item in reclaimable { try fm.removeItem(at:item) }
+        let survived = try Data(contentsOf:queued)
+        precondition(survived == Data([3]) && fm.fileExists(atPath:hidden.path))
+        print("PASS actual import staging survives simulated cache sweep; ordinary disposable bytes are removed")
+        #if canImport(Darwin)
+        let deletion = inboxDir.appendingPathComponent("coordinated-delete")
+        try Data([9]).write(to:deletion)
+        let queue = OperationQueue()
+        let coordinator = NSFileCoordinator()
+        let intent = NSFileAccessIntent.writingIntent(with:deletion,options:[.forDeleting])
+        try await coordinator.coordinateDeleting(intent,queue:queue) { url in
+            try FileManager.default.removeItem(at:url)
+        }
+        precondition(!fm.fileExists(atPath:deletion.path))
+        try Data([10]).write(to:deletion)
+        enum TestCoordinationError: Error { case failed }
+        let failing = NSFileAccessIntent.writingIntent(with:deletion,options:[.forDeleting])
+        do {
+            try await coordinator.coordinateDeleting(failing,queue:queue) { _ in throw TestCoordinationError.failed }
+            fatalError("coordinator swallowed accessor error")
+        } catch TestCoordinationError.failed {}
+        precondition(fm.fileExists(atPath:deletion.path))
+        print("PASS real macOS file coordinator accessor deletes only disposable fixture and propagates mutation errors")
+        #endif
         let dates = SideStoreSourceDates()
         let fixed=dates.parse("2023-01-01T00:00:00Z")!
         precondition(dates.parse("2023-01-01") == fixed)
@@ -212,12 +256,18 @@ def swift_tests():
     probe=probe.replace('@preconcurrency import UIKit','').replace('NetServiceDelegate','AuditServiceDelegate').replace('NetService','AuditService').replace('UIApplication','AuditApplication')
     # Expose only waiter count for deterministic scheduling. All logic is the shipping implementation.
     probe=probe.replace('    private var timer:', '    var auditWaiters: Int { waiters.count }\n    private var timer:')
-    inputs=[MOCKS,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),declaration('AltStore/AppDelegate.swift','struct','BackgroundCatalogBaseline: Sendable'),probe,CHECKS]
+    def region(path,start,end):
+        source=read(path)
+        return source[source.index(start):source.index(end,source.index(start))]
+    import_stage=region('SideStore/DeepLinks/FileImportHandler.swift','enum IPAImportStaging','/// Owned URLs')
+    temp_policy=region(S+'ClearAppCacheOperation.swift','enum TemporaryCachePolicy','// MARK: - End temporary cleanup policy')
+    coord='#if canImport(Darwin)\n'+region(S+'ClearAppCacheOperation.swift','extension NSFileCoordinator {','// MARK: - End coordinated file mutation')+'\n#endif'
+    inputs=[MOCKS,import_stage,temp_policy,coord,enum(S+'DownloadAppOperation.swift','SideStoreHTTPStatus'),enum(S+'ClearAppCacheOperation.swift','BackupDirectoryPolicy'),enum(P+'ExportResignedIpaOperation.swift','ExportedIPACopy'),enum('SideBackup/BackupEngine.swift','CompletedBackup'),declaration(S+'FetchSourceOperation.swift','struct','SideStoreSourceDates'),declaration(P+'RefreshAppOperation.swift','struct','RefreshDates: Sendable'),enum(S+'InjectBatchProfilesOperation.swift','BatchRefreshCleanup'),declaration('AltStore/AppDelegate.swift','struct','BackgroundCatalogBaseline: Sendable'),probe,CHECKS]
     with tempfile.TemporaryDirectory() as temp:
         src=pathlib.Path(temp)/'Audit.swift'; binary=pathlib.Path(temp)/'audit'
         src.write_text('\n'.join(inputs))
-        subprocess.run(['swiftc','-parse-as-library',str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary)],check=True)
+        subprocess.run(['swiftc','-parse-as-library',str(src),'-o',str(binary)],check=True,timeout=180)
+        subprocess.run([str(binary)],check=True,timeout=120)
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('--wiring-only',action='store_true')
