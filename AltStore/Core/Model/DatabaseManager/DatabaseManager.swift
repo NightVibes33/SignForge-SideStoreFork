@@ -33,13 +33,22 @@ public class DatabaseManager: @unchecked Sendable
     
     private var ignoreWillMigrateDatabaseNotification = false
 
+    // This Darwin callback addresses DatabaseManager.shared, not a particular
+    // instance. Database recreation must not register another callback that
+    // consumes the same self-migration suppression flag a second time.
+    private static let migrationObserverToken: NSObject = {
+        let token = NSObject()
+        let observer = Unmanaged.passUnretained(token).toOpaque()
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer, ReceivedWillMigrateDatabaseNotification, CFNotificationName.willMigrateDatabase.rawValue, nil, .deliverImmediately)
+        return token
+    }()
+
     private init()
     {
         self.persistentContainer = PersistentContainer(name: AppConstants.Database.name, bundle: Bundle(for: DatabaseManager.self))
         self.persistentContainer.preferredMergePolicy = MergePolicy()
         
-        let observer = Unmanaged.passUnretained(self).toOpaque()
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer, ReceivedWillMigrateDatabaseNotification, CFNotificationName.willMigrateDatabase.rawValue, nil, .deliverImmediately)
+        _ = Self.migrationObserverToken
     }
     
     public class func deleteDatabase() -> Bool
