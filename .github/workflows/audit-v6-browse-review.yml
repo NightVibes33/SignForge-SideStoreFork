@@ -17,4 +17,4 @@ jobs:
       - name: Check cursor, controls, and source badge request wiring
         run: python3 nightly-browse-fix/test-catalog-integrity.py
       - name: Check UIKit controller syntax
-        run: swiftc -frontend -parse AltStore/Browse/{BrowseViewController,FeaturedViewController}.swift AltStore/Core/DataSources/CellContentDataSource.swift
+        run: swiftc -frontend -parse AltStore/Browse/{BrowseViewController,FeaturedViewController}.swift AltStore/Core/DataSources/CellContentDataSource.swift AltStore/Sources/{SourcesViewController,AddSourceViewController}.swift

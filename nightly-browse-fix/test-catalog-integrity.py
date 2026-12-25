@@ -62,6 +62,19 @@ assert "self.shelves.append(contentsOf: additions)" in featured
 assert "self.collectionView.insertSections(sections)" in featured
 assert "if requested == 0 {" in featured and "q.fetchLimit = pageSize + 1" in featured
 
+add = (root / "AltStore/Sources/AddSourceViewController.swift").read_text()
+sources_view = (root / "AltStore/Sources/SourcesViewController.swift").read_text()
+deep = method(sources_view, "    func handleAddSourceDeepLink()")
+assert "newViewContext(parent: nil)" in deep and "managedObjectContext: previewContext" in deep
+assert "previewContext.save" not in deep
+preview = method(add, "    func fetchSourcePreview(")
+assert "promise(.failure(error))" in preview and ".receive(on: RunLoop.main)" in preview
+assert ".switchToLatest()" in method(add, "    func startPipeline()")
+assert "batch.record(result, for: url)" in add and "record(.failure(error))" in add
+batch_start = add.index("private struct RecommendedSourceResults<Value> {")
+batch_end = add.index("\n}", batch_start) + len("\n}")
+batch_source = add[batch_start:batch_end].replace("private struct", "struct", 1)
+
 normalizer = method(browse, "    static func normalizedText(")
 assert "guard let text else { return nil }" in method(browse, "    static func predicate(for text:")
 assert "guard text != globalSearchText" in featured and "guard text != inlineSearchText" in browse
@@ -76,6 +89,18 @@ for controller in (browse, featured):
 fixture = r'''
 import Foundation
 
+// INSERT RECOMMENDED BATCH
+enum FeedError: Error { case offline, invalid }
+let urlA = URL(string: "https://a.invalid")!, urlB = URL(string: "https://b.invalid")!
+var results = RecommendedSourceResults<String>()
+precondition((try? results.orderedResult(for: []).get()) == [])
+results.record(.failure(FeedError.offline), for: urlB)
+if case .failure(let error) = results.orderedResult(for: [urlA, urlB]) { precondition(error is FeedError) }
+else { fatalError("Every failed request must not resolve to success([])") }
+results.record(.success("A"), for: urlA)
+precondition((try? results.orderedResult(for: [urlB, urlA]).get()) == ["A"])
+results.record(.success("B"), for: urlB)
+precondition((try? results.orderedResult(for: [urlB, urlA]).get()) == ["B", "A"])
 final class StoreApp: NSObject {
     var reads = 0
     let value: String
@@ -152,7 +177,7 @@ precondition(Menu.normalizedCategoryKeys([], key: "c").isEmpty)
 print("PASS: real scroll cursor: duplicate triggers, interrupted append, failure/retry, empty deleted page, end, filter reset.")
 print("PASS: actual source membership body, \(count) apps, \(reads) identifier reads; order, duplicate identities, stale inverse clearing, nil vs empty; actual category normalizer for missing/unknown/duplicate keys.")
 '''
-fixture = fixture.replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor).replace("// INSERT TEXT", normalizer)
+fixture = fixture.replace("// INSERT RECOMMENDED BATCH", batch_source).replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor).replace("// INSERT TEXT", normalizer)
 with tempfile.TemporaryDirectory() as directory:
     file = pathlib.Path(directory) / "main.swift"
     file.write_text(fixture)

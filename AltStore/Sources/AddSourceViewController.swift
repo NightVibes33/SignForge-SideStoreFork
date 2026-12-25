@@ -324,7 +324,7 @@ private extension AddSourceViewController
             .receive(on: RunLoop.main)
             .map { $0.0 }
             .removeDuplicates()
-            .flatMap { [weak self] (sourceURLs: [URL]) -> AnyPublisher<[SourcePreviewResult?], Never> in
+            .map { [weak self] (sourceURLs: [URL]) -> AnyPublisher<[SourcePreviewResult?], Never> in
                 guard let self else { return Just([]).eraseToAnyPublisher() }
                 
                 self.viewModel.isLoadingPreview = true
@@ -351,6 +351,7 @@ private extension AddSourceViewController
                         }
                         .eraseToAnyPublisher()
             }
+            .switchToLatest()
             .sink { [weak self] sourcePreviewResults in
                 self?.viewModel.isLoadingPreview = false
                 self?.viewModel.sourcePreviewResults = sourcePreviewResults.compactMap{$0}
@@ -488,10 +489,15 @@ private extension AddSourceViewController
         
         var fetchOperation: FetchSourceOperation?
         return Future<Source, Error> { promise in
-            fetchOperation = try? AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
-                promise(result)
+            do {
+                fetchOperation = try AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
+                    promise(result)
+                }
+            } catch {
+                promise(.failure(error))
             }
         }
+        .receive(on: RunLoop.main)
         .map { source in
             let result = SourcePreviewResult(sourceURL, .success(Managed(wrappedValue: source)))
             return result
@@ -644,32 +650,18 @@ private extension AddSourceViewController
         
         footerView.placeholderView.detailTextLabel.isHidden = true
         
-        var errorText: String? = nil
-        var isError: Bool = false
-        for result in sourcePreviewResults
-        {
-            switch result
-            {
-            case (let sourceURL, .failure(let previewError))? where (self.viewModel.sourceURLs.contains(sourceURL) && !self.viewModel.isLoadingPreview):
-                // The current URL matches the error being displayed, and we're not loading another preview, so show error.
-                
-                errorText = (previewError as NSError).localizedDebugDescription ?? previewError.localizedDescription
-                footerView.placeholderView.textLabel.text = errorText
-                footerView.placeholderView.textLabel.isHidden = false
-                
-                isError = true
-                
-            default:
-                // The current URL does not match the URL of the source/error being displayed, so show loading indicator.
-                errorText = nil
-                footerView.placeholderView.textLabel.isHidden = true
-            }
-        }
-        footerView.placeholderView.textLabel.text = errorText
-        
-        if !isError{
+        let firstFailure: Error? = self.viewModel.isLoadingPreview ? nil :
+            sourcePreviewResults.compactMap { entry -> Error? in
+                guard let entry, self.viewModel.sourceURLs.contains(entry.sourceURL),
+                      case .failure(let error) = entry.result else { return nil }
+                return error
+            }.first
+        let label = footerView.placeholderView.textLabel
+        label.text = firstFailure.map { ($0 as NSError).localizedDebugDescription ?? $0.localizedDescription }
+        label.isHidden = firstFailure == nil
+        if self.viewModel.isLoadingPreview {
             footerView.placeholderView.activityIndicatorView.startAnimating()
-        } else{
+        } else {
             footerView.placeholderView.activityIndicatorView.stopAnimating()
         }
     }
@@ -677,88 +669,41 @@ private extension AddSourceViewController
     func fetchRecommendedSources()
     {
         debugLog("[AddSourceViewController] Fetching recommended sources started (spinner shown)...")
-        // Closure instead of local function so we can capture `self` weakly.
-        let finish: (Result<[Source], Error>) -> Void = { [weak self] result in
-            self?.fetchRecommendedSourcesResult = result.map { _ in () }
-            
-            DispatchQueue.main.async {
-                do
-                {
-                    let sources = try result.get()
-                    debugLog("[AddSourceViewController] Recommended sources spinner stopped. Loaded \(sources.count) source(s) into list: \(sources.map { $0.name })")
-                    
-                    let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
-                    self?.recommendedSourcesDataSource.setItems(sources, with: [sectionUpdate])
-                }
-                catch
-                {
-                    debugLog("[AddSourceViewController] Recommended sources spinner stopped (failed: \(error.localizedDescription))")
-                    
-                    let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
-                    self?.recommendedSourcesDataSource.setItems([], with: [sectionUpdate])
-                }
-            }
+        let finish: @MainActor (Result<[Source], Error>) -> Void = { [weak self] result in
+            guard let self else { return }
+            self.fetchRecommendedSourcesResult = result.map { _ in () }
+            let sources = (try? result.get()) ?? []
+            let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
+            self.recommendedSourcesDataSource.setItems(sources, with: [sectionUpdate])
         }
-        
+
         self.fetchRecommendedSourcesOperation = AppManager.shared.updateKnownSources { [weak self] result in
-            switch result
-            {
-            case .failure(let error): finish(.failure(error))
-            case .success((let defaultSources, _)):
-                
-                // Don't show sources without a sourceURL.
-                let featuredSourceURLs = defaultSources.compactMap { $0.sourceURL }
-                
-                // This context is never saved, but keeps the managed sources alive.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard case .success((let defaults, _)) = result else {
+                    if case .failure(let error) = result { finish(.failure(error)) }
+                    return
+                }
+                let urls = defaults.compactMap { $0.sourceURL }
                 let context = DatabaseManager.shared.persistentContainer.newBackgroundSavingViewContext()
-                self?._fetchRecommendedSourcesContext = context
-                
-                let dispatchGroup = DispatchGroup()
-                
-                var sourcesByURL = [URL: Source]()
-                var fetchError: Error?
-                
-                for sourceURL in featuredSourceURLs
-                {
-                    dispatchGroup.enter()
-                    
-                    do
-                    {
-                        _ = try AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
-                            // Serialize access to sourcesByURL.
-                            context.performAndWait {
-                                switch result
-                                {
-                                case .failure(let error):
-                                    debugLog("Failed to load recommended source \(sourceURL.absoluteString): \(error.localizedDescription) \(error)")
-                                    
-                                case .success(let source):
-                                    sourcesByURL[source.sourceURL] = source
-                                }
-                                
-                                dispatchGroup.leave()
-                            }
+                self._fetchRecommendedSourcesContext = context
+                let group = DispatchGroup()
+                var batch = RecommendedSourceResults<Source>()
+                for url in urls {
+                    group.enter()
+                    let record: @MainActor (Result<Source, Error>) -> Void = { result in
+                        batch.record(result, for: url)
+                        group.leave()
+                    }
+                    do {
+                        _ = try AppManager.shared.fetchSource(sourceURL: url, managedObjectContext: context) { result in
+                            DispatchQueue.main.async { record(result) }
                         }
-                    }
-                    catch
-                    {
-                        debugLog("Failed to start loading recommended source \(sourceURL.absoluteString): \(error.localizedDescription)")
-                        dispatchGroup.leave()
+                    } catch {
+                        record(.failure(error))
                     }
                 }
-                
-                dispatchGroup.notify(queue: .main) {
-                    let sources = featuredSourceURLs.compactMap { sourcesByURL[$0] }
-                    
-                    if let error = fetchError, sources.isEmpty
-                    {
-                        finish(.failure(error))
-                    }
-                    else
-                    {
-                        finish(.success(sources))
-                    }
-                }
+                group.notify(queue: .main) { finish(batch.orderedResult(for: urls)) }
             }
         }
     }
@@ -959,3 +904,23 @@ extension AddSourceViewController: UITextFieldDelegate
     }
 }
 
+
+// Result order follows the recommended URL list, not network completion or a
+// feed's redirected/canonical URL. Record and read only on the caller's main queue.
+private struct RecommendedSourceResults<Value> {
+    private var values: [URL: Value] = [:]
+    private var firstError: Error?
+
+    mutating func record(_ result: Result<Value, Error>, for url: URL) {
+        switch result {
+        case .success(let value): values[url] = value
+        case .failure(let error): if firstError == nil { firstError = error }
+        }
+    }
+
+    func orderedResult(for urls: [URL]) -> Result<[Value], Error> {
+        let ordered = urls.compactMap { values[$0] }
+        if ordered.isEmpty, let firstError { return .failure(firstError) }
+        return .success(ordered)
+    }
+}
