@@ -684,7 +684,12 @@ private extension BrowseViewController
         }
         else
         {
-            self.install(app, at: indexPath) { progress in
+            let requestedID = app.objectID
+            self.install(app, at: indexPath) { [weak self, weak sender] progress in
+                guard let self, let sender, sender.isDescendant(of: self.collectionView) else { return }
+                let point = self.collectionView.convert(sender.center, from: sender.superview)
+                guard let path = self.collectionView.indexPathForItem(at: point),
+                      self.availableApp(at: path)?.objectID == requestedID else { return }
                 sender.progress = progress
             }
         }
@@ -694,6 +699,10 @@ private extension BrowseViewController
     {
         InstallAppDialog.present(storeApp: app, from: self) { [weak self] in
             guard let self, !app.isDeleted, app.managedObjectContext != nil else { return }
+            // PipelineRunner can complete on a detached task. Capture values on the
+            // owning context now; even failure logging must not fault a StoreApp there.
+            let requestedID = app.objectID
+            let requestedBundleID = app.bundleIdentifier
             let previousProgress = AppManager.shared.installationProgress(for: app)
             guard previousProgress == nil else {
                 previousProgress?.cancel()
@@ -714,7 +723,6 @@ private extension BrowseViewController
             
             func finish(_ result: Result<InstalledApp, Error>)
             {
-                debugLog("BrowseViewController.finish invoked with result: \(result) for \(app.bundleIdentifier)")
                 DispatchQueue.main.async {
                     switch result
                     {
@@ -723,11 +731,11 @@ private extension BrowseViewController
                         let toastView = ToastView(error: error, opensLog: true)
                         toastView.show(in: self)
                         
-                    case .success: debugLog("Installed app: \(app.bundleIdentifier)")
+                    case .success: debugLog("Installed app: \(requestedBundleID)")
                     }
                     
                     UIView.performWithoutAnimation {
-                        if let index = self.dataSource.items.firstIndex(where: { $0.objectID == app.objectID })
+                        if let index = self.dataSource.items.firstIndex(where: { $0.objectID == requestedID })
                         {
                             let indexPath = IndexPath(item: index, section: 0)
                             debugLog("BrowseViewController.finish: reloading item at \(indexPath)")
