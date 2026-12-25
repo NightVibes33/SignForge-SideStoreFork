@@ -33,6 +33,10 @@ assert "StoreApp.visibleAppsPredicate" in row and "try context.count(for: reques
 dates = region(source, "    internal func mostRecentCatalogDate(", "\n}\n\npublic extension Source")
 
 
+storage = (base / "StorageExplorerViewModel.swift").read_text()
+sort = region(storage, "        result.sort {", "\n        return result")
+assert "nonisolated static func calculateDirectorySize" in storage
+assert "await Self.calculateDirectorySize" not in storage
 harness = r'''
 import Foundation
 actor Counter {
@@ -65,6 +69,23 @@ struct PlainDocument {
         __TEXT__
     }
 }
+enum SortOption { case name, date, size, type }
+struct Entry {
+    let url: URL
+    var name: String { url.lastPathComponent }
+    let isDirectory: Bool, size: Int
+    let modificationDate = Date(timeIntervalSince1970: 0)
+}
+func sortEntries(_ items: [Entry], _ sortOption: SortOption, _ sortAscending: Bool, _ groupFoldersFirst: Bool) -> [String] {
+    var result = items
+__SORT__
+    return result.map { $0.name }
+}
+let rows = ["z.txt", "a.txt", "m.txt"].map { Entry(url: URL(fileURLWithPath: "/"+$0), isDirectory: false, size: 42) }
+for mode in [SortOption.name, .date, .size, .type] {
+    precondition(sortEntries(rows, mode, false, true) == ["z.txt", "m.txt", "a.txt"])
+    precondition(sortEntries(Array(rows.reversed()), mode, true, true) == ["a.txt", "m.txt", "z.txt"])
+}
 let fixture = [
     "https://example.com/zeta.json", "https://example.com/alpha.json",
     "https://example.com/zeta.json", "https://example.com/a?key=demo",
@@ -93,7 +114,7 @@ precondition(Catalog(_apps: apps, _newsItems: []).mostRecentCatalogDate(unlessCa
 for count in [0, 1, 2, 4, 5, 120] { await schedule(count) }
 print("Passed: six source-count scenarios, mixed failures, scheduling ceiling, URL omissions, order, deduplication, selected-only UTF-8 lines.")
 '''
-script = harness.replace("__SCHEDULER__", scheduler).replace("__RULES__", rules).replace("__TEXT__", line).replace("__DATES__", dates)
+script = harness.replace("__SCHEDULER__", scheduler).replace("__RULES__", rules).replace("__TEXT__", line).replace("__DATES__", dates).replace("__SORT__", sort)
 if sys.argv[1:] == ["--generate"]:
     print(script)
 else:
