@@ -13,7 +13,8 @@ import SideSign
 
 protocol PipelineProgress: Sendable{
     func progress(for operation: AppOperation) -> Progress?
-    func set(_ progress: Progress?, for operation: AppOperation)
+    func reserveProgress(for operation: AppOperation, bundleID: String) -> Progress?
+    func releaseProgress(_ token: Progress, forBundleID bundleID: String)
 }
 protocol PipelineExecutionContext: AnyObject, Sendable {
     var isActivelyManagingAnyApp: Bool { get }
@@ -103,8 +104,26 @@ final class PipelineRunner: Sendable
                  handler: PipelineExecutionHandler,
                  group: RefreshGroup) async throws -> RefreshGroup
     {
-        let operations = operations.filter { progress.progress(for: $0) == nil || progress.progress(for: $0)?.isCancelled == true }
-        guard !operations.isEmpty else { throw OperationError.cancelled }
+        // Claim ownership before any suspension point. A cancelled predecessor may
+        // still be unwinding; it owns its bundle until its cleanup actually runs.
+        var seenBundleIDs = Set<String>()
+        var reservations: [(operation: AppOperation, bundleID: String, token: Progress)] = []
+        for operation in operations {
+            let id = operation.bundleIdentifier
+            guard seenBundleIDs.insert(id).inserted else { continue }
+            guard let token = progress.reserveProgress(for: operation, bundleID: id) else {
+                group.set(.failure(OperationError.cancelled), forAppWithBundleIdentifier: id)
+                continue
+            }
+            reservations.append((operation, id, token))
+        }
+        guard !reservations.isEmpty else { throw OperationError.cancelled }
+        let operations = reservations.map { $0.operation }
+        func releaseReservations() {
+            for reservation in reservations {
+                progress.releaseProgress(reservation.token, forBundleID: reservation.bundleID)
+            }
+        }
         
         let backgroundLease = PipelineBackgroundLease<UIBackgroundTaskIdentifier>()
         await MainActor.run {
@@ -127,9 +146,7 @@ final class PipelineRunner: Sendable
         }
         
         defer {
-            for operation in operations {                   // Clean up progress for all operations
-                progress.set(nil, for: operation)
-            }
+            releaseReservations()
             if let error = group.error {            // Mark error as-is
                 for operation in operations {
                     group.set(.failure(error), forAppWithBundleIdentifier: operation.bundleIdentifier)
@@ -163,11 +180,8 @@ final class PipelineRunner: Sendable
         group.progress.totalUnitCount = Int64(operations.count * 100)
         group.progress.completedUnitCount = 1
         
-        for operation in operations
-        {
-            let progress = Progress.discreteProgress(totalUnitCount: 100)
-            self.progress.set(progress, for: operation)
-            group.progress.addChild(progress, withPendingUnitCount: 100)
+        for reservation in reservations {
+            group.progress.addChild(reservation.token, withPendingUnitCount: 100)
         }
         
         
@@ -252,6 +266,9 @@ final class PipelineRunner: Sendable
             }
         }
 
+        // A completion may synchronously enqueue a retry. Stale deferred cleanup
+        // cannot remove its new token because release checks object identity.
+        releaseReservations()
         await MainActor.run {
             group.completionHandler?(group.results)
         }
@@ -334,7 +351,6 @@ final class PipelineRunner: Sendable
     }
 
     private func recordFailure(_ error: Error, operation: AppOperation, group: RefreshGroup) {
-        progress.set(nil, for: operation)
         let elapsed = CFAbsoluteTimeGetCurrent() - group.operationStartTime
         let isCancelled = Task.isCancelled || error is CancellationError
         let status = isCancelled ? "CANCELLED" : "FAILED"

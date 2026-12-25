@@ -733,34 +733,26 @@ extension AppManager: PipelineProgress, PipelineExecutionContext, PipelineErrorL
 
     func installationProgress(for app: AppProtocol) -> Progress?
     {
-        return self.progressLock.withLock {
-            self.installationProgress[app.bundleIdentifier]
-        }
+        let bundleID = app.bundleIdentifier
+        return self.progressLock.withLock { self.installationProgress[bundleID] }
     }
     
     func refreshProgress(for app: AppProtocol) -> Progress?
     {
+        let bundleID = app.bundleIdentifier
         return self.progressLock.withLock {
-            let bundleID = app.bundleIdentifier
-            
-            guard let progress = self.refreshProgress[bundleID] ?? self.installationProgress[bundleID] else {
-                return nil
-            }
-            
-            guard !progress.isCancelled else {
-                self.refreshProgress[bundleID] = nil
-                self.installationProgress[bundleID] = nil
-                return nil
-            }
-            
+            guard let progress = self.refreshProgress[bundleID] ?? self.installationProgress[bundleID],
+                  !progress.isCancelled else { return nil }
+            // Cancellation can precede cleanup. Only the owning pipeline releases its slot.
             return progress
         }
     }
     
     func isActivelyManagingApp(withBundleID bundleID: String) -> Bool
     {
-        let isActivelyManaging = self.installationProgress.keys.contains(bundleID) || self.refreshProgress.keys.contains(bundleID)
-        return isActivelyManaging
+        self.progressLock.withLock {
+            self.installationProgress[bundleID] != nil || self.refreshProgress[bundleID] != nil
+        }
     }
     
     var isActivelyManagingAnyApp: Bool
@@ -786,24 +778,29 @@ extension AppManager: PipelineProgress, PipelineExecutionContext, PipelineErrorL
         }
     }
     
-    func set(_ progress: Progress?, for operation: AppOperation)
-    {
-        // Access outside critical section to avoid deadlock due to `bundleIdentifier` potentially calling performAndWait() on main thread.
-        let bundleID = operation.bundleIdentifier
-        let operationName = String(describing: operation.loggedErrorOperation)
-
-        self.progressLock.withLock {
-            switch operation
-            {
-            case .install, .update, .reinstall: 
-                self.installationProgress[bundleID] = progress
-            case .refresh, .activate, .deactivate, .deleteApp, .backup, .restore, .resign, .removeApp, .removeDeactivatedApp: 
-                self.refreshProgress[bundleID] = progress
+    func reserveProgress(for operation: AppOperation, bundleID: String) -> Progress? {
+        progressLock.withLock {
+            guard installationProgress[bundleID] == nil, refreshProgress[bundleID] == nil else {
+                return nil
             }
-            debugLog("[AppManager] setProgress: \(progress.map { "\($0)" } ?? "nil") for operation: .\(operationName), totalUnitCount: \(progress?.totalUnitCount ?? 0)")
+            let token = Progress.discreteProgress(totalUnitCount: 100)
+            switch operation {
+            case .install, .update, .reinstall:
+                installationProgress[bundleID] = token
+            case .refresh, .activate, .deactivate, .deleteApp, .backup, .restore, .resign, .removeApp, .removeDeactivatedApp:
+                refreshProgress[bundleID] = token
+            }
+            return token
         }
     }
-    
+
+    func releaseProgress(_ token: Progress, forBundleID bundleID: String) {
+        progressLock.withLock {
+            if installationProgress[bundleID] === token { installationProgress[bundleID] = nil }
+            if refreshProgress[bundleID] === token { refreshProgress[bundleID] = nil }
+        }
+    }
+
     func getMappedError(for operation: AppOperation, error: Error) -> Error {
         var appName: String!
         if let app = operation.app as? (NSManagedObject & AppProtocol) {

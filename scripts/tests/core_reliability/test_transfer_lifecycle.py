@@ -11,6 +11,7 @@ OPS = ROOT / "SideStore/Core/Operations"
 dl = (OPS / "StandaloneOperations/DownloadAppOperation.swift").read_text()
 runner = (OPS / "PipelineRunner.swift").read_text()
 base = (OPS / "AsyncOperation.swift").read_text()
+manager = (ROOT / "AltStore/Managing Apps/AppManager.swift").read_text()
 
 def between(text, start, end):
     pos = text.index(start)
@@ -54,6 +55,17 @@ methods = between(dl, "    func downloadFile(from", "    private func downloadDe
 methods = methods.replace("private func downloadDependencyFile(", "func downloadDependencyFile(")
 lease = between(runner,"final class PipelineBackgroundLease","// MARK: - End pipeline completion boundary")
 delegate = dl[dl.index("private final class DownloadProgressDelegate"):]
+reserve = between(manager, "    func reserveProgress(for operation:", "    func getMappedError(")
+registry = """
+enum AppOperation {
+    case install, update, reinstall, refresh, activate, deactivate, deleteApp, backup, restore, resign, removeApp, removeDeactivatedApp
+}
+final class Registry: @unchecked Sendable {
+    private let progressLock = NSLock()
+    private var installationProgress: [String:Progress] = [:]
+    private var refreshProgress: [String:Progress] = [:]
+""" + reserve + "}"
+
 
 checks = r"""
 @main struct Tests {
@@ -93,6 +105,23 @@ checks = r"""
         group = nil
         precondition(probe == nil && success.value == 1 && missing.value == 1)
         print("PASS the exact production completion releases its group and delivers result/error")
+
+        let registry = Registry(), claims = Counter()
+        DispatchQueue.concurrentPerform(iterations: 96) { i in
+            let op: AppOperation = i.isMultiple(of: 2) ? .update : .refresh
+            if registry.reserveProgress(for: op, bundleID: "shared") != nil { claims.bump() }
+        }
+        precondition(claims.value == 1)
+        let owner = registry.reserveProgress(for: .backup, bundleID: "another")!
+        owner.cancel()
+        precondition(registry.reserveProgress(for: .install, bundleID: "another") == nil)
+        registry.releaseProgress(owner, forBundleID: "another")
+        let newer = registry.reserveProgress(for: .install, bundleID: "another")!
+        registry.releaseProgress(owner, forBundleID: "another")
+        precondition(registry.reserveProgress(for: .refresh, bundleID: "another") == nil)
+        registry.releaseProgress(newer, forBundleID: "another")
+        precondition(registry.reserveProgress(for: .refresh, bundleID: "another") != nil)
+        print("PASS 96 concurrent cross-category claims, independent IDs, cancelled predecessor and stale cleanup")
 
         let slot = DownloadCancellationSlot(), old = UUID(), next = UUID()
         let cancels = Counter()
@@ -137,6 +166,11 @@ assert "lock.withLock { cancelled = true }" in base
 assert "super.cancel()\n        self.transfers.cancel()" in dl
 assert "try await downloadDependencyFile(from: dependency.downloadURL)" in dl
 assert runner.count("backgroundLease.takeForEnding()") == 2
+perform = between(runner, "    func perform(_ operations:", "    func performOperation(for")
+assert perform.index("progress.reserveProgress(") < perform.index("await MainActor.run")
+assert perform.index("releaseReservations()\n        await MainActor.run") < perform.index("group.completionHandler?")
+assert "progress.set(nil," not in runner and "self.progress.set(progress" not in runner
+assert "self.refreshProgress[bundleID] = nil" not in between(manager, "    func refreshProgress(for", "    func isActivelyManagingApp")
 
 with tempfile.TemporaryDirectory() as temp:
     folder = Path(temp)
@@ -156,7 +190,7 @@ with tempfile.TemporaryDirectory() as temp:
                 threading.Event().wait(15)
         def log_message(self, *_): pass
     source = folder / "T.swift"
-    source.write_text("\n".join([preamble, closure, host, check, methods, "}", lease, delegate, checks]))
+    source.write_text("\n".join([preamble, closure, host, check, methods, "}", lease, delegate, registry, checks]))
     binary = folder / "run"
     subprocess.run(["swiftc", "-parse-as-library", str(source), "-o", str(binary)], check=True, timeout=120)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
