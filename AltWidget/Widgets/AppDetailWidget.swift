@@ -63,6 +63,7 @@ private struct AppDetailWidgetView: View
         Group {
             if let app = apps.first
             {
+                let isExpired = date >= app.expirationDate
                 let daysRemaining = app.expirationDate.numberOfCalendarDays(since: date)
                     
                 GeometryReader { (geometry) in
@@ -86,16 +87,13 @@ private struct AppDetailWidgetView: View
                             
                             HStack(alignment: .center) {
                                 let expirationText: Text = {
-                                    switch daysRemaining
-                                    {
-                                    case ..<0: return Text("Expired")
-                                    case 1: return Text("1 day")
-                                    default: return Text("\(daysRemaining) days")
-                                    }
+                                    if isExpired { return Text("Expired") }
+                                    if daysRemaining == 1 { return Text("1 day") }
+                                    return Text("\(daysRemaining) days")
                                 }()
                                 
                                 (
-                                    Text("Expires in\n")
+                                    (isExpired ? Text(verbatim: "") : Text("Expires in\n"))
                                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                                         .foregroundColor(Color.white.opacity(0.45)) +
                                     
@@ -109,7 +107,7 @@ private struct AppDetailWidgetView: View
                                 
                                 Spacer()
                                 
-                                if daysRemaining >= 0
+                                if !isExpired
                                 {
                                     Countdown(startDate: app.refreshedDate,
                                               endDate: app.expirationDate,

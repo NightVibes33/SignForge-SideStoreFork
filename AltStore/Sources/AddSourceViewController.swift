@@ -83,7 +83,7 @@ class AddSourceViewController: UICollectionViewController
         let layout = self.makeLayout()
         self.collectionView.collectionViewLayout = layout
         
-        self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
+        self.collectionView.register(AddSourceBannerCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         self.collectionView.register(AddSourceTextFieldCell.self, forCellWithReuseIdentifier: ReuseID.textFieldCell.rawValue)
         
         self.collectionView.register(UICollectionViewListCell.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: UICollectionView.elementKindSectionHeader)
@@ -237,7 +237,7 @@ private extension AddSourceViewController
         dataSource.cellConfigurationHandler = { [weak self] cell, source, indexPath in
             guard let self else { return }
             
-            let cell = cell as! AppBannerCollectionViewCell
+            let cell = cell as! AddSourceBannerCell
             self.configure(cell, with: source)
         }
         dataSource.prefetchHandler = { (source, indexPath) in
@@ -264,7 +264,7 @@ private extension AddSourceViewController
         dataSource.cellConfigurationHandler = { [weak self] cell, source, indexPath in
             guard let self else { return }
             
-            let cell = cell as! AppBannerCollectionViewCell
+            let cell = cell as! AddSourceBannerCell
             self.configure(cell, with: source)
         }
         dataSource.prefetchHandler = { (source, indexPath) in
@@ -324,7 +324,7 @@ private extension AddSourceViewController
             .receive(on: RunLoop.main)
             .map { $0.0 }
             .removeDuplicates()
-            .flatMap { [weak self] (sourceURLs: [URL]) -> AnyPublisher<[SourcePreviewResult?], Never> in
+            .map { [weak self] (sourceURLs: [URL]) -> AnyPublisher<[SourcePreviewResult?], Never> in
                 guard let self else { return Just([]).eraseToAnyPublisher() }
                 
                 self.viewModel.isLoadingPreview = true
@@ -351,6 +351,7 @@ private extension AddSourceViewController
                         }
                         .eraseToAnyPublisher()
             }
+            .switchToLatest()
             .sink { [weak self] sourcePreviewResults in
                 self?.viewModel.isLoadingPreview = false
                 self?.viewModel.sourcePreviewResults = sourcePreviewResults.compactMap{$0}
@@ -488,10 +489,15 @@ private extension AddSourceViewController
         
         var fetchOperation: FetchSourceOperation?
         return Future<Source, Error> { promise in
-            fetchOperation = try? AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
-                promise(result)
+            do {
+                fetchOperation = try AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
+                    promise(result)
+                }
+            } catch {
+                promise(.failure(error))
             }
         }
+        .receive(on: RunLoop.main)
         .map { source in
             let result = SourcePreviewResult(sourceURL, .success(Managed(wrappedValue: source)))
             return result
@@ -557,8 +563,9 @@ private extension AddSourceViewController
 
 private extension AddSourceViewController
 {
-    func configure(_ cell: AppBannerCollectionViewCell, with source: Source)
+    func configure(_ cell: AddSourceBannerCell, with source: Source)
     {
+        cell.represent(source)
         cell.bannerView.style = .source
         cell.layoutMargins.top = 5
         cell.layoutMargins.bottom = 5
@@ -571,8 +578,9 @@ private extension AddSourceViewController
         cell.bannerView.iconImageView.image = nil
         cell.bannerView.iconImageView.isIndicatingActivity = true
         
-        let config = UIImage.SymbolConfiguration(scale: .medium)
         cell.bannerView.button.setTitle(nil, for: .normal)
+        cell.bannerView.button.setImage(nil, for: .normal)
+        cell.bannerView.button.isEnabled = false
         cell.bannerView.button.imageView?.contentMode = .scaleAspectFit
         cell.bannerView.button.contentHorizontalAlignment = .fill // Fill entire button with imageView
         cell.bannerView.button.contentVerticalAlignment = .fill
@@ -583,50 +591,50 @@ private extension AddSourceViewController
         // mark the button with label (useful for accessibility and for UITests)
         cell.bannerView.button.accessibilityIdentifier = "add"
         
-        func setButtonIcon()
-        {
-            Task(priority: .userInitiated) { [weak cell] in
-                guard let cell else { return }
-                
-                var isSourceAlreadyPersisted = false
-                do
-                {
-                    isSourceAlreadyPersisted = try await source.isAdded()
-                }
-                catch
-                {
-                    debugLog("Failed to determine if source is added. \(error)")
-                }
-                    
-                // use the plus icon by default
-                var buttonIcon = UIImage(systemName: "plus.circle.fill", withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal)
-                
-                // if the source is already added/staged for adding, use the checkmark icon
-                let isStagedForAdd = self.stagedForAdd[source] == true
-                if isStagedForAdd || isSourceAlreadyPersisted
-                {
-                    buttonIcon = UIImage(systemName: "checkmark.circle.fill", withConfiguration: config)?
-                                    .withTintColor(isSourceAlreadyPersisted ? .green : .white, renderingMode: .alwaysOriginal)
-                }
-                cell.bannerView.button.setImage(buttonIcon, for: .normal)
-                cell.bannerView.button.isEnabled = !isSourceAlreadyPersisted
-            }
-        }
-        
-        // set the icon
-        setButtonIcon()
-        
-        let action = UIAction(identifier: .addSource) { [weak self] _ in
-            guard let self else { return }
-            
-            self.stagedForAdd[source, default: false].toggle()
+        self.updateButtonIcon(for: source, in: cell)
 
-            // update the button icon
-            setButtonIcon()
+        let action = UIAction(identifier: .addSource) { [weak self, weak cell, weak source] _ in
+            guard let self, let cell, let source,
+                  cell.statusRequest.represents(ObjectIdentifier(source)),
+                  cell.bannerView.button.isEnabled,
+                  !source.isDeleted, source.managedObjectContext != nil else { return }
+
+            self.stagedForAdd[source, default: false].toggle()
+            self.updateButtonIcon(for: source, in: cell)
         }
         cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
     }
-    
+
+    func updateButtonIcon(for source: Source, in cell: AddSourceBannerCell)
+    {
+        let representedID = ObjectIdentifier(source)
+        guard let token = cell.statusRequest.begin(for: representedID) else { return }
+        cell.statusTask?.cancel()
+        cell.bannerView.button.isEnabled = false
+        cell.statusTask = Task(priority: .userInitiated) { @MainActor [weak self, weak cell] in
+            var isSourceAlreadyPersisted = false
+            do {
+                isSourceAlreadyPersisted = try await source.isAdded()
+            } catch is CancellationError {
+                return
+            } catch {
+                debugLog("Failed to determine if source is added. \(error)")
+            }
+
+            // A reusable cell or its status request may have changed while awaiting the database.
+            guard !Task.isCancelled, let self, let cell,
+                  cell.statusRequest.owns(token, for: representedID) else { return }
+            cell.statusTask = nil
+            let config = UIImage.SymbolConfiguration(scale: .medium)
+            let isStaged = self.stagedForAdd[source] == true
+            let symbol = (isStaged || isSourceAlreadyPersisted) ? "checkmark.circle.fill" : "plus.circle.fill"
+            let tint: UIColor = isSourceAlreadyPersisted ? .green : .white
+            let icon = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(tint, renderingMode: .alwaysOriginal)
+            cell.bannerView.button.setImage(icon, for: .normal)
+            cell.bannerView.button.isEnabled = !isSourceAlreadyPersisted
+        }
+    }
+
     func configure(_ footerView: PlaceholderCollectionReusableView, with sourcePreviewResults: [SourcePreviewResult?])
     {
         guard self.viewModel.isShowingPreviewStatus else {
@@ -644,32 +652,18 @@ private extension AddSourceViewController
         
         footerView.placeholderView.detailTextLabel.isHidden = true
         
-        var errorText: String? = nil
-        var isError: Bool = false
-        for result in sourcePreviewResults
-        {
-            switch result
-            {
-            case (let sourceURL, .failure(let previewError))? where (self.viewModel.sourceURLs.contains(sourceURL) && !self.viewModel.isLoadingPreview):
-                // The current URL matches the error being displayed, and we're not loading another preview, so show error.
-                
-                errorText = (previewError as NSError).localizedDebugDescription ?? previewError.localizedDescription
-                footerView.placeholderView.textLabel.text = errorText
-                footerView.placeholderView.textLabel.isHidden = false
-                
-                isError = true
-                
-            default:
-                // The current URL does not match the URL of the source/error being displayed, so show loading indicator.
-                errorText = nil
-                footerView.placeholderView.textLabel.isHidden = true
-            }
-        }
-        footerView.placeholderView.textLabel.text = errorText
-        
-        if !isError{
+        let firstFailure: Error? = self.viewModel.isLoadingPreview ? nil :
+            sourcePreviewResults.compactMap { entry -> Error? in
+                guard let entry, self.viewModel.sourceURLs.contains(entry.sourceURL),
+                      case .failure(let error) = entry.result else { return nil }
+                return error
+            }.first
+        let label = footerView.placeholderView.textLabel
+        label.text = firstFailure.map { ($0 as NSError).localizedDebugDescription ?? $0.localizedDescription }
+        label.isHidden = firstFailure == nil
+        if self.viewModel.isLoadingPreview {
             footerView.placeholderView.activityIndicatorView.startAnimating()
-        } else{
+        } else {
             footerView.placeholderView.activityIndicatorView.stopAnimating()
         }
     }
@@ -677,88 +671,41 @@ private extension AddSourceViewController
     func fetchRecommendedSources()
     {
         debugLog("[AddSourceViewController] Fetching recommended sources started (spinner shown)...")
-        // Closure instead of local function so we can capture `self` weakly.
-        let finish: (Result<[Source], Error>) -> Void = { [weak self] result in
-            self?.fetchRecommendedSourcesResult = result.map { _ in () }
-            
-            DispatchQueue.main.async {
-                do
-                {
-                    let sources = try result.get()
-                    debugLog("[AddSourceViewController] Recommended sources spinner stopped. Loaded \(sources.count) source(s) into list: \(sources.map { $0.name })")
-                    
-                    let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
-                    self?.recommendedSourcesDataSource.setItems(sources, with: [sectionUpdate])
-                }
-                catch
-                {
-                    debugLog("[AddSourceViewController] Recommended sources spinner stopped (failed: \(error.localizedDescription))")
-                    
-                    let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
-                    self?.recommendedSourcesDataSource.setItems([], with: [sectionUpdate])
-                }
-            }
+        let finish: @MainActor (Result<[Source], Error>) -> Void = { [weak self] result in
+            guard let self else { return }
+            self.fetchRecommendedSourcesResult = result.map { _ in () }
+            let sources = (try? result.get()) ?? []
+            let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
+            self.recommendedSourcesDataSource.setItems(sources, with: [sectionUpdate])
         }
-        
+
         self.fetchRecommendedSourcesOperation = AppManager.shared.updateKnownSources { [weak self] result in
-            switch result
-            {
-            case .failure(let error): finish(.failure(error))
-            case .success((let defaultSources, _)):
-                
-                // Don't show sources without a sourceURL.
-                let featuredSourceURLs = defaultSources.compactMap { $0.sourceURL }
-                
-                // This context is never saved, but keeps the managed sources alive.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard case .success((let defaults, _)) = result else {
+                    if case .failure(let error) = result { finish(.failure(error)) }
+                    return
+                }
+                let urls = defaults.compactMap { $0.sourceURL }
                 let context = DatabaseManager.shared.persistentContainer.newBackgroundSavingViewContext()
-                self?._fetchRecommendedSourcesContext = context
-                
-                let dispatchGroup = DispatchGroup()
-                
-                var sourcesByURL = [URL: Source]()
-                var fetchError: Error?
-                
-                for sourceURL in featuredSourceURLs
-                {
-                    dispatchGroup.enter()
-                    
-                    do
-                    {
-                        _ = try AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
-                            // Serialize access to sourcesByURL.
-                            context.performAndWait {
-                                switch result
-                                {
-                                case .failure(let error):
-                                    debugLog("Failed to load recommended source \(sourceURL.absoluteString): \(error.localizedDescription) \(error)")
-                                    
-                                case .success(let source):
-                                    sourcesByURL[source.sourceURL] = source
-                                }
-                                
-                                dispatchGroup.leave()
-                            }
+                self._fetchRecommendedSourcesContext = context
+                let group = DispatchGroup()
+                var batch = RecommendedSourceResults<Source>()
+                for url in urls {
+                    group.enter()
+                    let record: @MainActor (Result<Source, Error>) -> Void = { result in
+                        batch.record(result, for: url)
+                        group.leave()
+                    }
+                    do {
+                        _ = try AppManager.shared.fetchSource(sourceURL: url, managedObjectContext: context) { result in
+                            DispatchQueue.main.async { record(result) }
                         }
-                    }
-                    catch
-                    {
-                        debugLog("Failed to start loading recommended source \(sourceURL.absoluteString): \(error.localizedDescription)")
-                        dispatchGroup.leave()
+                    } catch {
+                        record(.failure(error))
                     }
                 }
-                
-                dispatchGroup.notify(queue: .main) {
-                    let sources = featuredSourceURLs.compactMap { sourcesByURL[$0] }
-                    
-                    if let error = fetchError, sources.isEmpty
-                    {
-                        finish(.failure(error))
-                    }
-                    else
-                    {
-                        finish(.success(sources))
-                    }
-                }
+                group.notify(queue: .main) { finish(batch.orderedResult(for: urls)) }
             }
         }
     }
@@ -959,3 +906,77 @@ extension AddSourceViewController: UITextFieldDelegate
     }
 }
 
+
+// Result order follows the recommended URL list, not network completion or a
+// feed's redirected/canonical URL. Record and read only on the caller's main queue.
+private struct RecommendedSourceResults<Value> {
+    private var values: [URL: Value] = [:]
+    private var firstError: Error?
+
+    mutating func record(_ result: Result<Value, Error>, for url: URL) {
+        switch result {
+        case .success(let value): values[url] = value
+        case .failure(let error): if firstError == nil { firstError = error }
+        }
+    }
+
+    func orderedResult(for urls: [URL]) -> Result<[Value], Error> {
+        let ordered = urls.compactMap { values[$0] }
+        if ordered.isEmpty, let firstError { return .failure(firstError) }
+        return .success(ordered)
+    }
+}
+
+// Each request is bound to both the represented model instance and this status
+// generation, not the row's position (which can be reused after any await).
+private struct SourceButtonRequest<ID: Hashable> {
+    private var representedID: ID?
+    private var token: UUID?
+
+    mutating func represent(_ id: ID) {
+        representedID = id
+        token = nil
+    }
+
+    func represents(_ id: ID) -> Bool { representedID == id }
+
+    mutating func begin(for id: ID) -> UUID? {
+        guard represents(id) else { return nil }
+        let request = UUID()
+        token = request
+        return request
+    }
+
+    func owns(_ request: UUID, for id: ID) -> Bool {
+        represents(id) && token == request
+    }
+
+    mutating func clear() {
+        representedID = nil
+        token = nil
+    }
+}
+
+private final class AddSourceBannerCell: AppBannerCollectionViewCell {
+    var statusRequest = SourceButtonRequest<ObjectIdentifier>()
+    var statusTask: Task<Void, Never>?
+
+    func represent(_ source: Source) {
+        resetStatus()
+        statusRequest.represent(ObjectIdentifier(source))
+    }
+
+    private func resetStatus() {
+        statusTask?.cancel()
+        statusTask = nil
+        statusRequest.clear()
+        bannerView.button.removeAction(identifiedBy: .addSource, for: .primaryActionTriggered)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        resetStatus()
+    }
+
+    deinit { statusTask?.cancel() }
+}

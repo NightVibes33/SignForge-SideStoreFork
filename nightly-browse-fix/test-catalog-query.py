@@ -29,6 +29,10 @@ script = script.replace("/* @PRODUCTION_REQUEST_ARGS@ */", args)
 cursor_start = source.index("struct CatalogScrollCursor<ID: Hashable> {")
 cursor_end = source.index("\n}", cursor_start) + len("\n}")
 script = script.replace("// @PRODUCTION_SCROLL_CURSOR@", source[cursor_start:cursor_end])
+live_start = source.index("nonisolated func existingCatalogIDs(")
+live_end = source.index("\n}", live_start) + len("\n}")
+assert template.count("// @PRODUCTION_EXISTING_IDS@") == 1
+script = script.replace("// @PRODUCTION_EXISTING_IDS@", source[live_start:live_end])
 if sys.argv[1:] == ["--generate"]:
     print(script)
 else:

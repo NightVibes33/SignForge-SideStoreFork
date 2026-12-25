@@ -1,0 +1,17 @@
+name: V6 extension and Siri regressions
+on:
+  push:
+    branches: ['audit/v6-extensions-review']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test shipping extension paths and parse changed Swift
+        run: python3 audit-tests/extensions-settings/run.py

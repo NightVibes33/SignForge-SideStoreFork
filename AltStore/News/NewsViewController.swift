@@ -17,6 +17,25 @@ private final class AppBannerFooterView: UICollectionReusableView
     let bannerView = AppBannerView(frame: .zero)
     let tapGestureRecognizer = UITapGestureRecognizer(target: nil, action: nil)
     
+    let iconRequest = ReusableArtworkRequest()
+    private(set) var representedAppID: NSManagedObjectID?
+
+    func represent(_ id: NSManagedObjectID?)
+    {
+        self.iconRequest.cancel()
+        self.representedAppID = id
+        self.bannerView.isHidden = id == nil
+        self.bannerView.iconImageView.image = nil
+        self.bannerView.iconImageView.isIndicatingActivity = false
+        self.bannerView.button.progress = nil
+    }
+
+    override func prepareForReuse()
+    {
+        super.prepareForReuse()
+        self.represent(nil)
+    }
+
     override init(frame: CGRect)
     {
         super.init(frame: frame)
@@ -39,6 +58,32 @@ private final class AppBannerFooterView: UICollectionReusableView
     }
 }
 
+// MARK: - News size cache (Foundation only)
+private final class NewsSizingCache<Key: AnyObject> {
+    struct Inputs: Equatable {
+        let title, caption: String
+        let hasImage: Bool
+        let width, left, right: CGFloat
+        let textCategory: String
+    }
+    private final class Entry: NSObject {
+        let inputs: Inputs
+        let size: CGSize
+        init(_ inputs: Inputs, _ size: CGSize) { self.inputs = inputs; self.size = size }
+    }
+    private let entries = NSCache<Key, Entry>()
+    init() { entries.countLimit = 256 }
+    func removeAll() { entries.removeAllObjects() }
+    func size(for key: Key, inputs: Inputs) -> CGSize? {
+        guard let entry = entries.object(forKey: key), entry.inputs == inputs else { return nil }
+        return entry.size
+    }
+    func store(_ size: CGSize, for key: Key, inputs: Inputs) {
+        entries.setObject(Entry(inputs, size), forKey: key)
+    }
+}
+// MARK: - End News size cache
+
 class NewsViewController: UICollectionViewController
 {
     // Nil == Show news from all sources.
@@ -51,7 +96,7 @@ class NewsViewController: UICollectionViewController
     private var prototypeCell: NewsCollectionViewCell!
     
     // Cache
-    private var cachedCellSizes = [String: CGSize]()
+    private let cachedCellSizes = NewsSizingCache<NSManagedObjectID>()
     private var appliedHorizontalMargins = [CGFloat]()
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
@@ -270,8 +315,8 @@ private extension NewsViewController
     {
         AppManager.shared.$updateSourcesResult
             .receive(on: RunLoop.main) // Delay to next run loop so we receive _current_ value (not previous value).
-            .sink { result in
-                self.update()
+            .sink { [weak self] _ in
+                self?.update()
             }
             .store(in: &self.cancellables)
     }
@@ -432,16 +477,26 @@ private extension NewsViewController
         }
         else
         {
-            self.install(storeApp, at: indexPath) { progress in
-                sender.progress = progress
-            }
+            self.install(storeApp)
         }
     }
     
-    func install(_ storeApp: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
+    func updateVisibleFooters(for appID: NSManagedObjectID, _ update: (AppBannerFooterView) -> Void)
     {
+        for case let footer as AppBannerFooterView in self.collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter)
+            where footer.representedAppID == appID
+        {
+            update(footer)
+        }
+    }
+    // MARK: - End current News footer routing
+
+    func install(_ storeApp: StoreApp)
+    {
+        let appID = storeApp.objectID
+        let bundleIdentifier = storeApp.bundleIdentifier
         InstallAppDialog.present(storeApp: storeApp, from: self) { [weak self] in
-            guard let self else { return }
+            guard let self, !storeApp.isDeleted, storeApp.managedObjectContext != nil else { return }
             let previousProgress = AppManager.shared.installationProgress(for: storeApp)
             guard previousProgress == nil else {
                 previousProgress?.cancel()
@@ -451,7 +506,7 @@ private extension NewsViewController
             if let installedApp = storeApp.installedApp, installedApp.hasUpdate
             {
                 let progress = AppManager.shared.update(installedApp, presentingViewController: self, completionHandler: finish(_:))
-                progressUpdateHandler(progress)
+                self.updateVisibleFooters(for: appID) { $0.bannerView.button.progress = progress }
             }
             else
             {
@@ -460,7 +515,7 @@ private extension NewsViewController
                     presentingViewController: self,
                     completionHandler: finish(_:)
                 )
-                progressUpdateHandler(group.progress)
+                self.updateVisibleFooters(for: appID) { $0.bannerView.button.progress = group.progress }
             }
             
             func finish(_ result: Result<InstalledApp, Error>) -> Void
@@ -474,11 +529,12 @@ private extension NewsViewController
                         toastView.opensErrorLog = true
                         toastView.show(in: self)
 
-                    case .success: debugLog("Installed app: \(storeApp.bundleIdentifier)")
+                    case .success: debugLog("Installed app: \(bundleIdentifier)")
                     }
                     
-                    UIView.performWithoutAnimation {
-                        self.collectionView.reloadSections(IndexSet(integer: indexPath.section))
+                    guard !storeApp.isDeleted, storeApp.managedObjectContext != nil else { return }
+                    self.updateVisibleFooters(for: appID) { footer in
+                        footer.bannerView.configure(for: storeApp)
                     }
                 }
             }
@@ -521,6 +577,7 @@ extension NewsViewController
         let item = self.dataSource.item(at: indexPath)
         
         let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "AppBanner", for: indexPath) as! AppBannerFooterView
+        footerView.represent(item.storeApp?.objectID)
         guard let storeApp = item.storeApp else { return footerView }
         
         footerView.applyHorizontalMargins(from: self.view)
@@ -530,17 +587,16 @@ extension NewsViewController
         
         footerView.bannerView.tintColor = storeApp.tintColor
         footerView.bannerView.button.addTarget(self, action: #selector(NewsViewController.performAppAction(_:)), for: .primaryActionTriggered)
+        footerView.tapGestureRecognizer.removeTarget(self, action: #selector(NewsViewController.handleTapGesture(_:)))
         footerView.tapGestureRecognizer.addTarget(self, action: #selector(NewsViewController.handleTapGesture(_:)))
         
         footerView.bannerView.iconImageView.isIndicatingActivity = true
-        Task { [weak footerView] in
-            defer { footerView?.bannerView.iconImageView.isIndicatingActivity = false }
-            if let image = try? await ImagePipeline.shared.image(for: storeApp.iconURL)
-            {
-                footerView?.bannerView.iconImageView.image = image
-            }
+        let iconURL = storeApp.iconURL
+        footerView.iconRequest.start(load: { try await ImagePipeline.shared.image(for: iconURL) }) { [weak footerView] result in
+            footerView?.bannerView.iconImageView.isIndicatingActivity = false
+            footerView?.bannerView.iconImageView.image = try? result.get()
         }
-        
+
         return footerView
     }
 }
@@ -550,9 +606,13 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize
     {        
         let item = self.dataSource.item(at: indexPath)
-        let globallyUniqueID = "\(item.globallyUniqueID ?? item.identifier)@\(collectionView.availableItemWidth)-\(collectionView.layoutMargins.left)-\(collectionView.layoutMargins.right)"
-        
-        if let previousSize = self.cachedCellSizes[globallyUniqueID]
+        let id = item.objectID
+        let (left, right) = UIView.contentMargins(from: self.view)
+        let inputs = NewsSizingCache<NSManagedObjectID>.Inputs(
+            title: item.title, caption: item.caption, hasImage: item.imageURL != nil,
+            width: collectionView.availableItemWidth, left: left, right: right,
+            textCategory: self.traitCollection.preferredContentSizeCategory.rawValue)
+        if let previousSize = self.cachedCellSizes.size(for: id, inputs: inputs)
         {
             return previousSize
         }
@@ -565,7 +625,7 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
         
         var size = self.prototypeCell.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         size.width = collectionView.availableItemWidth
-        self.cachedCellSizes[globallyUniqueID] = size
+        self.cachedCellSizes.store(size, for: id, inputs: inputs)
         return size
     }
     

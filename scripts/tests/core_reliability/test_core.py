@@ -320,3 +320,4 @@ if __name__=='__main__':
     wiring()
     if not args.wiring_only:
         swift_tests()
+        subprocess.run(['python3', str(pathlib.Path(__file__).with_name('test_transfer_lifecycle.py'))], check=True, timeout=180)

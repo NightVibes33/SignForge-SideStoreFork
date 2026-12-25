@@ -1,0 +1,21 @@
+name: V6 core transfer and lifecycle regression
+on:
+  push:
+    branches: [audit/v6-core-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse all first-party Swift
+        run: python3 scripts/tests/core_reliability/sweep.py --parse-swift
+      - name: Core regressions, transfer cancellation, lease races and completion ownership
+        run: python3 scripts/tests/core_reliability/test_core.py

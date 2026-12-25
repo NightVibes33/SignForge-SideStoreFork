@@ -1,0 +1,20 @@
+name: Browse V6 focused regression
+on:
+  push:
+    branches: ['audit/v6-browse-review']
+permissions:
+  contents: read
+jobs:
+  browse:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run shipping catalog queries with 14,400 SQLite records
+        run: python3 nightly-browse-fix/test-catalog-query.py
+      - name: Check cursor, controls, and source badge request wiring
+        run: python3 nightly-browse-fix/test-catalog-integrity.py
+      - name: Check UIKit controller syntax
+        run: swiftc -frontend -parse AltStore/Browse/{BrowseViewController,FeaturedViewController}.swift AltStore/Core/DataSources/CellContentDataSource.swift AltStore/Sources/{SourcesViewController,AddSourceViewController}.swift

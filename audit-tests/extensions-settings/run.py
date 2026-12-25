@@ -97,6 +97,11 @@ func expect(_ error: Sample, _ work: () async throws -> Void) async throws {
         func legacyConfirm(_ handler: IntentHandler, _ intent: RefreshAllIntent) async -> RefreshAllIntentResponse {
             await withCheckedContinuation { cont in handler.confirm(intent: intent) { cont.resume(returning: $0) } }
         }
+        // Readiness is not the execution phase. Cancelling after confirm must not
+        // start the database or a refresh; also check the method wiring below.
+        let confirmsBefore = AppManager.shared.callCount
+        let confirmOnly = await legacyConfirm(IntentHandler(), RefreshAllIntent())
+        precondition(confirmOnly.code == .ready && AppManager.shared.callCount == confirmsBefore)
         AppManager.shared.mode = .failAtSetup
         do {
             let handler = IntentHandler(), id = RefreshAllIntent()
@@ -113,8 +118,12 @@ func expect(_ error: Sample, _ work: () async throws -> Void) async throws {
         AppManager.shared.mode = .delayedFailure
         do {
             let handler = IntentHandler(), id = RefreshAllIntent()
-            let pending = await legacyHandle(handler, id)
-            precondition(pending.code == .inProgress)
+            let before = AppManager.shared.callCount
+            async let first = legacyHandle(handler, id)
+            async let second = legacyHandle(handler, id)
+            let both = await (first, second)
+            precondition(both.0.code == .inProgress && both.1.code == .inProgress)
+            precondition(AppManager.shared.callCount == before + 1)
             precondition(AppManager.shared.lastOperation?.presentsFinishedNotification == true)
         }
 
@@ -223,6 +232,8 @@ assert 'do {' in publisher and 'try? context.fetch' not in publisher and 'metada
 assert 'guard writeSnapshot(snapshot) else { return false }' in manager
 legacy = src('AltStore/Intents/Legacy/IntentHandler.swift')
 assert 'try? AppManager.shared.backgroundRefresh' not in legacy and 'isMinimuxerReady()' not in legacy
+confirm = legacy.split('func confirm(', 1)[1].split('func handle(', 1)[0]
+assert 'session(for:' not in confirm and 'AppManager' not in confirm and 'DatabaseManager' not in confirm
 assert 'response.code != .ready' not in legacy and 'code: .inProgress' in legacy and 'context.perform' in legacy
 hooks = prefs[prefs.index('func logSettingChange'):]; assert hooks.count('logSettingChange(key)') == 4
 assert 'loggableSettingNames.contains(key)' in hooks and 'formatValueForLog' not in prefs and 'dictionaryRepresentation()' not in prefs
@@ -251,7 +262,11 @@ final class AppManager {
     static let shared = AppManager()
     var mode: Mode = .success
     var lastOperation: BackgroundRefreshAppsOperation?
+    private let countLock = NSLock()
+    private var calls = 0
+    var callCount: Int { countLock.withLock { calls } }
     func backgroundRefresh(_ apps: [UUID], presentsNotifications: Bool, completionHandler: @escaping (Result<[String: Result<InstalledApp,Error>],Error>) -> Void) throws -> BackgroundRefreshAppsOperation {
+        countLock.withLock { calls += 1 }
         let op = BackgroundRefreshAppsOperation(); op.presentsFinishedNotification = presentsNotifications
         lastOperation = op
         switch mode {
@@ -412,4 +427,5 @@ with tempfile.TemporaryDirectory() as root:
         'SideStore/Core/Operations/StandaloneOperations/BackgroundRefreshAppsOperation.swift', 'SideStore/Core/Operations/RefreshGroup.swift'
     ]:
         subprocess.run(['swiftc', '-frontend', '-parse', str(ROOT/path)], check=True)
+subprocess.run([os.sys.executable, str(ROOT/'audit-tests/extensions-settings/widget-visible-items.py')], check=True, timeout=180)
 print("PASS: production wiring guards and Swift syntax parse")

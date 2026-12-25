@@ -1,0 +1,17 @@
+name: V6 UI reliability cross-check
+on:
+  push:
+    branches: [audit/v6-ui-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse shipping views
+        run: xcrun swiftc -frontend -parse 'AltStore/News/NewsViewController.swift' 'AltStore/Components/AppBannerView.swift' 'AltStore/Settings/Error Log/ErrorLogViewController.swift' 'AltStore/App Detail/Screenshots/AppScreenshotCollectionViewCell.swift' 'SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift'
+      - name: Exercise shipping UI helpers and controlled news artwork completions
+        run: python3 Tests/UIReliability/run.py

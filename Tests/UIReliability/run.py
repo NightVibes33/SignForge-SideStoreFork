@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as temp:
     cell = (root / "AltStore/App Detail/Screenshots/AppScreenshotCollectionViewCell.swift").read_text()
     helpers = work / "ScreenshotHelpers.swift"
     helpers.write_text("import Foundation\n" + screenshot[screenshot.index("enum ScreenshotGeometry"):screenshot.index("// MARK: - End screenshot geometry")]
-        + cell[cell.index("@MainActor\nfinal class ScreenshotRetryWorker"):cell.index("// MARK: - End screenshot retry ownership")])
+        + cell[cell.index("@MainActor\nfinal class ReusableArtworkRequest"):cell.index("// MARK: - End screenshot retry ownership")])
     tabs = (root / "AltStore/TabBarController.swift").read_text()
     imports = (root / "SideStore/DeepLinks/FileImportHandler.swift").read_text()
     console = (root / "SideStore/Utils/iostreams/ConsoleLog.swift").read_text()
@@ -54,3 +54,5 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["xcrun", "swiftc", str(backup_helpers), str(actual), str(widget), str(selected_file), str(helpers), str(more), str(file_stream), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True, timeout=180)
     subprocess.run([str(work / "suite")], check=True, timeout=120)
 print("Confirmed destructive file promotion only occurs inside the confirm action.")
+
+subprocess.run(["python3", str(root / "Tests/UIReliability/news_reuse.py")], check=True, timeout=90)

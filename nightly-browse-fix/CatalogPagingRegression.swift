@@ -37,6 +37,7 @@ struct FixtureController {
 }
 
 // @PRODUCTION_SCROLL_CURSOR@
+// @PRODUCTION_EXISTING_IDS@
 let model = NSManagedObjectModel()
 func attribute(_ name: String, _ type: NSAttributeType) -> NSAttributeDescription {
     let property = NSAttributeDescription()
@@ -115,6 +116,7 @@ let sourceID: NSManagedObjectID = try writer.performAndWait {
     return first!.objectID
 }
 let reader = container.newBackgroundContext()
+let liveVerifier = container.newBackgroundContext()
 func fetchPage(_ index: Int, predicate: NSPredicate? = nil, filteredSource: NSManagedObjectID? = nil,
                category: FixtureCategory? = nil, inline: NSPredicate? = nil, sorting: FixtureSorting = .name) throws -> [NSManagedObjectID] {
     try reader.performAndWait {
@@ -192,6 +194,13 @@ while let token = cursor.begin() {
             writer.delete(try writer.existingObject(with: added[0]))
             try writer.save()
         }
+        let filtered = try liveVerifier.performAndWait {
+            try existingCatalogIDs([added[2], added[0], added[1], added[2]], in: liveVerifier)
+        }
+        precondition(filtered == [added[2], added[1], added[2]],
+                     "A fresh bounded ID query skips a deleted row without changing pinned order.")
+        let noIDs = try liveVerifier.performAndWait { try existingCatalogIDs([], in: liveVerifier) }
+        precondition(noIDs.isEmpty)
     }
 }
 precondition(total == 14_400 && pages == 300 && seen.count == 14_400)

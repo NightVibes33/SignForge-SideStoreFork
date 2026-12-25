@@ -30,8 +30,7 @@ struct Countdown: View
         guard let startDate = self.startDate, let endDate = self.endDate else { return 1.0 }
         
         let totalNumberOfDays = endDate.numberOfCalendarDays(since: startDate)
-        let fractionComplete = CGFloat(self.numberOfDays) / CGFloat(totalNumberOfDays)
-        return fractionComplete
+        return CGFloat(WidgetCountdownPolicy.fraction(remaining: self.numberOfDays, total: totalNumberOfDays))
     }
         
     @ViewBuilder
@@ -78,5 +77,13 @@ struct Countdown_Previews: PreviewProvider {
             Countdown(startDate: startDate, endDate: Calendar.current.date(byAdding: .day, value: 365, to: startDate))
         }
         .previewContext(WidgetPreviewContext(family: .systemSmall))
+    }
+}
+
+// Shape.trim expects a finite fraction between zero and one.
+enum WidgetCountdownPolicy {
+    static func fraction(remaining: Int, total: Int) -> Double {
+        guard total > 0 else { return 0 }
+        return Double(min(max(0, remaining), total)) / Double(total)
     }
 }

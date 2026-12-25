@@ -24,8 +24,9 @@ class BaseOperation<Context: OperationContext, Result>: NSObject, AsyncOperation
     private(set) var progress: Progress!
     private(set) var context: Context!
     
-    private(set) var isCancelled = false
+    private var cancelled = false
     fileprivate let lock = NSLock()
+    var isCancelled: Bool { lock.withLock { cancelled } }
     
 
     var totalUnitCount: Int64 { 100 }
@@ -85,9 +86,7 @@ class BaseOperation<Context: OperationContext, Result>: NSObject, AsyncOperation
     }
     
     func cancel() {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        self.isCancelled = true
+        lock.withLock { cancelled = true }
     }
 }
 

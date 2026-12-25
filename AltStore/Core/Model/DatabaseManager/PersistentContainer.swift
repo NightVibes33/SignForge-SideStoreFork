@@ -138,14 +138,35 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
         guard count > 0 else {
             throw DatabaseError.migrationFailed(reason: NSLocalizedString("No persistent store was configured.", comment: ""))
         }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            // Core Data calls back once per description, including failed loads.
-            let completions = LoadCompletions(count: count)
-            super.loadPersistentStores { _, error in
-                if let result = completions.record(error) {
-                    continuation.resume(with: result)
+        let coordinator = self.persistentStoreCoordinator
+        let previouslyAttached = Set(coordinator.persistentStores.map { ObjectIdentifier($0) })
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                // Core Data calls back once per description, including failed loads.
+                let completions = LoadCompletions(count: count)
+                super.loadPersistentStores { _, error in
+                    if let result = completions.record(error) {
+                        continuation.resume(with: result)
+                    }
                 }
             }
+        } catch let loadError {
+            // A failed sibling does not detach the successful stores. Undo only the
+            // attachments made by this start, never the files or pre-existing stores.
+            // Wait until every callback above has settled before preparing for retry.
+            do {
+                try await coordinator.perform {
+                    for store in coordinator.persistentStores where !previouslyAttached.contains(ObjectIdentifier(store)) {
+                        try coordinator.remove(store)
+                    }
+                }
+            } catch {
+                throw NSError(domain: "io.sidestore.DatabaseStartup", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: NSLocalizedString("Database startup and cleanup both failed.", comment: ""),
+                    NSUnderlyingErrorKey: loadError, NSDetailedErrorsKey: [loadError, error]
+                ])
+            }
+            throw loadError
         }
         let context = self.viewContext
         await context.perform { self.configure(context, parent: nil) }

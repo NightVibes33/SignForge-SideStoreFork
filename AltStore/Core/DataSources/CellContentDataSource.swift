@@ -79,7 +79,13 @@ open class CellContentDataSource<ContentType, CellType: UIView & CellContentCell
         }
         #endif
         previousScrollEnabled = contentView.isScrollEnabled
+        // A refresh control is itself a recovery action on an empty catalog.
+        // Keep its owner's scroll setting so a pull can actually reach it.
+        #if os(tvOS)
         contentView.isScrollEnabled = false
+        #else
+        if contentView.refreshControl == nil { contentView.isScrollEnabled = false }
+        #endif
         previousBackgroundView = (contentView as? UITableView)?.backgroundView ?? (contentView as? UICollectionView)?.backgroundView
         (contentView as? UITableView)?.backgroundView = placeholderView
         (contentView as? UICollectionView)?.backgroundView = placeholderView

@@ -677,7 +677,8 @@ extension FeaturedViewController
             cell = recentCell
         } else {
             let card = cv.dequeueReusableCell(withReuseIdentifier: ReuseID.featuredApp.rawValue, for: path) as! AppCardCollectionViewCell
-            card.configure(for: app)
+            // This shelf already has a source header; do not request a hidden badge.
+            card.configure(for: app, showSourceIcon: false)
             card.prefersPagingScreenshots = false
             banner = card.bannerView
             banner.sourceIconImageView.isHidden = true

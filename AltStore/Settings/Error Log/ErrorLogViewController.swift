@@ -338,22 +338,20 @@ extension ErrorLogViewController
     #if !os(tvOS)
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration?
     {
+        // Capture what the swipe was opened on. New errors can move sections before a tap.
+        let errorID = self.dataSource.item(at: indexPath).objectID
         let deleteAction = UIContextualAction(style: .destructive, title: NSLocalizedString("Delete", comment: "")) { _, _, completion in
-            let loggedError = self.dataSource.item(at: indexPath)
             DatabaseManager.shared.persistentContainer.performBackgroundTask { context in
                 do
                 {
-                    let loggedError = context.object(with: loggedError.objectID) as! LoggedError
-                    context.delete(loggedError)
-                    
-                    try context.save()
+                    try ErrorLogDeletion.delete(errorID, in: context)
                     DispatchQueue.main.async {
                         completion(true)
                     }
                 }
                 catch
                 {
-                    debugLog("[SideStore] Failed to delete LoggedError \(loggedError.objectID): \(error)")
+                    debugLog("[SideStore] Failed to delete LoggedError \(errorID): \(error)")
                     DispatchQueue.main.async {
                         completion(false)
                     }
@@ -417,3 +415,12 @@ extension ErrorLogViewController
         }
     }
 }
+
+private enum ErrorLogDeletion {
+    static func delete(_ id: NSManagedObjectID, in context: NSManagedObjectContext) throws {
+        let selected = try context.existingObject(with: id)
+        context.delete(selected)
+        try context.save()
+    }
+}
+// MARK: - End ErrorLogDeletion

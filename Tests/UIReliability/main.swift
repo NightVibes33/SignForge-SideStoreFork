@@ -80,7 +80,7 @@ check(validDimensions?.width == 640 && validDimensions?.height == 480, "ordinary
 
 @MainActor
 func verifyRetryOwnership() async {
-    let worker = ScreenshotRetryWorker()
+    let worker = ReusableArtworkRequest()
     var received: [Int] = []
     var release: CheckedContinuation<Void, Never>?
     let stopped = worker.start(load: { () async throws -> Int in

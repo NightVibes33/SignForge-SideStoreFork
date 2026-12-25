@@ -130,7 +130,7 @@ private struct ComplicationView: View
                     }
                 }
             }
-            else if daysRemaining < 0
+            else if self.date >= expirationDate
             {
                 Text("Expired")
                     .font(.system(size: 10, weight: .bold))
