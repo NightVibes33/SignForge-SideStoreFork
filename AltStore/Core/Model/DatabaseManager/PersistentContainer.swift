@@ -362,3 +362,32 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
         }
     }
 }
+
+/// All callers share one database start. Only the producer changes state, so a late
+/// waiter for a previously failed attempt cannot clear a newer in-flight retry.
+final class DatabaseStartupGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ready = false
+    private var current: Task<Void, Error>?
+    var isStarted: Bool { self.lock.withLock { self.ready } }
+
+    func start(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+        let task: Task<Void, Error>? = self.lock.withLock {
+            if self.ready { return nil }
+            if let current = self.current { return current }
+            let task = Task<Void, Error>.detached(priority: .userInitiated) {
+                do {
+                    try await operation()
+                    self.lock.withLock { self.ready = true; self.current = nil }
+                } catch {
+                    self.lock.withLock { self.current = nil }
+                    throw error
+                }
+            }
+            self.current = task
+            return task
+        }
+        if let task { try await task.value }
+    }
+
+}

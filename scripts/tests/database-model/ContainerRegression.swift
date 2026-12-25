@@ -14,6 +14,12 @@ func container() -> PersistentContainer {
     row.properties = [a]; m.entities = [row]
     return PersistentContainer(name: "DatabaseAudit", managedObjectModel: m)
 }
+private actor Counter {
+    var value = 0
+    func increment() { value += 1 }
+}
+private enum ExpectedFailure: Error { case failed }
+
 @main struct Regression {
     static func main() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -39,6 +45,27 @@ func container() -> PersistentContainer {
         var rejected = false
         do { try await mixed.loadPersistentStores() } catch { rejected = true }
         precondition(rejected, "a partially loaded stack must report an error")
+        let gate = DatabaseStartupGate(), counter = Counter()
+        do {
+            try await gate.start { throw ExpectedFailure.failed }
+            fatalError("first start must fail")
+        } catch ExpectedFailure.failed {}
+        precondition(!gate.isStarted)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<100 {
+                group.addTask {
+                    try await gate.start {
+                        await counter.increment()
+                        try await Task.sleep(nanoseconds: 50_000_000)
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        try await gate.start { fatalError("a successful start must not run again") }
+        let attempts = await counter.value
+        precondition(attempts == 1 && gate.isStarted)
+        print("PASS: failed start can be retried; 100 concurrent callers share one successful retry")
         print("PASS: real SQLite two-store async load, explicit empty configuration error, mixed success/failure propagates once")
     }
 }
