@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import Darwin
 
 extension ErrorUserInfoKey {
     static let sourceFile: String = "alt_sourceFile"
@@ -305,24 +306,36 @@ final class BackupEngine: NSObject, Sendable {
         let libraryDirectory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         let backupLibraryDirectory = mainGroupBackupDirectory.appendingPathComponent(libraryDirectory.lastPathComponent)
         
-        var totalBytes: Int64 = FileManager.default.directorySize(at: backupDocumentsDirectory) + FileManager.default.directorySize(at: backupLibraryDirectory)
-        for appGroup in Bundle.main.appGroups where appGroup != altstoreAppGroup {
-            let backupAppGroupURL = appBackupDirectory.appendingPathComponent(appGroup)
-            totalBytes += FileManager.default.directorySize(at: backupAppGroupURL)
-        }
-        
-        let tracker = CopyProgressTracker(totalBytes: totalBytes, progressHandler: progressHandler)
-        
-        try FileManager.default.copyDirectoryContents(at: backupDocumentsDirectory, to: documentsDirectory, options: [], skipNonCopyable: skipNonCopyable, tracker: tracker, logger: logger)
-        try FileManager.default.copyDirectoryContents(at: backupLibraryDirectory, to: libraryDirectory, options: [], skipNonCopyable: skipNonCopyable, tracker: tracker, logger: logger)
-        
-        for appGroup in Bundle.main.appGroups where appGroup != altstoreAppGroup {
-            guard let appGroupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
-                throw BackupError(.appGroupNotFound(appGroup), context: .readGroupBackup)
+        // Check the complete set of input roots before modifying any destination.
+        // An absent or truncated backup is an error, not a successful zero-byte restore.
+        var roots = [(source: backupDocumentsDirectory, destination: documentsDirectory),
+                     (source: backupLibraryDirectory, destination: libraryDirectory)]
+        for group in Bundle.main.appGroups where group != altstoreAppGroup {
+            guard let destination = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+                throw BackupError(.appGroupNotFound(group), context: .readGroupBackup)
             }
-            
-            let backupAppGroupURL = appBackupDirectory.appendingPathComponent(appGroup)
-            try FileManager.default.copyDirectoryContents(at: backupAppGroupURL, to: appGroupURL, options: [], skipNonCopyable: skipNonCopyable, tracker: tracker, logger: logger)
+            roots.append((source: appBackupDirectory.appendingPathComponent(group), destination: destination))
+        }
+        try RestoredBackupItem.validate(roots.map { $0.source })
+        let totalBytes = roots.reduce(Int64(0)) { $0 + FileManager.default.directorySize(at: $1.source) }
+        let tracker = CopyProgressTracker(totalBytes: totalBytes, progressHandler: progressHandler)
+        for root in roots {
+            let fm = FileManager.default
+            try fm.createDirectory(at: root.destination, withIntermediateDirectories: true)
+            for source in try fm.contentsOfDirectory(at: root.source, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey]) {
+                let destination = root.destination.appendingPathComponent(source.lastPathComponent)
+                do {
+                    let values = try source.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                    let size = values.isDirectory == true ? fm.directorySize(at: source) : Int64(values.fileSize ?? 0)
+                    try RestoredBackupItem.install(source: source, destination: destination)
+                    tracker.add(bytes: size)
+                } catch {
+                    // Inbox is managed by iOS and can be locked even for this app.
+                    let inbox = root.destination == documentsDirectory && source.lastPathComponent == "Inbox"
+                    guard skipNonCopyable || inbox else { throw error }
+                    debugLog(logger, "[SideBackup] Left existing item in place: \(destination.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
         }
         tracker.complete()
     }
@@ -356,7 +369,9 @@ private extension FileManager {
         tracker: CopyProgressTracker?,
         logger: ConsoleLog
     ) throws {
-        guard self.fileExists(atPath: sourceDirectoryURL.path) else { return }
+        guard self.fileExists(atPath: sourceDirectoryURL.path) else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: sourceDirectoryURL.path])
+        }
         
         if !self.fileExists(atPath: destinationDirectoryURL.path) {
             try self.createDirectory(at: destinationDirectoryURL, withIntermediateDirectories: true, attributes: nil)
@@ -382,13 +397,13 @@ private extension FileManager {
                         successCount += 1
                         continue
                     }
-                } catch let removeError where isLockingError(removeError) {
+                } catch let removeError where skipNonCopyable && isLockingError(removeError) {
                     // Destination item exists and is locked (e.g. a Snapshot dir held open by a live app).
                     // The existing copy is already in place — warn and skip rather than abort the whole backup.
                     failureCount += 1
                     debugLog(logger, "[SideBackup] Backup: Skipping '\(lastComponent)' — destination is locked and cannot be cleared: \(removeError.localizedDescription)")
                     continue
-                } catch let removeError where isFileExistsError(removeError) {
+                } catch let removeError where skipNonCopyable && isFileExistsError(removeError) {
                     // NSFileWriteFileExistsError — item already exists and we couldn't remove it; skip safely.
                     failureCount += 1
                     debugLog(logger, "[SideBackup] Backup: Skipping '\(lastComponent)' — destination already exists and remove failed (516): \(removeError.localizedDescription)")
@@ -400,17 +415,17 @@ private extension FileManager {
                 if isDirectory {
                     try self.copyDirectoryContents(at: fileURL, to: destinationURL, options: options, skipNonCopyable: skipNonCopyable, tracker: tracker, logger: logger)
                 } else {
-                    try copyItemRetrying(from: fileURL, to: destinationURL, skipNonCopyable: skipNonCopyable, logger: logger)
+                    try copyItemRetrying(from: fileURL, to: destinationURL, logger: logger)
                     tracker?.add(bytes: fileSize)
                 }
                 successCount += 1
-            } catch let copyError where isLockingError(copyError) {
+            } catch let copyError where skipNonCopyable && isLockingError(copyError) {
                 // Destination got re-created between our remove and copy (race with a live app).
                 // Warn and skip — the existing item remains in the destination.
                 failureCount += 1
                 debugLog(logger, "[SideBackup] Backup: Skipping '\(lastComponent)' — copy failed due to locking: \(copyError.localizedDescription)")
                 continue
-            } catch let copyError where isFileExistsError(copyError) {
+            } catch let copyError where skipNonCopyable && isFileExistsError(copyError) {
                 // Item re-appeared at destination — skip it, existing copy is fine.
                 failureCount += 1
                 debugLog(logger, "[SideBackup] Backup: Skipping '\(lastComponent)' — destination re-appeared during copy (516): \(copyError.localizedDescription)")
@@ -453,7 +468,7 @@ private extension FileManager {
         return false
     }
     
-    func copyItemRetrying(from sourceURL: URL, to destinationURL: URL, skipNonCopyable: Bool = false, maxAttempts: Int = 3, logger: ConsoleLog) throws {
+    func copyItemRetrying(from sourceURL: URL, to destinationURL: URL, maxAttempts: Int = 3, logger: ConsoleLog) throws {
         for attempt in 1...maxAttempts {
             do {
                 try self.copyItem(at: sourceURL, to: destinationURL)
@@ -462,12 +477,9 @@ private extension FileManager {
             } catch let error where isLockingError(error) {
                 verboseLog(logger, "[SideBackup] Backup: Copy attempt \(attempt)/\(maxAttempts) for '\(sourceURL.lastPathComponent)' failed — \(error.localizedDescription)")
                 if attempt < maxAttempts { Thread.sleep(forTimeInterval: 0.2) }
-                else if skipNonCopyable {
-                    debugLog(logger, "[SideBackup] Backup: Skipping non-copyable '\(sourceURL.lastPathComponent)' after \(maxAttempts) attempts — \(error.localizedDescription)")
-                    return
-                }
                 else { throw error }
             } catch let error where isFileExistsError(error) {
+                guard attempt < maxAttempts else { throw error }
                 verboseLog(logger, "[SideBackup] Backup: Destination already exists during copy for '\(destinationURL.lastPathComponent)'. Attempting to remove existing item and retry...")
                 do {
                     try self.removeItem(at: destinationURL)
@@ -505,6 +517,38 @@ enum CompletedBackup {
         } else {
             // A first backup has no existing directory to replace.
             try fileManager.moveItem(at: staged, to: destination)
+        }
+    }
+}
+
+enum RestoredBackupItem {
+    static func validate(_ directories: [URL]) throws {
+        for directory in directories {
+            let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else {
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: directory.path])
+            }
+        }
+    }
+
+    /// Preserve the old item on copy, space, permission or replacement failure.
+    /// The stage lives alongside its destination so the Darwin rename is same-volume.
+    static func install(source: URL, destination: URL, fileManager: FileManager = .default) throws {
+        let stage = destination.deletingLastPathComponent().appendingPathComponent(".sidestore-restore-" + UUID().uuidString)
+        try fileManager.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? fileManager.removeItem(at: stage) }
+        let stagedItem = stage.appendingPathComponent("item")
+        try fileManager.copyItem(at: source, to: stagedItem)
+        // Do not delete live files before their replacements are fully readable.
+        let swap = fileManager.fileExists(atPath: destination.path)
+        let code: Int32 = stagedItem.withUnsafeFileSystemRepresentation { from in
+            destination.withUnsafeFileSystemRepresentation { to in
+                guard let from, let to else { return EINVAL }
+                return renamex_np(from, to, swap ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            }
+        }
+        if code != 0 {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: destination.path])
         }
     }
 }

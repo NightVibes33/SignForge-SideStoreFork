@@ -41,8 +41,11 @@ enum CoreDataHelper {
                                                 withPersistentStoreFrom: source, sourceOptions: store.options,
                                                 ofType: NSSQLiteStoreType)
             // Validate the copy (not just file existence) before it becomes visible.
+            // Core Data can give the unnamed default a private display name. Pass nil
+            // unless this is actually one of the model's named configurations.
+            let configuration = container.managedObjectModel.configurations.contains(store.configurationName) ? store.configurationName : nil
             let verification = try snapshot.addPersistentStore(ofType: NSSQLiteStoreType,
-                                                               configurationName: store.configurationName,
+                                                               configurationName: configuration,
                                                                at: target, options: [NSReadOnlyPersistentStoreOption: true])
             try snapshot.remove(verification)
             try fm.moveItem(at: staging, to: published)

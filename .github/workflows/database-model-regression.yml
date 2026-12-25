@@ -38,3 +38,9 @@ jobs:
           set -euo pipefail
           swiftc -swift-version 5 SideStore/Utils/dignostics/database/CoreDataHelper.swift scripts/tests/database-model/StoreExportRegression.swift -o "$RUNNER_TEMP/export-regression"
           "$RUNNER_TEMP/export-regression"
+      - name: Verify SideBackup restore preserves existing data on copy failure
+        run: |
+          set -euo pipefail
+          { printf 'import Foundation\nimport Darwin\n'; sed -n '/^enum RestoredBackupItem {/,$p' SideBackup/BackupEngine.swift; } > "$RUNNER_TEMP/RestoredBackupItem.swift"
+          swiftc -swift-version 5 "$RUNNER_TEMP/RestoredBackupItem.swift" scripts/tests/database-model/SideBackupRestoreRegression.swift -o "$RUNNER_TEMP/restore-regression"
+          "$RUNNER_TEMP/restore-regression"
