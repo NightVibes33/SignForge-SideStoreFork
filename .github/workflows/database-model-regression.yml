@@ -28,3 +28,8 @@ jobs:
           set -euo pipefail
           swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift AltStore/Core/Model/LoggedError.swift scripts/tests/database-model/LoggedErrorRegression.swift -o "$RUNNER_TEMP/logged-error-regression"
           "$RUNNER_TEMP/logged-error-regression"
+      - name: Observe Core Data constraint callback grouping (investigational)
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 scripts/tests/database-model/ConstraintCallbackProbe.swift -o "$RUNNER_TEMP/constraint-probe"
+          "$RUNNER_TEMP/constraint-probe"

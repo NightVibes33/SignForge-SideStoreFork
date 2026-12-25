@@ -25,3 +25,7 @@ Scope: first-party database and model code at `f994b610fafe57f2fda7185679236a3ef
 `LoggedErrorRegression.swift` compiles actual production LoggedError and BaseEntity. It saves and refetches all 18 combinations of native-width boundary codes and reserved-key collisions in a temporary SQLite store, plus a legacy row with malformed metadata. The SQLite fixture uses Foundation's secure transformer with dictionary/string types already supported by SideStore's production secure transformer. The extended container fixture exercises a failed load, real SQLite load followed by failed preparation, and 100 concurrent preparation retries without reopening storage.
 
 No schema/hash or historical migration changes. These tests are macOS fixtures, not a physical iPhone startup or historical user-data upgrade.
+
+### Investigational constraint callback grouping
+
+The production MergePolicy uses an all-or-nothing check of database-backed constraint conflicts. A mixed batch would skip its post-merge cached-row checks. Core Data may instead deliver pending and persisted conflicts in separate callbacks; the behavior is not established by reading MergePolicy alone. `ConstraintCallbackProbe.swift` uses three disposable SQLite save scenarios to observe the callback shapes without altering MergePolicy. Its printed mixed counts are evidence only for that toolchain and those scenarios, and are not historical migration or physical SideStore results.
