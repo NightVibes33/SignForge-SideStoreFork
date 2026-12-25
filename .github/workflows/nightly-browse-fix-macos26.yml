@@ -34,13 +34,17 @@ jobs:
           cp patch/nightly-browse-fix/AppCardCollectionViewCell.swift upstream/AltStore/Components/AppCardCollectionViewCell.swift
           git -C upstream diff --check
           git -C upstream diff --stat
-          grep -q 'fetchRequest.fetchBatchSize = 64' upstream/AltStore/Browse/BrowseViewController.swift
+          grep -q 'fetchRequest.fetchLimit = self.pageSize + 1' upstream/AltStore/Browse/BrowseViewController.swift
+          grep -q 'fetchRequest.resultType = .managedObjectIDResultType' upstream/AltStore/Browse/BrowseViewController.swift
+          ! grep -q 'FetchedResultsCollectionViewPrefetchingDataSource' upstream/AltStore/Browse/BrowseViewController.swift
           grep -q 'usesBrowseSelfSizing = true' upstream/AltStore/Browse/BrowseViewController.swift
           ! grep -q 'sizeForItemAt indexPath' upstream/AltStore/Browse/BrowseViewController.swift
       - name: Toolchain
         run: |
           xcodebuild -version
           brew install ldid xcbeautify
+      - name: Synthetic 120-source catalog regression
+        run: swift patch/nightly-browse-fix/CatalogPagingRegression.swift
       - name: Build unsigned SideStore Nightly IPA
         working-directory: upstream
         run: |

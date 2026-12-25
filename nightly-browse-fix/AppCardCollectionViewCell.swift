@@ -19,6 +19,7 @@ class AppCardCollectionViewCell: UICollectionViewCell
     var prefersPagingScreenshots = true
     // Opt in only from Browse. Existing source/detail layouts keep their sizing behavior.
     var usesBrowseSelfSizing = false
+    var browseIconTask: Task<Void, Never>?
     
     private let screenshotsCollectionView: UICollectionView
     private let stackView: UIStackView
@@ -135,6 +136,13 @@ class AppCardCollectionViewCell: UICollectionViewCell
         fatalError("init(coder:) has not been implemented")
     }
     
+    override func prepareForReuse()
+    {
+        super.prepareForReuse()
+        browseIconTask?.cancel()
+        browseIconTask = nil
+    }
+
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes
     {
         guard self.usesBrowseSelfSizing, layoutAttributes.size.width > 0 else {
