@@ -13,7 +13,7 @@ public enum Direction: String, Sendable {
     case down
 }
 
-public struct WidgetAppItem: Codable, Sendable {
+public struct WidgetAppItem: Codable, Equatable, Sendable {
     public var name: String
     public var bundleIdentifier: String
     public var expirationDate: Date

@@ -1,0 +1,19 @@
+# Extensions and settings audit
+
+Base: `f994b610fafe57f2fda7185679236a3ef2b3fa8a`. This is one reliability pass, not certification of the whole application.
+
+| Surface | Finding / coverage |
+|---|---|
+| Refresh All Apps AppIntent | Traced the throwing constructor in AppManager, the checked continuation and the timer. Synchronous failure previously hung indefinitely. A refresh failing after the 27-second foreground handoff could be reported as success. Both errors are now delivered; a late-starting operation inherits the requested finished notification. |
+| Widget refresh intent | Propagates app-side errors instead of logging and returning success. Its existing host/extension routing is unchanged. |
+| Legacy Siri confirm/handle | Removed misleading success based only on service readiness, off-queue dictionary writes, dropped synchronous start errors, and forced suspension before callbacks. Session updates are serialized. Confirm sends readiness; handle reports the actual result or hands off as in progress. Completed, never-handled sessions expire. |
+| Widget data from Core Data | Preserve prior data when either fetch fails. Compare membership, dates, titles and tints as well as icon content; distinguish corrupt JSON from a valid empty store. Recheck committed foreground data on a private context, sort duplicate names deterministically, atomically replace the snapshot before requesting a timeline reload. No change to app group or bundle identity. |
+| UserDefaults and widget diagnostics | Previously wrote unfiltered preference values and keys, including arbitrary URLs and identifiers, to logs. Record only known operational flag names on mutation. Registration of the existing write hooks is now idempotent. The optional boot summary does not serialize the defaults suite. Historical exports are not modified. |
+| Widget log rotation | Copy in fixed-size chunks under the existing cross-process file lock. Atomically publish to a unique archive name before truncating. Empty logs stay empty; repeated same-second exports cannot replace each other. |
+| Localization and tvOS Top Shelf | Pass individual arguments to Foundation's format API instead of passing an array as one format argument. Top Shelf expiration now counts date boundaries consistently with the widget instead of truncating partial days. Localize its section header. |
+| Configuration, accessibility, notification and error boundaries | Reviewed shortcut declarations, legacy intent definitions and selection handler, selected entity mapping, date and snapshot models, widget configuration, notification handoff, and NSError/AppManager error mapping. UI accessibility/layout and pagination are separate audit lanes. No translation completeness claim; no localized strings catalogs were found in this commit. The Top Shelf app-specific deep link has no matching host in the central URL handler: needs navigation ownership and tvOS device validation rather than guessing a route. |
+
+## Verification
+Run `python3 audit-tests/extensions-settings/run.py` with Swift and Foundation installed. It compiles the production timeout policy, callback bridge, legacy Siri state handling against fake services, localized format initializer, data models, and real widget log rotation against a temporary directory. It also checks source wiring and parses platform-specific files. These are synthetic/host tests, not end-to-end Apple-platform tests.
+
+On a real phone or TV: run Shortcuts with an unavailable service and an intentionally slow refresh; verify the completion dialog/notification matches reality. Change app activation and expiry without changing the icon, compare the widget with My Apps, corrupt only a test fixture snapshot and relaunch. Check timeline calls, voice output, background reentry and TV focus/action on hardware. No accounts, app group provisioning, signing, entitlements, pairing, or released artifacts were changed.

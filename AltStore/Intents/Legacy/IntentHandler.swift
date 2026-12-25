@@ -12,147 +12,108 @@ import Foundation
 
 final class IntentHandler: NSObject, RefreshAllIntentHandling
 {
+    private typealias Response = RefreshAllIntentResponse
+    private typealias Reply = (Response) -> Void
+
+    // Accessed only on queue. Readiness, timeout and the real operation result are independent.
+    private final class Session {
+        var confirmation: Reply?
+        var handle: Reply?
+        var result: Response?
+        var operation: BackgroundRefreshAppsOperation?
+        var handedOff = false
+    }
     private let queue = DispatchQueue(label: "io.sidestore.IntentHandler")
-    
-    private var completionHandlers = [RefreshAllIntent: (RefreshAllIntentResponse) -> Void]()
-    private var queuedResponses = [RefreshAllIntent: RefreshAllIntentResponse]()
-    
-    private var operations = [RefreshAllIntent: BackgroundRefreshAppsOperation]()
-    
+    private var sessions = [RefreshAllIntent: Session]()
+
     func confirm(intent: RefreshAllIntent, completion: @escaping (RefreshAllIntentResponse) -> Void)
     {
-        // Refreshing apps usually, but not always, completes within alotted time.
-        // As a workaround, we'll start refreshing apps in confirm() so we can
-        // take advantage of some extra time before starting handle() timeout timer.
-
-        self.completionHandlers[intent] = { (response) in
-            if response.code != .ready
-            {
-                // Operation finished before confirmation "timeout".
-                // Cache response to return it when handle() is called.
-                self.queuedResponses[intent] = response
-            }
-            
-            completion(RefreshAllIntentResponse(code: .ready, userActivity: nil))
-        }
-        
-        // Give ourselves 9 extra seconds before starting handle() timeout timer.
-        // 10 seconds or longer results in timeout regardless.
-        self.queue.asyncAfter(deadline: .now() + 8.0) {
-            Task {
-                if await isMinimuxerReady().isSuccess {
-                    self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
-                } else {
-                    self.finish(intent, response: RefreshAllIntentResponse(code: .failure, userActivity: nil))
-                }
-            }
-        }
-        
-        Task<Void, Never>.detached(priority: .userInitiated) {
-            do
-            {
-                try await DatabaseManager.shared.start()
-                self.finish(intent, response: RefreshAllIntentResponse(code: .ready, userActivity: nil))
-                self.refreshApps(intent: intent)
-            }
-            catch
-            {
-                self.finish(intent, response: RefreshAllIntentResponse.failure(localizedDescription: error.localizedDescription))
-            }
+        queue.async {
+            let session = self.session(for: intent)
+            session.confirmation = completion
+            if session.operation != nil || session.result != nil { self.sendReady(session) }
+            self.queue.asyncAfter(deadline: .now() + 8) { self.sendReady(session) }
         }
     }
-    
+
     func handle(intent: RefreshAllIntent, completion: @escaping (RefreshAllIntentResponse) -> Void)
     {
-        self.completionHandlers[intent] = { (response) in
-            // Ignore .ready response from confirm() timeout.
-            guard response.code != .ready else { return }
-            completion(response)
+        queue.async {
+            let session = self.session(for: intent)
+            session.handle = completion
+            if let result = session.result { self.finish(intent, session: session, response: result); return }
+            self.queue.asyncAfter(deadline: .now() + 7) {
+                guard self.sessions[intent] === session, let reply = session.handle else { return }
+                session.handle = nil
+                session.handedOff = true
+                session.operation?.presentsFinishedNotification = true
+                reply(Response(code: .inProgress, userActivity: nil))
+            }
         }
+    }
 
-        if let response = self.queuedResponses[intent]
-        {
-            self.queuedResponses[intent] = nil
-            self.finish(intent, response: response)
-        }
-        else
-        {
-            self.queue.asyncAfter(deadline: .now() + 7.0) {
-                if let operation = self.operations[intent]
-                {
-                    // We took too long to finish and return the final result,
-                    // so we'll now present a normal notification when finished.
-                    operation.presentsFinishedNotification = true
-                    Task {
-                        if await isMinimuxerReady().isSuccess {
-                            self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
-                        } else {
-                            self.finish(intent, response: RefreshAllIntentResponse(code: .failure, userActivity: nil))
+    private func session(for intent: RefreshAllIntent) -> Session
+    {
+        if let session = sessions[intent] { return session }
+        let session = Session()
+        sessions[intent] = session
+        Task {
+            do {
+                try await DatabaseManager.shared.start()
+                let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+                let apps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
+                self.queue.async {
+                    self.sendReady(session)
+                    do {
+                        session.operation = try AppManager.shared.backgroundRefresh(apps, presentsNotifications: session.handedOff) { result in
+                            let response: Response
+                            do {
+                                let results = try result.get()
+                                for appResult in results.values { _ = try appResult.get() }
+                                response = Response(code: .success, userActivity: nil)
+                            } catch OperationError.noInstalledApps {
+                                response = Response(code: .success, userActivity: nil)
+                            } catch {
+                                let error = error as NSError
+                                response = .failure(localizedDescription: error.localizedFailureReason ?? error.localizedDescription)
+                            }
+                            self.queue.async { self.finish(intent, session: session, response: response) }
                         }
+                    } catch {
+                        self.finish(intent, session: session, response: .failure(localizedDescription: error.localizedDescription))
                     }
                 }
-                
-                self.finish(intent, response: RefreshAllIntentResponse(code: .inProgress, userActivity: nil))
+            } catch {
+                self.queue.async { self.finish(intent, session: session, response: .failure(localizedDescription: error.localizedDescription)) }
             }
         }
+        return session
     }
-}
 
-private extension IntentHandler
-{
-    func finish(_ intent: RefreshAllIntent, response: RefreshAllIntentResponse)
-    {
-        self.queue.async {
-            if let completionHandler = self.completionHandlers[intent]
-            {
-                self.completionHandlers[intent] = nil
-                completionHandler(response)
-            }
-            else if response.code != .ready && response.code != .inProgress
-            {
-                // Queue response in case refreshing finishes after confirm() but before handle().
-                self.queuedResponses[intent] = response
-                DispatchQueue.main.async {
-                    UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
-                }
-            }
-        }
+    private func sendReady(_ session: Session) {
+        guard let reply = session.confirmation else { return }
+        session.confirmation = nil
+        reply(Response(code: .ready, userActivity: nil))
     }
-    
-    func refreshApps(intent: RefreshAllIntent)
-    {
-        
-        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        let installedApps = InstalledApp.fetchAppsForRefreshingAll(in: context)
-        let operation = try? AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: false) { (result) in
-            do
-            {
-                let results = try result.get()
-                
-                for (_, result) in results
-                {
-                    guard case let .failure(error) = result else { continue }
-                    throw error
-                }
-                
-                self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
-                UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
+
+    private func finish(_ intent: RefreshAllIntent, session: Session, response: Response) {
+        guard sessions[intent] === session else { return }
+        sendReady(session)
+        session.operation = nil
+        if let reply = session.handle {
+            session.handle = nil
+            sessions[intent] = nil
+            reply(response)
+        } else if session.handedOff {
+            sessions[intent] = nil
+        } else {
+            // Confirm may finish before handle; bound retention if Siri never delivers handle.
+            session.result = response
+            queue.asyncAfter(deadline: .now() + 60) { [weak self, weak session] in
+                guard let self, let session, self.sessions[intent] === session else { return }
+                self.sessions[intent] = nil
             }
-            catch OperationError.noInstalledApps
-            {
-                self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
-                UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
-            }
-            catch let error as NSError
-            {
-                debugLog("Failed to refresh apps in background. \(error)")
-                self.finish(intent, response: RefreshAllIntentResponse.failure(localizedDescription: error.localizedFailureReason ?? error.localizedDescription))
-            }
-            
-            self.operations[intent] = nil
         }
-        
-        self.operations[intent] = operation
     }
 }
 #endif

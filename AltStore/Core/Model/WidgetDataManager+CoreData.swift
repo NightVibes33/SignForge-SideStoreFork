@@ -12,32 +12,16 @@ import SideSign
 
 extension WidgetDataManager {
     public static func publishCurrentInstalledAppsIfNeeded(in context: NSManagedObjectContext) async {
-        guard WidgetDataManager.shared.hasWidgetData else {
-            await publishCurrentInstalledApps(in: context)
-            return
+        // This launch/foreground check compares committed data only. Avoid decoding icons and
+        // comparing PNGs on the view context (and therefore on the UI thread).
+        let checkContext = await context.performAsync { () -> NSManagedObjectContext in
+            guard context.concurrencyType == .mainQueueConcurrencyType,
+                  let coordinator = context.persistentStoreCoordinator else { return context }
+            let reader = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+            reader.persistentStoreCoordinator = coordinator
+            return reader
         }
-        
-        // Icons are only republished after an install or refresh, so an app that shipped a new icon
-        // (or a cache written by an older build) kept its old widget icon. Compare on launch and foreground.
-        if await installedAppIconsChanged(in: context) {
-            await publishCurrentInstalledApps(in: context)
-        }
-    }
-
-    private static func installedAppIconsChanged(in context: NSManagedObjectContext) async -> Bool {
-        await context.performAsync {
-            let allFetch = InstalledApp.fetchRequest()
-            allFetch.returnsObjectsAsFaults = false
-            let allApps = (try? context.fetch(allFetch)) ?? []
-            
-            for app in allApps {
-                guard let icon = currentIcon(for: app) else { continue }
-                if WidgetDataManager.shared.isCachedIconStale(icon, for: app.bundleIdentifier) {
-                    return true
-                }
-            }
-            return false
-        }
+        await publish(in: checkContext, onlyIfChanged: true)
     }
 
     private static func currentIcon(for app: InstalledApp) -> UIImage? {
@@ -48,24 +32,29 @@ extension WidgetDataManager {
     }
 
     public static func publishCurrentInstalledApps(in context: NSManagedObjectContext) async {
+        await publish(in: context, onlyIfChanged: false)
+    }
+
+    private static func publish(in context: NSManagedObjectContext, onlyIfChanged: Bool) async {
         await context.performAsync {
             let activeFetch = InstalledApp.activeAppsFetchRequest()
             activeFetch.returnsObjectsAsFaults = false
-            let activeApps = (try? context.fetch(activeFetch)) ?? []
 
             let allFetch = InstalledApp.fetchRequest()
             allFetch.returnsObjectsAsFaults = false
-            let allApps = (try? context.fetch(allFetch)) ?? []
-
-            let sortedActiveApps = activeApps.sorted { $0.name < $1.name }
-            let sortedAllApps = allApps.sorted { $0.name < $1.name }
-
-            var icons: [String: UIImage] = [:]
-            for app in sortedAllApps {
-                if let icon = currentIcon(for: app) {
-                    icons[app.bundleIdentifier] = icon
-                }
+            let activeApps: [InstalledApp]
+            let allApps: [InstalledApp]
+            do {
+                activeApps = try context.fetch(activeFetch)
+                allApps = try context.fetch(allFetch)
+            } catch {
+                // Do not overwrite the last good snapshot with a failed fetch represented as [].
+                print("[WidgetDataManager] Could not fetch widget apps; preserving previous snapshot")
+                return
             }
+
+            let sortedActiveApps = activeApps.sorted { ($0.name, $0.bundleIdentifier) < ($1.name, $1.bundleIdentifier) }
+            let sortedAllApps = allApps.sorted { ($0.name, $0.bundleIdentifier) < ($1.name, $1.bundleIdentifier) }
 
             let activeItems = sortedActiveApps.map { app in
                 WidgetAppItem(
@@ -87,7 +76,18 @@ extension WidgetDataManager {
                 )
             }
 
-            WidgetDataManager.shared.publishWidgetData(activeItems: activeItems, allItems: allItems, icons: icons)
+            let manager = WidgetDataManager.shared
+            let cached = onlyIfChanged ? manager.readSnapshot() : nil
+            let metadataMatches = cached?.activeApps == activeItems && cached?.allApps == allItems
+            var icons: [String: UIImage] = [:]
+            for app in sortedAllApps {
+                if let icon = currentIcon(for: app),
+                   !metadataMatches || manager.isCachedIconStale(icon, for: app.bundleIdentifier) {
+                    icons[app.bundleIdentifier] = icon
+                }
+            }
+            if metadataMatches && icons.isEmpty { return }
+            manager.publishWidgetData(activeItems: activeItems, allItems: allItems, icons: icons)
         }
     }
 }

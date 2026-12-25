@@ -40,13 +40,18 @@ public final class WidgetDataManager: @unchecked Sendable {
     }
 
     public func fetchSnapshot() -> WidgetDataSnapshot {
+        readSnapshot() ?? WidgetDataSnapshot()
+    }
+
+    /// Invalid or missing data is different from a valid snapshot containing no apps.
+    public func readSnapshot() -> WidgetDataSnapshot? {
         guard let url = jsonFileURL else {
             print("[WidgetDataManager] fetchSnapshot failed: containerURL or jsonFileURL is nil")
-            return WidgetDataSnapshot()
+            return nil
         }
         guard FileManager.default.fileExists(atPath: url.path) else {
             print("[WidgetDataManager] fetchSnapshot failed: file does not exist at \(url.path)")
-            return WidgetDataSnapshot()
+            return nil
         }
         do {
             let data = try Data(contentsOf: url)
@@ -55,7 +60,7 @@ public final class WidgetDataManager: @unchecked Sendable {
             return snapshot
         } catch {
             print("[WidgetDataManager] fetchSnapshot decode error at \(url.path): \(error)")
-            return WidgetDataSnapshot()
+            return nil
         }
     }
 
@@ -72,10 +77,10 @@ public final class WidgetDataManager: @unchecked Sendable {
     public func publishWidgetData(activeItems: [WidgetAppItem], allItems: [WidgetAppItem], icons: [String: UIImage] = [:]) {
         print("[WidgetDataManager] publishWidgetData: \(activeItems.count) active, \(allItems.count) all items, \(icons.count) icons")
         let snapshot = WidgetDataSnapshot(activeApps: activeItems, allApps: allItems, lastUpdated: Date())
-        writeSnapshot(snapshot)
         for (bundleID, iconImage) in icons {
             cacheIcon(iconImage, for: bundleID)
         }
+        guard writeSnapshot(snapshot) else { return }
         #if !os(tvOS)
         WidgetCenter.shared.reloadAllTimelines()
         print("[WidgetDataManager] Triggered WidgetCenter.shared.reloadAllTimelines()")
@@ -108,10 +113,10 @@ public final class WidgetDataManager: @unchecked Sendable {
         try? pngData.write(to: fileURL, options: Data.WritingOptions.atomic)
     }
 
-    private func writeSnapshot(_ snapshot: WidgetDataSnapshot) {
+    private func writeSnapshot(_ snapshot: WidgetDataSnapshot) -> Bool {
         guard let url = jsonFileURL else {
             print("[WidgetDataManager] writeSnapshot failed: jsonFileURL is nil")
-            return
+            return false
         }
         do {
             let encoder = JSONEncoder()
@@ -119,8 +124,10 @@ public final class WidgetDataManager: @unchecked Sendable {
             let data = try encoder.encode(snapshot)
             try data.write(to: url, options: Data.WritingOptions.atomic)
             print("[WidgetDataManager] Successfully wrote snapshot JSON to \(url.path) (\(data.count) bytes)")
+            return true
         } catch {
             print("[WidgetDataManager] Failed to write snapshot JSON: \(error)")
+            return false
         }
     }
 }

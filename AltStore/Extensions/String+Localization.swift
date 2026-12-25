@@ -10,7 +10,7 @@ import UIKit
 
 public extension String {
     init(formatted: String, comment: String? = nil, _ args: String...) {
-        self.init(format: NSLocalizedString(formatted, comment: comment ?? ""), args)
+        self.init(format: NSLocalizedString(formatted, comment: comment ?? ""), arguments: args)
     }
 }
 

@@ -605,6 +605,11 @@ public extension UserDefaults
     }
     
     static func enableGlobalLogging() {
+        _ = installSettingsLogging
+    }
+
+    // Lazy static initialization prevents a second call from exchanging the methods back.
+    private static let installSettingsLogging: Void = {
         let setAnySelector = #selector(UserDefaults.set(_:forKey:) as (UserDefaults) -> (Any?, String) -> Void)
         let setBoolSelector = #selector(UserDefaults.set(_:forKey:) as (UserDefaults) -> (Bool, String) -> Void)
         let setIntSelector = #selector(UserDefaults.set(_:forKey:) as (UserDefaults) -> (Int, String) -> Void)
@@ -622,66 +627,42 @@ public extension UserDefaults
                 method_exchangeImplementations(m1, m2)
             }
         }
-    }
-    
+    }()
+
     static func dumpAllSettingsOnBoot() {
-        debugLog("=== [UserDefaults] Standard Suite Dump ===")
-        dumpDictionary(UserDefaults.standard.dictionaryRepresentation())
-        
-        if let appGroup = Bundle.main.altstoreAppGroup,
-           let sharedDefaults = WidgetDataManager.sharedDefaults,
-           sharedDefaults != UserDefaults.standard 
-        {
-            debugLog("=== [UserDefaults] Shared AppGroup Suite Dump (\(appGroup)) ===")
-            dumpDictionary(sharedDefaults.dictionaryRepresentation())
-        }
-    }
-    
-    private static func dumpDictionary(_ dict: [String: Any]) {
-        let filtered = dict.filter { key, _ in
-            !key.hasPrefix("Apple") && !key.hasPrefix("NS") && !key.hasPrefix("PK")
-        }
-        
-        if JSONSerialization.isValidJSONObject(filtered),
-           let data = try? JSONSerialization.data(withJSONObject: filtered, options: [.prettyPrinted, .sortedKeys]),
-           let jsonString = String(data: data, encoding: .utf8) {
-            debugLog(jsonString)
-        } else {
-            debugLog("\(filtered)")
-        }
+        // Do not serialize arbitrary defaults. Source URLs and account/device values are private.
+        debugLog("[UserDefaults] Operational flags: background refresh=\(UserDefaults.standard.isBackgroundRefreshEnabled), verbose logging=\(UserDefaults.standard.isVerboseOperationsLoggingEnabled)")
     }
 }
 
-// diag logging hooks without changes to original source 
-// this is to catch any and all userdefault writes
 private extension UserDefaults {
-    private func formatValueForLog(_ value: Any?) -> String {
-        guard let value = value else { return "nil" }
-        if JSONSerialization.isValidJSONObject(value),
-           let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]),
-           let jsonString = String(data: data, encoding: .utf8) {
-            return jsonString
-        }
-        return "\(value)"
+    static let loggableSettingNames: Set<String> = [
+        "isBackgroundRefreshEnabled", "isBackgroundServiceEnabled", "isRotateLogsOnStartupEnabled",
+        "isVerboseOperationsLoggingEnabled", "isAltWidgetVerboseLoggingEnabled"
+    ]
+
+    func logSettingChange(_ key: String) {
+        guard Self.loggableSettingNames.contains(key) else { return }
+        debugLog("[UserDefaults] Changed '\(key)'")
     }
 
     @objc private func swizzled_setObject(_ value: Any?, forKey key: String) {
-        debugLog("[UserDefaults] Key '\(key)' -> \(formatValueForLog(value))")
+        logSettingChange(key)
         self.swizzled_setObject(value, forKey: key)
     }
 
     @objc private func swizzled_setBool(_ value: Bool, forKey key: String) {
-        debugLog("[UserDefaults] Key '\(key)' -> \(value)")
+        logSettingChange(key)
         self.swizzled_setBool(value, forKey: key)
     }
 
     @objc private func swizzled_setInteger(_ value: Int, forKey key: String) {
-        debugLog("[UserDefaults] Key '\(key)' -> \(value)")
+        logSettingChange(key)
         self.swizzled_setInteger(value, forKey: key)
     }
 
     @objc private func swizzled_removeObject(forKey key: String) {
-        debugLog("[UserDefaults] Removed Key '\(key)'")
+        logSettingChange(key)
         self.swizzled_removeObject(forKey: key)
     }
 }

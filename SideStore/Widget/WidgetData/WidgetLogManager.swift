@@ -32,10 +32,15 @@ public enum WidgetLogManager {
         defer { try? fileHandle.close() }
         
         let fd = fileHandle.fileDescriptor
-        flock(fd, LOCK_EX)
+        while flock(fd, LOCK_EX) != 0 {
+            let code = errno
+            if code == EINTR { continue }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
         defer { flock(fd, LOCK_UN) }
         
-        guard let data = try fileHandle.readToEnd(), !data.isEmpty else {
+        let chunkSize = 64 * 1024
+        guard let firstChunk = try fileHandle.read(upToCount: chunkSize), !firstChunk.isEmpty else {
             return nil
         }
         
@@ -44,10 +49,28 @@ public enum WidgetLogManager {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         let timestamp = formatter.string(from: Date())
         
-        let rotatedFilename = "widget_\(timestamp).log"
+        // Multiple exports can finish in the same second. Never replace a previous archive.
+        let rotatedFilename = "widget_\(timestamp)_\(UUID().uuidString).log"
         let destinationURL = widgetLogsDirectory.appendingPathComponent(rotatedFilename)
         
-        try data.write(to: destinationURL, options: Data.WritingOptions.atomic)
+        // Bound peak memory even when verbose widget logs are very large. Copy in the same
+        // destination directory, then publish the archive atomically before touching the live log.
+        let stagingURL = destinationURL.appendingPathExtension("partial")
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        try Data().write(to: stagingURL, options: .withoutOverwriting)
+        let archive = try FileHandle(forWritingTo: stagingURL)
+        do {
+            try archive.write(contentsOf: firstChunk)
+            while let chunk = try fileHandle.read(upToCount: chunkSize), !chunk.isEmpty {
+                try archive.write(contentsOf: chunk)
+            }
+            try archive.synchronize()
+            try archive.close()
+        } catch {
+            try? archive.close()
+            throw error
+        }
+        try FileManager.default.moveItem(at: stagingURL, to: destinationURL)
         
         try fileHandle.truncate(atOffset: 0)
         try fileHandle.seek(toOffset: 0)
