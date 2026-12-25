@@ -1,0 +1,140 @@
+name: Promote tested SideStore Nightly
+on:
+  push:
+    branches: ['temp/publish-tested-nightly']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: promote-tested-nightly
+  cancel-in-progress: false
+jobs:
+  release:
+    name: Publish exact tested IPA
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Retrieve and verify tested artifact
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/17867709146/zip" -o tested.zip
+          echo "c250938ba8dcd1f80e176a4904cc3bf4b2481894ba9f8a74381385fcdc257774  tested.zip" | sha256sum --check
+          unzip -q tested.zip -d tested
+          python3 - <<'PY'
+          import pathlib, plistlib, zipfile, hashlib
+          path = pathlib.Path("tested/SideStore.ipa")
+          assert path.is_file()
+          with zipfile.ZipFile(path) as z:
+              assert z.testzip() is None
+              info=plistlib.loads(z.read("Payload/SideStore.app/Info.plist"))
+              assert info["CFBundleIdentifier"]=="com.SideStore.SideStore"
+              assert info["CFBundleShortVersionString"].startswith("0.7.0-")
+              pathlib.Path("ipa-version.txt").write_text(info["CFBundleShortVersionString"])
+              print(info["CFBundleIdentifier"], info["CFBundleShortVersionString"], hashlib.sha256(path.read_bytes()).hexdigest())
+          PY
+          sha256sum tested/SideStore.ipa | sed 's|tested/||' > tested/SideStore.ipa.sha256
+      - name: Publish nightly prerelease
+        run: |
+          set -euo pipefail
+          TAG=nightly-20261225-browse-fix
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Browse freeze and reliability fixes
+          Community-maintained SideStore fork, based on official upstream develop 452e5f97796e8feae1725e7b15f4b1b0923c8a08. Not an official SideStore release.
+
+          - Fix the Browse landing screen's main-thread catalog queries and bound its results.
+          - Page Browse and search results; debounce search.
+          - Bound concurrent source refresh, report persistence failures, and move source counts off the UI thread.
+          - Add source URL export and fix artwork request ownership and Storage Explorer responsiveness.
+
+          Three synthetic regression suites passed, the IPA payload and original bundle ID were verified, and the maintainer confirmed Browse works on their iPhone after installing this exact IPA over the existing installation. This is not a claim every other bug is fixed.
+
+          Install using the same signer/account as your current SideStore. Do not uninstall or delete sources to update.
+
+          [Original verified build](https://github.com/NightVibes33/SignForge-SideStoreFork/actions/runs/51834301132)
+          NOTES
+          printf '\n**Version:** %s\n' "$(cat ipa-version.txt)" >> notes.md
+          gh release create "$TAG" tested/SideStore.ipa tested/SideStore.ipa.sha256 --repo "$GITHUB_REPOSITORY" --target "890cca80af8809b846d9d8103385466e63e97578" --title "SideStore Nightly – Browse Fix" --notes-file notes.md --prerelease
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,tagName
+  stage-main:
+    name: Stage official source with tested fixes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: patch
+          ref: 890cca80af8809b846d9d8103385466e63e97578
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          path: source
+      - name: Synchronize actual source tree
+        working-directory: source
+        run: |
+          set -euo pipefail
+          BASE="$(git rev-parse HEAD)"
+          test "$BASE" = "a974853af5aa4a243e26c387600d928912cf5fe6"
+          git -c http.https://github.com/.extraheader= fetch --no-tags https://github.com/SideStore/SideStore.git 452e5f97796e8feae1725e7b15f4b1b0923c8a08
+          test "$(git rev-parse FETCH_HEAD)" = "452e5f97796e8feae1725e7b15f4b1b0923c8a08"
+          git read-tree --reset -u FETCH_HEAD
+          # Preserve this fork's existing workflow files until reviewed separately.
+          git restore --source="$BASE" --staged --worktree .github/workflows
+          cp "../patch/nightly-browse-fix/BrowseViewController.swift" "AltStore/Browse/BrowseViewController.swift"
+          cmp "../patch/nightly-browse-fix/BrowseViewController.swift" "AltStore/Browse/BrowseViewController.swift"
+          cp "../patch/nightly-browse-fix/AppCardCollectionViewCell.swift" "AltStore/Components/AppCardCollectionViewCell.swift"
+          cmp "../patch/nightly-browse-fix/AppCardCollectionViewCell.swift" "AltStore/Components/AppCardCollectionViewCell.swift"
+          cp "../patch/nightly-browse-fix/FeaturedViewController.swift" "AltStore/Browse/FeaturedViewController.swift"
+          cmp "../patch/nightly-browse-fix/FeaturedViewController.swift" "AltStore/Browse/FeaturedViewController.swift"
+          cp "../patch/nightly-browse-fix/AppManager.swift" "AltStore/Managing Apps/AppManager.swift"
+          cmp "../patch/nightly-browse-fix/AppManager.swift" "AltStore/Managing Apps/AppManager.swift"
+          cp "../patch/nightly-browse-fix/BackupAndRestoreView.swift" "SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift"
+          cmp "../patch/nightly-browse-fix/BackupAndRestoreView.swift" "SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift"
+          cp "../patch/nightly-browse-fix/Source.swift" "AltStore/Core/Model/Source.swift"
+          cmp "../patch/nightly-browse-fix/Source.swift" "AltStore/Core/Model/Source.swift"
+          cp "../patch/nightly-browse-fix/SourcesViewController.swift" "AltStore/Sources/SourcesViewController.swift"
+          cmp "../patch/nightly-browse-fix/SourcesViewController.swift" "AltStore/Sources/SourcesViewController.swift"
+          cp "../patch/nightly-browse-fix/StorageExplorerViewModel.swift" "SideStore/Views/Settings/TechyThings/StorageExplorer/StorageExplorerViewModel.swift"
+          cmp "../patch/nightly-browse-fix/StorageExplorerViewModel.swift" "SideStore/Views/Settings/TechyThings/StorageExplorer/StorageExplorerViewModel.swift"
+          cp "../patch/nightly-browse-fix/ArrayDataSource.swift" "AltStore/Core/DataSources/ArrayDataSource.swift"
+          cmp "../patch/nightly-browse-fix/ArrayDataSource.swift" "AltStore/Core/DataSources/ArrayDataSource.swift"
+          cp "../patch/nightly-browse-fix/FetchedResultsDataSource.swift" "AltStore/Core/DataSources/FetchedResultsDataSource.swift"
+          cmp "../patch/nightly-browse-fix/FetchedResultsDataSource.swift" "AltStore/Core/DataSources/FetchedResultsDataSource.swift"
+          cp "../patch/nightly-browse-fix/CompositeDataSource.swift" "AltStore/Core/DataSources/CompositeDataSource.swift"
+          cmp "../patch/nightly-browse-fix/CompositeDataSource.swift" "AltStore/Core/DataSources/CompositeDataSource.swift"
+          cp "../patch/nightly-browse-fix/CellContentPrefetchingDataSource.swift" "AltStore/Core/DataSources/CellContentPrefetchingDataSource.swift"
+          cmp "../patch/nightly-browse-fix/CellContentPrefetchingDataSource.swift" "AltStore/Core/DataSources/CellContentPrefetchingDataSource.swift"
+          cp -R ../patch/nightly-browse-fix nightly-browse-fix
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("README.md")
+          s=p.read_text()
+          marker="> SideStore is an"
+          n=s.index(marker)
+          note="""**Community fork by NightVibes33.** This branch follows official [SideStore](https://github.com/SideStore/SideStore) and includes the tested Browse reliability fixes. It is not an official SideStore distribution.
+
+          [Download the Browse Fix nightly](https://github.com/NightVibes33/SignForge-SideStoreFork/releases/tag/nightly-20261225-browse-fix) · [Changes and verification](nightly-browse-fix/README.md)
+
+          """
+          p.write_text(s[:n]+note+s[n:])
+          p=Path("nightly-browse-fix/README.md")
+          s=p.read_text().replace("No edits to main/develop or app-source schema.", "The tested patches are now applied to the actual source tree on the maintained branch. No app-source schema changes.")
+          s=s.replace("A green build is not proof of real-device Browse responsiveness or correctness of every app feature.", "All three suites and the build passed; the maintainer confirmed Browse opens on their iPhone with the exact original IPA. Other real-device behaviors remain unverified.")
+          p.write_text(s)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Sync official SideStore nightly and verified Browse reliability fixes"
+          git push origin HEAD:refs/heads/temp/official-nightly-main-v3
