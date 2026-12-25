@@ -1,0 +1,77 @@
+name: SideStore Nightly Browse Fix
+on:
+  push:
+    branches: ['temp/nightly-browse-fix']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sidestore-browse-fix-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Checkout patch
+        uses: actions/checkout@v4
+        with:
+          path: patch
+          persist-credentials: false
+      - name: Checkout official upstream nightly source
+        uses: actions/checkout@v4
+        with:
+          repository: SideStore/SideStore
+          ref: 452e5f97796e8feae1725e7b15f4b1b0923c8a08
+          submodules: recursive
+          path: upstream
+          persist-credentials: false
+      - name: Apply Browse performance changes
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream rev-parse HEAD)" = "452e5f97796e8feae1725e7b15f4b1b0923c8a08"
+          cp patch/nightly-browse-fix/BrowseViewController.swift upstream/AltStore/Browse/BrowseViewController.swift
+          cp patch/nightly-browse-fix/AppCardCollectionViewCell.swift upstream/AltStore/Components/AppCardCollectionViewCell.swift
+          git -C upstream diff --check
+          git -C upstream diff --stat
+          grep -q 'fetchRequest.fetchBatchSize = 64' upstream/AltStore/Browse/BrowseViewController.swift
+          grep -q 'usesBrowseSelfSizing = true' upstream/AltStore/Browse/BrowseViewController.swift
+          ! grep -q 'sizeForItemAt indexPath' upstream/AltStore/Browse/BrowseViewController.swift
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          brew install ldid xcbeautify
+      - name: Build unsigned SideStore Nightly IPA
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/ci/workflow.py compute-normalized 0.7.0 "${GITHUB_RUN_NUMBER}" "$(git rev-parse --short HEAD)")"
+          python3 scripts/ci/workflow.py set-marketing-version "$VERSION"
+          python3 scripts/ci/workflow.py build
+      - name: Verify IPA identity and payload
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile, plistlib, pathlib
+          path = pathlib.Path('SideStore.ipa')
+          assert path.is_file() and path.stat().st_size > 1000000, 'Missing IPA'
+          with zipfile.ZipFile(path) as archive:
+              assert archive.testzip() is None, 'Corrupt IPA'
+              info = plistlib.loads(archive.read('Payload/SideStore.app/Info.plist'))
+              assert info['CFBundleIdentifier'] == 'com.SideStore.SideStore', info['CFBundleIdentifier']
+              assert info['CFBundleShortVersionString'].startswith('0.7.0-'), info['CFBundleShortVersionString']
+              assert 'Payload/SideStore.app/SideStore' in archive.namelist()
+              print('Bundle:', info['CFBundleIdentifier'], 'Version:', info['CFBundleShortVersionString'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideStore-Nightly-Browse-Fix
+          path: upstream/SideStore.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: upstream/build/logs/
+          if-no-files-found: ignore
