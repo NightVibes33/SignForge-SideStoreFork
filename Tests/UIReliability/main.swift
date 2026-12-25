@@ -55,3 +55,18 @@ do { try BackupSnapshotPromotion.promote(previous: notADirectory, current: curre
 catch { check(try read(current) == "prior", "malformed source modified current") }
 check(try fm.contentsOfDirectory(atPath: parent.path).allSatisfy { !$0.hasPrefix(".previous-") }, "leaked staging directory")
 print("backup: missing and malformed inputs, nested directory swap, existing/absent current and staging cleanup passed")
+
+var starts = 0, stops = 0
+for success in [true, false] {
+    let result = SelectedImportFile.withAccess(start: { starts += 1; return success },
+        stop: { stops += 1 }, read: { 42 })
+    check(result == 42, "read must be attempted even for a local non-scoped URL")
+}
+do {
+    _ = try SelectedImportFile.withAccess(start: { starts += 1; return true }, stop: { stops += 1 },
+        read: { () throws -> Int in throw CocoaError(.fileReadUnknown) })
+    fatalError("file errors must not be swallowed")
+} catch {}
+check(starts == 3 && stops == 2, "unbalanced scope after file read or throw")
+check(try SelectedImportFile.data(at: previous.appendingPathComponent("data/value.txt")) == Data("prior".utf8), "actual local file")
+print("file import: successful, non-scoped, failing reads and balanced access lifetimes passed")

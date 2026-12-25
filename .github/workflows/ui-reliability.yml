@@ -14,4 +14,4 @@ jobs:
       - run: python3 Tests/UIReliability/run.py
       - name: Parse all changed iOS views and widget sources
         run: |
-          xcrun swiftc -frontend -parse "AltStore/My Apps/MyAppsViewController.swift" "AltStore/Sources/SourceDetailContentViewController.swift" SideStore/Views/Onboarding/OnboardingView.swift SideStore/Views/Settings/Advanced/Profiles/ProfileManagementView.swift AltWidget/Intents/PaginationIntent.swift AltWidget/Manager/PageInfoManager.swift AltWidget/Providers/ActiveAppsTimelineProvider.swift AltWidget/Widgets/LockScreenWidget.swift
+          xcrun swiftc -frontend -parse "AltStore/My Apps/MyAppsViewController.swift" "AltStore/Sources/SourceDetailContentViewController.swift" SideStore/Views/Onboarding/OnboardingView.swift SideStore/Views/Settings/Advanced/Profiles/ProfileManagementView.swift SideStore/Views/Settings/Advanced/Certificates/CertificatesViewModel.swift AltWidget/Intents/PaginationIntent.swift AltWidget/Manager/PageInfoManager.swift AltWidget/Providers/ActiveAppsTimelineProvider.swift AltWidget/Widgets/LockScreenWidget.swift

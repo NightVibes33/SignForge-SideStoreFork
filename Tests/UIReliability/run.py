@@ -14,6 +14,11 @@ with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)
     actual = work / "BackupSnapshotPromotion.swift"
     actual.write_text("import Foundation\nimport Darwin\n" + helper)
-    subprocess.run(["xcrun", "swiftc", str(actual), str(widget), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True)
+    certs = (root / "SideStore/Views/Settings/Advanced/Certificates/CertificatesViewModel.swift").read_text()
+    selected_file = work / "SelectedImportFile.swift"
+    selected_file.write_text("import Foundation\n" + certs[certs.index("enum SelectedImportFile"):certs.index("// MARK: - End selected file access")])
+    method = certs.split("func processNextImport() {", 1)[1].split("func submitImportPassword()", 1)[0]
+    assert "processNextImport()" not in method, "the callback recursed synchronously again"
+    subprocess.run(["xcrun", "swiftc", str(actual), str(widget), str(selected_file), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True)
     subprocess.run([str(work / "suite")], check=True)
 print("Confirmed destructive file promotion only occurs inside the confirm action.")
