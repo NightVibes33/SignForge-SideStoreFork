@@ -59,6 +59,7 @@ extension AddSourceViewController
 class AddSourceViewController: UICollectionViewController 
 {
     private var stagedForAdd: LinkedHashMap<Source, Bool> = LinkedHashMap()
+    private var commitState = SourceCommitState()
     private var hasPressedReturn = false
     
     private lazy var dataSource = self.makeDataSource()
@@ -147,18 +148,8 @@ private extension AddSourceViewController
                 
                 if !self.viewModel.sourceURLs.isEmpty && self.viewModel.isShowingPreviewStatus
                 {
-                    for result in self.viewModel.sourcePreviewResults
-                    {
-                        switch result
-                        {
-                        case (_, .success): configuration.footerMode = .none
-                        case (_, .failure): configuration.footerMode = .supplementary
-                            break
-//                        case nil where self.viewModel.isLoadingPreview: configuration.footerMode = .supplementary
-//                            break
-//                        default: configuration.footerMode = .none
-                        }
-                    }
+                    let error = self.currentPreviewFailure()
+                    configuration.footerMode = (self.viewModel.isLoadingPreview || error != nil) ? .supplementary : .none
                 }
                 else
                 {
@@ -219,13 +210,9 @@ private extension AddSourceViewController
             cell.setNeedsLayout()
             cell.layoutIfNeeded()
             
-            NotificationCenter.default
-                .publisher(for: UITextField.textDidChangeNotification, object: cell.textField)
-                .map { ($0.object as? UITextField)?.text ?? "" }
-                .assign(to: &self.viewModel.$sourceAddress)
-            
-                // Results in memory leak
-                // .assign(to: \.viewModel.sourceAddress, on: self)
+            // Configuring this cell repeatedly must not accumulate subscriptions.
+            cell.textField.removeTarget(self, action: #selector(self.sourceAddressChanged(_:)), for: .editingChanged)
+            cell.textField.addTarget(self, action: #selector(self.sourceAddressChanged(_:)), for: .editingChanged)
         }
         
         return dataSource
@@ -329,27 +316,12 @@ private extension AddSourceViewController
                 
                 self.viewModel.isLoadingPreview = true
                 
-                // Create publishers maintaining order
-                let publishers = sourceURLs.enumerated().map { index, sourceURL in
-                    self.fetchSourcePreview(sourceURL: sourceURL)
-                        .map { result in
-                            // Add index to maintain order
-                            (index: index, result: result)
-                        }
-                        .eraseToAnyPublisher()
+                // Creating the Future starts a fetch immediately. Build it only when
+                // flatMap grants this URL a slot, not when the text field is parsed.
+                return SourcePreviewBatch.ordered(sourceURLs) { [weak self] url in
+                    guard let self else { return Just<SourcePreviewResult?>(nil).eraseToAnyPublisher() }
+                    return self.fetchSourcePreview(sourceURL: url).eraseToAnyPublisher()
                 }
-                
-                // since network requests are concurrent, we sort the values when they are received
-                return publishers.isEmpty
-                    ? Just([]).eraseToAnyPublisher()
-                    : Publishers.MergeMany(publishers)
-                        .collect()                                      // await all publishers to emit the results
-                        .map { results in                               // perform sorting of the collected results
-                            // Sort by original index before returning
-                            results.sorted { $0.index < $1.index }
-                                .map { $0.result }
-                        }
-                        .eraseToAnyPublisher()
             }
             .switchToLatest()
             .sink { [weak self] sourcePreviewResults in
@@ -385,20 +357,16 @@ private extension AddSourceViewController
         .store(in: &self.cancellables)
         
         self.viewModel.$sourcePreviewResults
-            .map { sourcePreviewResults -> [Source] in
-                // Maintain order based on original sourceURLs array
-                let orderedSources = self.viewModel.sourceURLs.compactMap { sourceURL -> Source? in
-                    // Find the preview result matching this URL
-                    guard let previewResult = sourcePreviewResults.first(where: { $0.sourceURL == sourceURL }),
-                          case .success(let managedSource) = previewResult.result
-                    else {
-                        return nil
-                    }
-                    
+            .map { [weak self] results -> [Source] in
+                guard let self else { return [] }
+                // The bounded batch already restores input order. Ignore stale URLs
+                // during debounce without repeatedly scanning the entire result set.
+                let current = Set(self.viewModel.sourceURLs)
+                return results.compactMap { entry in
+                    guard current.contains(entry.sourceURL),
+                          case .success(let managedSource) = entry.result else { return nil }
                     return managedSource.wrappedValue
                 }
-                
-                return orderedSources
             }
             .receive(on: RunLoop.main)
             .sink { [weak self] sources in
@@ -463,6 +431,10 @@ private extension AddSourceViewController
             .store(in: &self.cancellables)
     }
     
+    @objc func sourceAddressChanged(_ field: UITextField) {
+        viewModel.sourceAddress = field.text ?? ""
+    }
+
     func sourceURL(from address: String) -> URL?
     {
         guard let sourceURL = URL(string: address) else { return nil }
@@ -596,7 +568,7 @@ private extension AddSourceViewController
         let action = UIAction(identifier: .addSource) { [weak self, weak cell, weak source] _ in
             guard let self, let cell, let source,
                   cell.statusRequest.represents(ObjectIdentifier(source)),
-                  cell.bannerView.button.isEnabled,
+                  cell.bannerView.button.isEnabled, !self.commitState.isActive,
                   !source.isDeleted, source.managedObjectContext != nil else { return }
 
             self.stagedForAdd[source, default: false].toggle()
@@ -635,7 +607,12 @@ private extension AddSourceViewController
         }
     }
 
-    func configure(_ footerView: PlaceholderCollectionReusableView, with sourcePreviewResults: [SourcePreviewResult?])
+    func currentPreviewFailure() -> Error? {
+        let current = Set(viewModel.sourceURLs)
+        return SourcePreviewBatch.firstFailure(viewModel.sourcePreviewResults, current: current)
+    }
+
+    func configure(_ footerView: PlaceholderCollectionReusableView, with _: [SourcePreviewResult?])
     {
         guard self.viewModel.isShowingPreviewStatus else {
             footerView.placeholderView.textLabel.text = nil
@@ -652,12 +629,7 @@ private extension AddSourceViewController
         
         footerView.placeholderView.detailTextLabel.isHidden = true
         
-        let firstFailure: Error? = self.viewModel.isLoadingPreview ? nil :
-            sourcePreviewResults.compactMap { entry -> Error? in
-                guard let entry, self.viewModel.sourceURLs.contains(entry.sourceURL),
-                      case .failure(let error) = entry.result else { return nil }
-                return error
-            }.first
+        let firstFailure = self.viewModel.isLoadingPreview ? nil : self.currentPreviewFailure()
         let label = footerView.placeholderView.textLabel
         label.text = firstFailure.map { ($0 as NSError).localizedDebugDescription ?? $0.localizedDescription }
         label.isHidden = firstFailure == nil
@@ -725,7 +697,13 @@ private extension AddSourceViewController
             }
         }
         
+        guard commitState.begin() else { return }
+        sender.isEnabled = false
         Task {
+            defer {
+                self.commitState.end()
+                sender.isEnabled = true
+            }
             for result in self.viewModel.sourcePreviewResults {
                 if case .failure(let error) = result.result {
                     let errorTitle = NSLocalizedString("Unable to Add Source", comment: "")
@@ -734,7 +712,6 @@ private extension AddSourceViewController
                 }
             }
             
-            var isCancelled = false
             // OK: COMMIT the staged changes now
             // Convert the stagedForAdd dictionary into an array of StagedSource
             let stagedSources: [StagedSource] = self.stagedForAdd.filter { $0.value }
@@ -759,17 +736,18 @@ private extension AddSourceViewController
                     _ = self.stagedForAdd.removeValue(forKey: staged.source)
                 }
                 catch is CancellationError {
-                    isCancelled = true
+                    self.commitState.recordFailure()
                     break
                 }
                 catch
                 {
+                    self.commitState.recordFailure()
                     let errorTitle = NSLocalizedString("Unable to Add Source", comment: "")
                     await self.presentAlert(title: errorTitle, message: error.localizedDescription)
                 }
             }
             
-            if !isCancelled {
+            if self.commitState.mayDismiss {
                 // finally dismiss the sheet/viewcontroller
                 self.dismiss()
             }
@@ -906,6 +884,42 @@ extension AddSourceViewController: UITextFieldDelegate
     }
 }
 
+
+// The same tap cannot start a second add batch; failed entries remain staged for retry.
+private struct SourceCommitState {
+    private(set) var isActive = false
+    private var hadFailure = false
+    var mayDismiss: Bool { isActive && !hadFailure }
+
+    mutating func begin() -> Bool {
+        guard !isActive else { return false }
+        isActive = true
+        hadFailure = false
+        return true
+    }
+    mutating func recordFailure() { hadFailure = true }
+    mutating func end() { isActive = false }
+}
+
+// One cancellable, demand-limited batch per pasted address list.
+private enum SourcePreviewBatch {
+    static func ordered<Input, Output>(_ inputs: [Input], make: @escaping (Input) -> AnyPublisher<Output, Never>) -> AnyPublisher<[Output], Never> {
+        inputs.enumerated().publisher
+            .flatMap(maxPublishers: .max(4)) { entry in
+                make(entry.element).map { (entry.offset, $0) }
+            }
+            .collect()
+            .map { $0.sorted { $0.0 < $1.0 }.map { $0.1 } }
+            .eraseToAnyPublisher()
+    }
+
+    static func firstFailure<Value>(_ results: [(sourceURL: URL, result: Result<Value, Error>)], current: Set<URL>) -> Error? {
+        for entry in results where current.contains(entry.sourceURL) {
+            if case .failure(let error) = entry.result { return error }
+        }
+        return nil
+    }
+}
 
 // Result order follows the recommended URL list, not network completion or a
 // feed's redirected/canonical URL. Record and read only on the caller's main queue.
