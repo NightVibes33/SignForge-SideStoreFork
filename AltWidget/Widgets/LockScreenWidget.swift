@@ -98,9 +98,8 @@ private struct ComplicationView: View
         let totalDays = expirationDate.numberOfCalendarDays(since: refreshedDate)
         let daysRemaining = expirationDate.numberOfCalendarDays(since: self.date)
         
-        let progress = totalDays > 0 ? Double(daysRemaining) / Double(totalDays) : 0.0
+        let progress = totalDays > 0 ? min(1.0, max(0.0, Double(daysRemaining) / Double(totalDays))) : 0.0
         
-        // TODO: Gauge initialized with an out-of-bounds progress amount. The amount will be clamped to the nearest bound.
         Gauge(value: progress) {
             if self.apps.isEmpty
             {

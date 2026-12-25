@@ -11,6 +11,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct OnboardingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onFinish: (() -> Void)? = nil
     @State private var currentStep = 0
     private let totalSteps = 5
@@ -45,12 +46,12 @@ struct OnboardingView: View {
                         .tag(4)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(.easeInOut(duration: 0.25), value: currentStep)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: currentStep)
                 #if !os(tvOS)
                     .highPriorityGesture(
                         DragGesture().onEnded { value in
                             if value.translation.width > 50, currentStep > 0, currentStep < totalSteps - 1 {
-                                withAnimation(.easeInOut(duration: 0.25)) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                                     currentStep -= 1
                                 }
                             }
@@ -70,6 +71,8 @@ struct OnboardingView: View {
                         .frame(width: 6, height: 6)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Step \(currentStep + 1) of \(totalSteps)"))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial)
@@ -83,6 +86,7 @@ struct OnboardingView: View {
                             .foregroundColor(.accentColor)
                             .frame(width: 32, height: 32)
                     }
+                    .accessibilityLabel(Text("Back"))
                     Spacer()
                 }
             }
@@ -98,6 +102,7 @@ struct OnboardingView: View {
 }
 
 private struct WelcomeStep: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onNext: () -> Void
     @State private var isBreathing = false
 
@@ -111,8 +116,8 @@ private struct WelcomeStep: View {
                 .frame(width: 96, height: 96)
                 .cornerRadius(22)
                 .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
-                .scaleEffect(isBreathing ? 1.05 : 1.0)
-                .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: isBreathing)
+                .scaleEffect(isBreathing && !reduceMotion ? 1.05 : 1.0)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: isBreathing)
                 .onAppear { isBreathing = true }
 
             VStack(spacing: 8) {

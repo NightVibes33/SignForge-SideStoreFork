@@ -1,0 +1,57 @@
+import Foundation
+
+func check(_ value: Bool, _ why: String) {
+    guard value else { fatalError(why) }
+}
+
+let pager = PageInfoManager()
+func page(_ id: Int, _ count: Int = 9, _ kind: String = "small") -> Range<Int> {
+    pager.range(kind: kind, id: id, count: count, perPage: 3)
+}
+func down(_ id: Int) { pager.navigate(kind: "small", id: id, forward: true) }
+func up(_ id: Int) { pager.navigate(kind: "small", id: id, forward: false) }
+down(1)
+check(page(1) == 3..<6, "intent before first timeline")
+check(page(1) == 3..<6, "duplicate timeline must not replay intent")
+check(page(2) == 0..<3 && page(1, 9, "other") == 0..<3, "independent instances and kinds")
+down(1); down(1)
+check(page(1, 8) == 6..<8, "last partial page")
+check(page(1, 2) == 0..<2 && page(1, 0).isEmpty, "shrinking store")
+up(1); down(1)
+check(page(1) == 3..<6, "press order at lower bound")
+DispatchQueue.concurrentPerform(iterations: 100) { _ in down(3) }
+check(page(3, 600) == 300..<303, "concurrent presses lost")
+print("widget: cold launch, replay, isolation, shrinking store, bounds and 100 concurrent events passed")
+
+let fm = FileManager.default
+let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+defer { try? fm.removeItem(at: parent) }
+let current = parent.appendingPathComponent("current", isDirectory: true)
+let previous = parent.appendingPathComponent("previous", isDirectory: true)
+func write(_ text: String, dir: URL, at path: String = "data/value.txt") throws {
+    let file = dir.appendingPathComponent(path)
+    try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(text.utf8).write(to: file)
+}
+func read(_ dir: URL, at path: String = "data/value.txt") throws -> String {
+    try String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)
+}
+try write("current", dir: current)
+do { try BackupSnapshotPromotion.promote(previous: previous, current: current); fatalError("missing previous must fail") }
+catch { check(try read(current) == "current", "missing source erased current") }
+try write("prior", dir: previous)
+try write("old-only", dir: current, at: "old.txt")
+try BackupSnapshotPromotion.promote(previous: previous, current: current)
+check(try read(current) == "prior", "promotion did not replace")
+check(try read(previous) == "prior", "previous snapshot not preserved")
+check(!fm.fileExists(atPath: current.appendingPathComponent("old.txt").path), "merged not replaced")
+let absent = parent.appendingPathComponent("absent")
+try BackupSnapshotPromotion.promote(previous: previous, current: absent)
+check(try read(absent) == "prior", "no current backup")
+let notADirectory = parent.appendingPathComponent("file")
+try Data().write(to: notADirectory)
+do { try BackupSnapshotPromotion.promote(previous: notADirectory, current: current); fatalError("malformed backup unexpectedly succeeded") }
+catch { check(try read(current) == "prior", "malformed source modified current") }
+check(try fm.contentsOfDirectory(atPath: parent.path).allSatisfy { !$0.hasPrefix(".previous-") }, "leaked staging directory")
+print("backup: missing and malformed inputs, nested directory swap, existing/absent current and staging cleanup passed")

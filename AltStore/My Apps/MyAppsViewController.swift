@@ -12,11 +12,42 @@ import SideSign
 import SwiftUI
 import MobileCoreServices
 import Combine
+import Darwin
 import CoreData
 import UniformTypeIdentifiers
 import SemanticVersion
 
 import Nuke
+
+// MARK: - Backup promotion (Foundation and Darwin only)
+// The previous snapshot is never moved or edited. Copy on the same volume, then
+// atomically exchange directory names so readers never see a missing/partial backup.
+enum BackupSnapshotPromotion {
+    static func promote(previous: URL, current: URL, manager: FileManager = .default) throws {
+        var isDirectory: ObjCBool = false
+        guard manager.fileExists(atPath: previous.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let staging = current.deletingLastPathComponent()
+            .appendingPathComponent(".previous-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: staging) }
+        let candidate = staging.appendingPathComponent("snapshot", isDirectory: true)
+        try manager.copyItem(at: previous, to: candidate)
+        if manager.fileExists(atPath: current.path) {
+            let code: Int32 = candidate.withUnsafeFileSystemRepresentation { from in
+                current.withUnsafeFileSystemRepresentation { to in
+                    guard let from = from, let to = to else { return EINVAL }
+                    return Darwin.renamex_np(from, to, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+                }
+            }
+            guard code == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+        } else {
+            try manager.moveItem(at: candidate, to: current)
+        }
+    }
+}
+// MARK: - End backup promotion
 
 private let maximumCollapsedUpdatesCount = 2
 
@@ -1779,60 +1810,50 @@ private extension MyAppsViewController
         }
     }
     
-    private func getPreviousBackupURL(_ installedApp: InstalledApp) -> URL
-    {
-        let backupURL = FileManager.default.backupDirectoryURL(for: installedApp)!
-        let backupBakURL = ImportExport.getPreviousBackupURL(backupURL)
-        return backupBakURL
-    }
-    
-    func restorePreviousBackup(for installedApp: InstalledApp){
-        let backupURL = FileManager.default.backupDirectoryURL(for: installedApp)!
-        let backupBakURL = ImportExport.getPreviousBackupURL(backupURL)
-        
-        // backupBakURL is expected to exist at this point, this needs to be ensured by caller logic
-        // or invoke this action only when backupBakURL exists
-        
-        // delete the current backup
-        if(FileManager.default.fileExists(atPath: backupURL.path)){
-            try! FileManager.default.removeItem(at: backupURL)
-        }
-        
-        // restore the previously saved backup as current backup
-        // (don't delete the N-1 backup yet so copy instead of move)
-        try! FileManager.default.copyItem(at: backupBakURL, to: backupURL)
-        
-        //perform restore of data from the backup
-        restore(installedApp)
-    }
-    
-    func restore(_ installedApp: InstalledApp)
+    func restore(_ installedApp: InstalledApp, previous: Bool = false)
     {
         Task { @MainActor in
             let message = String(format: NSLocalizedString("This will replace all data you currently have in %@.", comment: ""), installedApp.name)
             let alertController = UIAlertController(title: NSLocalizedString("Are you sure you want to restore this backup?", comment: ""), message: message, preferredStyle: .actionSheet)
             alertController.addAction(.cancel)
             alertController.addAction(UIAlertAction(title: NSLocalizedString("Restore Backup", comment: ""), style: .destructive, handler: { (action) in
-                AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
-                    do
-                    {
-                        let app = try result.get()
-                        try? app.managedObjectContext?.save()
-                        
-                        debugLog("Finished restoring app: \(app.bundleIdentifier)")
-                    }
-                    catch
-                    {
-                        debugLog("Failed to restore app: \(error)")
-                        
-                        DispatchQueue.main.async {
-                            ToastView(error: error, opensLog: true).show(in: self)
+                Task { @MainActor in
+                    if previous {
+                        guard let current = FileManager.default.backupDirectoryURL(for: installedApp) else {
+                            ToastView(error: CocoaError(.fileNoSuchFile), opensLog: false).show(in: self)
+                            return
+                        }
+                        let prior = ImportExport.getPreviousBackupURL(current)
+                        do {
+                            try await Task.detached(priority: .userInitiated) {
+                                try BackupSnapshotPromotion.promote(previous: prior, current: current)
+                            }.value
+                        } catch {
+                            ToastView(error: error, opensLog: false).show(in: self)
+                            return
                         }
                     }
-                }
-                
-                DispatchQueue.main.async {
-                    self.collectionView.reloadSections([Section.activeApps.rawValue])
+                    AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
+                        do
+                        {
+                            let app = try result.get()
+                            try? app.managedObjectContext?.save()
+                            
+                            debugLog("Finished restoring app: \(app.bundleIdentifier)")
+                        }
+                        catch
+                        {
+                            debugLog("Failed to restore app: \(error)")
+                            
+                            DispatchQueue.main.async {
+                                ToastView(error: error, opensLog: true).show(in: self)
+                            }
+                        }
+                    }
+                    
+                    DispatchQueue.main.async {
+                        self.collectionView.reloadSections([Section.activeApps.rawValue])
+                    }
                 }
             }))
             
@@ -2354,7 +2375,7 @@ extension MyAppsViewController
         }
 
         let restorePreviousBackupAction = UIAction(title: NSLocalizedString("Restore Previous Backup", comment: "Restores the backup saved before the current backup was created."), image: UIImage(systemName: "arrow.down.doc")) { (action) in
-            self.restorePreviousBackup(for: installedApp)
+            self.restore(installedApp, previous: true)
         }
         
         let deleteBackupAction = UIAction(title: NSLocalizedString("Delete Backup", comment: ""), image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
@@ -2434,7 +2455,8 @@ extension MyAppsViewController
         }
         
         // have an option to restore the n-1 backup
-        if FileManager.default.fileExists(atPath: getPreviousBackupURL(installedApp).path){
+        if installedApp.isActive, let backupURL = FileManager.default.backupDirectoryURL(for: installedApp),
+           FileManager.default.fileExists(atPath: ImportExport.getPreviousBackupURL(backupURL).path) {
             backupSubmenuActions.append(restorePreviousBackupAction)
         }
         

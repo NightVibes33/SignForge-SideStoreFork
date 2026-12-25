@@ -366,7 +366,8 @@ private extension SourceDetailContentViewController
         let point = self.collectionView.convert(sender.center, from: sender.superview)
         guard let indexPath = self.collectionView.indexPathForItem(at: point) else { return }
         
-        let storeApp = self.dataSource.item(at: indexPath) as! StoreApp
+        // The displayed point can move to another section during a source refresh.
+        guard let storeApp = self.dataSource.item(at: indexPath) as? StoreApp else { return }
         
         // if let installedApp = storeApp.installedApp, !installedApp.isUpdateAvailable
         if let installedApp = storeApp.installedApp, !installedApp.hasUpdate
