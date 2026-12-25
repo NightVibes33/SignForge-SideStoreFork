@@ -258,10 +258,10 @@ fakesign-sidebackup:
 	@echo "fake-signing sidebackup even though it will get resigned, only to retain its entitlements (appGroups)"
 	unzip -q -o SideStore.xcarchive/Products/Applications/SideStore.app/SideBackup.ipa -d SideStore.xcarchive/Products/Applications/SideStore.app/
 	ldid -SSideBackup/SideBackup.entitlements SideStore.xcarchive/Products/Applications/SideStore.app/Payload/SideBackup.app/SideBackup
-	pushd "SideStore.xcarchive/Products/Applications/SideStore.app/"  > /dev/null; \
-	rm -f     SideBackup.ipa; \
-	zip -r SideBackup.ipa Payload; \
-	popd  > /dev/null
+	@set -eu; cd "SideStore.xcarchive/Products/Applications/SideStore.app/"; \
+	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	zip -r "$$tmp/SideBackup.ipa" Payload; \
+	mv -f "$$tmp/SideBackup.ipa" SideBackup.ipa
 	@rm -rf SideStore.xcarchive/Products/Applications/SideStore.app/Payload
 
 fakesign: fakesign-apps fakesign-sidebackup				
@@ -270,11 +270,11 @@ fakesign: fakesign-apps fakesign-sidebackup
 ipa:
 	@echo ''
 	@echo "fake-signing sidestore"
-	mkdir -p Payload/SideStore.app
-	cp -R SideStore.xcarchive/Products/Applications/SideStore.app/ Payload/SideStore.app/
-	rm -f     SideStore.ipa
-	zip -r SideStore.ipa Payload
-	rm -rf Payload*/
+	@set -eu; root="$$(pwd -P)"; tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	mkdir -p "$$tmp/Payload/SideStore.app"; \
+	cp -R "$$root/SideStore.xcarchive/Products/Applications/SideStore.app/." "$$tmp/Payload/SideStore.app/"; \
+	cd "$$tmp"; zip -r SideStore.ipa Payload; \
+	mv -f SideStore.ipa "$$root/SideStore.ipa"
 
 # Global Variables
 

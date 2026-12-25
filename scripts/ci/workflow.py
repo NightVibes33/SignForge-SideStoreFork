@@ -31,6 +31,13 @@ def run(cmd, check=True, cwd=None):
     )
     print("", flush=True, file=sys.stderr)
 
+def run_pipeline(cmd):
+    """Report the build producer's status, not just tee/xcbeautify's status."""
+    print(f"$ {cmd}", flush=True, file=sys.stderr)
+    subprocess.run(["/bin/bash", "-o", "pipefail", "-c", cmd],
+                   cwd=ROOT, check=True, stdout=sys.stderr, stderr=sys.stderr)
+
+
 def runAndGet(cmd, cwd=None):
     wd = cwd if cwd is not None else ROOT
     print(f"$ {cmd}", flush=True, file=sys.stderr)
@@ -141,13 +148,12 @@ def clean_spm_cache():
 
 def build():
     run("mkdir -p build/logs")
-    run(
-        "set -o pipefail && "
+    run_pipeline(
         "NSUnbufferedIO=YES make -B build "
         "2>&1 | tee -a build/logs/build.log | xcbeautify --renderer github-actions"
     )
-    run("make fakesign | tee -a build/logs/build.log")
-    run("make ipa | tee -a build/logs/build.log")
+    run_pipeline("make fakesign 2>&1 | tee -a build/logs/build.log")
+    run_pipeline("make ipa 2>&1 | tee -a build/logs/build.log")
     run("zip -r -9 ./SideStore.dSYMs.zip ./SideStore.xcarchive/dSYMs")
 
 # ----------------------------------------------------------
@@ -156,7 +162,7 @@ def build():
 
 def tests_build():
     run("mkdir -p build/logs")
-    run(
+    run_pipeline(
         "NSUnbufferedIO=YES make -B build-tests "
         "2>&1 | tee -a build/logs/tests-build.log | xcbeautify --renderer github-actions"
     )
@@ -207,7 +213,7 @@ def tests_run(model):
     if not is_sim_booted(model):
         boot_sim_sync(model)
 
-    run("make run-tests 2>&1 | tee -a build/logs/tests-run.log")
+    run_pipeline("make run-tests 2>&1 | tee -a build/logs/tests-run.log")
     run("zip -r -9 ./test-results.zip ./build/tests")
 
 # ----------------------------------------------------------

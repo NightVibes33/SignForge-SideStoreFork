@@ -1,7 +1,7 @@
 name: Nightly SideStore build
 on:
   push:
-    branches: [main, audit/build-test-xhigh]
+    branches: [main]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -18,6 +18,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: CI failure propagation regression
+        run: python3 scripts/ci/test_build_pipeline.py
       - name: Toolchain
         run: |
           xcodebuild -version
