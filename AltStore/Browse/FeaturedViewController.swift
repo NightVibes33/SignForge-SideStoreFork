@@ -497,7 +497,12 @@ private extension FeaturedViewController
             self.open(installedApp)
         } else
         {
-            self.install(storeApp, at: indexPath) { progress in
+            let requestedID = storeApp.objectID
+            self.install(storeApp, at: indexPath) { [weak self, weak sender] progress in
+                guard let self, let sender, sender.isDescendant(of: self.collectionView) else { return }
+                let point = self.collectionView.convert(sender.center, from: sender.superview)
+                guard let path = self.collectionView.indexPathForItem(at: point),
+                      self.app(at: path)?.objectID == requestedID else { return }
                 sender.progress = progress
             }
         }
@@ -507,6 +512,8 @@ private extension FeaturedViewController
     {
         InstallAppDialog.present(storeApp: storeApp, from: self) { [weak self] in
             guard let self, !storeApp.isDeleted, storeApp.managedObjectContext != nil else { return }
+            let requestedID = storeApp.objectID
+            let requestedBundleID = storeApp.bundleIdentifier
             let previousProgress = AppManager.shared.installationProgress(for: storeApp)
             guard previousProgress == nil else {
                 previousProgress?.cancel()
@@ -537,7 +544,7 @@ private extension FeaturedViewController
                         toastView.show(in: self)
                         
                     case .success:
-                        debugLog("Installed app \(storeApp.bundleIdentifier) from FeaturedViewController.")
+                        debugLog("Installed app \(requestedBundleID) from FeaturedViewController.")
                     }
                     
                     for indexPath in self.collectionView.indexPathsForVisibleItems
@@ -545,7 +552,7 @@ private extension FeaturedViewController
                         // Only need to reload if it's still visible.
                         
                         let item = self.app(at: indexPath)
-                        guard item == storeApp else { continue }
+                        guard item?.objectID == requestedID else { continue }
                         
                         UIView.performWithoutAnimation {
                             self.collectionView.reloadItems(at: [indexPath])

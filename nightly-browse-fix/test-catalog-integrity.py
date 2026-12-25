@@ -37,6 +37,13 @@ normalizer = method(browse, "    static func normalizedText(")
 assert "guard let text else { return nil }" in method(browse, "    static func predicate(for text:")
 assert "guard text != globalSearchText" in featured and "guard text != inlineSearchText" in browse
 
+for controller in (browse, featured):
+    start = controller.index("func finish(_ result: Result<InstalledApp, Error>)")
+    body = controller[start:controller.index("    func open(_ installedApp:", start)]
+    assert "DispatchQueue.main.async {" in body and "requestedID" in body
+    assert "app.bundleIdentifier" not in body and "storeApp.bundleIdentifier" not in body
+    assert "[weak self, weak sender] progress in" in controller
+
 fixture = r'''
 import Foundation
 
