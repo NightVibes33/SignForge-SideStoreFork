@@ -76,8 +76,8 @@ class FeaturedViewController: UICollectionViewController
     private var needsRefresh = true
     private var appeared = false
     private lazy var reader = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-    private lazy var next = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(nextShelfPage))
-    private lazy var previous = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(previousShelfPage))
+    private lazy var nextSourcePageItem = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(nextShelfPage))
+    private lazy var previousSourcePageItem = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(previousShelfPage))
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
@@ -98,8 +98,8 @@ class FeaturedViewController: UICollectionViewController
         self.collectionView.dataSource = self
         self.collectionView.prefetchDataSource = nil
         self.collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "EmptyShelf")
-        previous.accessibilityLabel = NSLocalizedString("Previous sources", comment: "")
-        next.accessibilityLabel = NSLocalizedString("Next sources", comment: "")
+        previousSourcePageItem.accessibilityLabel = NSLocalizedString("Previous sources", comment: "")
+        nextSourcePageItem.accessibilityLabel = NSLocalizedString("Next sources", comment: "")
         spinner.hidesWhenStopped = true
         self.collectionView.backgroundView = spinner
         self.updatePaging()
@@ -314,9 +314,9 @@ private extension FeaturedViewController
     }
     
     func updatePaging() {
-        previous.isEnabled = page > 0 && !loading
-        next.isEnabled = hasNext && !loading
-        navigationItem.rightBarButtonItems = (page > 0 || hasNext) ? [next, previous] : []
+        previousSourcePageItem.isEnabled = page > 0 && !loading
+        nextSourcePageItem.isEnabled = hasNext && !loading
+        navigationItem.rightBarButtonItems = (page > 0 || hasNext) ? [nextSourcePageItem, previousSourcePageItem] : []
     }
 
     @objc func nextShelfPage() { if hasNext && !loading { loadPage(page + 1) } }
