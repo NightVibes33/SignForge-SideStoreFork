@@ -96,7 +96,9 @@ class MyAppsViewController: UICollectionViewController
     
     private var _imagePickerInstalledApp: InstalledApp?
     private var _viewDidAppear = false
-    private var pendingImportURL: URL?
+    private var pendingImportURLs: [URL] = []
+    private var presentingImport = false
+    private var importRetryScheduled = false
     
     private var minimuxerStatusCheckTask: Task<Void, Never>?
     
@@ -299,15 +301,14 @@ class MyAppsViewController: UICollectionViewController
         
         _viewDidAppear = true
 
-        if let pendingURL = self.pendingImportURL {
-            self.pendingImportURL = nil
-            self.presentImportDialog(for: pendingURL)
-        }
+        FileImportHandler.shared.flushPendingImport()
+        drainPendingImports()
     }
     
     override func viewWillDisappear(_ animated: Bool)
     {
         super.viewWillDisappear(animated)
+        _viewDidAppear = false
     }
     
     private var statusDotIsReady = false
@@ -822,6 +823,7 @@ private extension MyAppsViewController
     /// Coming back from the background or a window resize can leave cells configured with margins from a transient layout.
     @objc func handleDidBecomeActive()
     {
+        drainPendingImports()
         self.view.setNeedsLayout()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.view.setNeedsLayout() }
     }
@@ -1228,7 +1230,6 @@ private extension MyAppsViewController
     
     func sideloadApp(at url: URL, completion: @escaping (Result<Void, Error>) -> Void)
     {
-        self.pendingImportURL = nil
         self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
         
         let group = AppManager.shared.install(.url(url), presentingViewController: self) { [weak self] result in
@@ -2014,25 +2015,37 @@ private extension MyAppsViewController
         
         guard let url = notification.userInfo?[AppDelegate.importAppDeepLinkURLKey] as? URL else { return }
         
-        // If view is not yet attached to the active window hierarchy, queue it for viewDidAppear
-        guard self.view.window != nil && self._viewDidAppear else {
-            self.pendingImportURL = url
-            return
-        }
-        
-        self.presentImportDialog(for: url)
+        guard FileImportHandler.shared.acceptDelivery(of: url) else { return }
+        pendingImportURLs.append(url)
+        drainPendingImports()
     }
 
-    private func presentImportDialog(for url: URL)
-    {
-        InstallAppDialog.present(
-            ipaURL: url,
-            from: self,
-            onConfirm: { [weak self] in
-                self?.sideloadApp(at: url) { _ in }
-            },
-            onCancel: {}
-        )
+    private func drainPendingImports() {
+        guard !pendingImportURLs.isEmpty, !presentingImport, _viewDidAppear,
+              viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+        // A sheet or its dismissal can still occupy the presenter. Never dismiss
+        // someone else's sheet; reconsider just the pending import afterward.
+        guard presentedViewController == nil, transitionCoordinator == nil else {
+            guard !importRetryScheduled else { return }
+            importRetryScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.importRetryScheduled = false
+                self?.drainPendingImports()
+            }
+            return
+        }
+        let url = pendingImportURLs.removeFirst()
+        presentingImport = true
+        let done: () -> Void = { [weak self] in
+            FileImportHandler.shared.finishDelivery(of: url)
+            self?.presentingImport = false
+            // UIKit may still be dismissing its action when this callback returns.
+            DispatchQueue.main.async { [weak self] in self?.drainPendingImports() }
+        }
+        InstallAppDialog.present(ipaURL: url, from: self, onConfirm: { [weak self] in
+            guard let self else { done(); return }
+            self.sideloadApp(at: url) { _ in done() }
+        }, onCancel: done)
     }
     
     #if !os(tvOS)
@@ -2051,42 +2064,17 @@ private extension MyAppsViewController
     
     private func performCheckForUpdates(completion: (() -> Void)? = nil)
     {
-        guard !self.isCheckingForUpdates else { return }
+        guard !self.isCheckingForUpdates else { completion?(); return }
         self.isCheckingForUpdates = true
         
         Task.detached {
             do
             {
-                // async-let so the for-loop below runs first, ensuring we catch didFetchSourceNotification.
-                async let result = try await AppManager.shared.fetchSources()
-                                
-                // .map { $0.name } to avoid "non-sendable type 'Notification?' cannot cross actor boundary" warning.
-                for await _ in NotificationCenter.default.notifications(named: AppManager.didFetchSourceNotification).map({ $0.name })
-                {
-                    // Wait until _after_ didFetchSourceNotification
-                    // to prevent incorrect update() animations.
-                    break
-                }
-                
+                // The operation owns the database transaction. A failed save or
+                // empty source list completes with an error and posts no notification.
                 do
                 {
-                    do
-                    {
-                        let (_, context) = try await result
-                        
-                        try await context.performAsync {
-                            try context.save()
-                        }
-                    }
-                    catch let error as AppManager.FetchSourcesError
-                    {
-                        debugLog("\(error)")
-                        try await error.managedObjectContext?.performAsync {
-                            try error.managedObjectContext?.save()
-                        }
-                        
-                        throw error
-                    }
+                    _ = try await AppManager.shared.fetchSources()
                 }
                 catch let mergeError as MergeError
                 {

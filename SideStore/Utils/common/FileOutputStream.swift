@@ -7,23 +7,26 @@
 //
 
 import Foundation
+import os.log
 import QuartzCore
 
 public class FileOutputStream: OutputStream {
     public var fileHandleProvider: (() -> FileHandle?)?
     public var fileExistsProvider: (() -> Bool)?
     
+    private let streamLock = NSLock()
     private var fileHandle: FileHandle?
     private var lastFailureTime: Date?
     private var lastExistsCheckTime: Double = 0
     
-    public init(fileHandle: FileHandle, fileHandleProvider: @escaping () -> FileHandle?, fileExistsProvider: @escaping () -> Bool) {
+    public init(fileHandle: FileHandle?, fileHandleProvider: @escaping () -> FileHandle?, fileExistsProvider: @escaping () -> Bool) {
         self.fileHandle = fileHandle
         self.fileHandleProvider = fileHandleProvider
         self.fileExistsProvider = fileExistsProvider
     }
     
     public func write(_ data: Data) {
+        streamLock.lock(); defer { streamLock.unlock() }
         do {
             // Check if the file still exists on disk, but rate-limited to at most once every 1.0 second using high-perf clock
             let now = CACurrentMediaTime()
@@ -49,7 +52,6 @@ public class FileOutputStream: OutputStream {
             let now = Date()
             if let lastFail = lastFailureTime, now.timeIntervalSince(lastFail) < 10.0 {
                 // Within 10-second cooldown window, skip retry
-                self.logErrorToStderr("FileOutputStream: Write failed. Cooldown active. Skipping recreation.")
                 return
             }
             
@@ -63,11 +65,11 @@ public class FileOutputStream: OutputStream {
                 } catch {
                     self.fileHandle = nil
                     lastFailureTime = Date() // Record failing point
-                    self.logErrorToStderr("FileOutputStream: Re-created file handle but writing still failed: \(error.localizedDescription)")
+                    self.reportWriteError("FileOutputStream: Re-created file handle but writing still failed: \(error.localizedDescription)")
                 }
             } else {
                 lastFailureTime = Date() // Record failing point
-                self.logErrorToStderr("FileOutputStream: Failed to re-create file handle via provider.")
+                self.reportWriteError("FileOutputStream: Failed to re-create file handle via provider.")
             }
         }
     }
@@ -89,22 +91,18 @@ public class FileOutputStream: OutputStream {
         }
     }
     
-    private func logErrorToStderr(_ message: String) {
-        let errorMsg = message + "\n"
-        if let errorData = errorMsg.data(using: .utf8) {
-            errorData.withUnsafeBytes { rawBuffer in
-                if let base = rawBuffer.baseAddress {
-                    _ = Darwin.write(STDERR_FILENO, base, errorData.count)
-                }
-            }
-        }
+    private func reportWriteError(_ message: String) {
+        // stderr is one of our INPUT pipes; writing there here creates a feedback loop.
+        os_log("%{private}@", type: .error, message)
     }
     
     public func flush() {
+        streamLock.lock(); defer { streamLock.unlock() }
         try? fileHandle?.synchronize()
     }
     
     public func close() {
+        streamLock.lock(); defer { streamLock.unlock() }
         try? fileHandle?.close()
         fileHandle = nil
     }

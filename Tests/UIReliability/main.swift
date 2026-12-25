@@ -100,3 +100,41 @@ func verifyRetryOwnership() async {
 }
 await verifyRetryOwnership()
 print("screenshots: malformed sizes fall back; stale retry suppressed; current success/failure delivered")
+
+let ranks = TabTests.savedTabRanks(["browse","old","browse","myapps"])
+check(ranks == ["browse": 0, "old": 1, "myapps": 3], "duplicate saved tab identifiers")
+let original = parent.appendingPathComponent("test.ipa")
+try Data([21, 34, 55]).write(to: original)
+let copyA = try IPAImportStaging.copy(original, into: parent)
+let copyB = try IPAImportStaging.copy(original, into: parent)
+check(copyA != copyB, "same filename collisions")
+check(try Data(contentsOf: copyA) == Data(contentsOf: original), "staged bytes differ")
+var deliveries = StagedIPAInbox()
+deliveries.stage(copyA); deliveries.stage(copyB)
+check(deliveries.pending == [copyA,copyB], "cold multiple opens overridden")
+check(deliveries.accept(copyA) && !deliveries.accept(copyA), "duplicate staging presentation")
+check(deliveries.pending == [copyB] && deliveries.accept(copyB), "second file lost")
+check(deliveries.finish(copyA) && !deliveries.finish(copyA) && !deliveries.finish(original), "ownership boundary")
+let before = try fm.contentsOfDirectory(atPath: parent.path).count
+do { _ = try IPAImportStaging.copy(parent.appendingPathComponent("missing.ipa"), into: parent); fatalError("missing input accepted") } catch {}
+check(try fm.contentsOfDirectory(atPath: parent.path).count == before, "failed staged copy leaked temp directory")
+check(ConsoleLogFile.open(original.appendingPathComponent("invalid/log.txt")) == nil, "logging must fail softly on invalid parent")
+let log = parent.appendingPathComponent("nested/console.log")
+let first = ConsoleLogFile.open(log)!
+try first.write(contentsOf: Data("a".utf8)); try first.close()
+let second = ConsoleLogFile.open(log)!
+try second.write(contentsOf: Data("b".utf8)); try second.close()
+check(try Data(contentsOf: log) == Data("ab".utf8), "existing logs truncated")
+var attempts = 0
+let unavailable = FileOutputStream(fileHandle: nil, fileHandleProvider: { attempts += 1; return nil }, fileExistsProvider: { false })
+for _ in 0..<50 { unavailable.write(Data("x".utf8)) }
+check(attempts == 1, "failed logging did not back off")
+print("tabs, multi-import ownership / missing input cleanup, logging append / unavailable destination / throttling passed")
+
+let noIcon: Result<Int?, Error> = await visiblePrefetchResult { nil }
+switch noIcon { case .success(nil): break; default: fatalError("a missing icon must deliver success(nil)") }
+let realIcon: Result<Int?, Error> = await visiblePrefetchResult { 5 }
+check(try realIcon.get() == 5, "present icon lost")
+let failedIcon: Result<Int?, Error> = await visiblePrefetchResult { throw CocoaError(.fileReadUnknown) }
+switch failedIcon { case .failure: break; default: fatalError("icon failure swallowed") }
+print("shared prefetch: absent content, present content, error and ownership guard integration passed")
