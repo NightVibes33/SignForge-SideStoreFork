@@ -1,0 +1,19 @@
+name: V7 interface regressions
+on:
+  push:
+    branches: [audit/v7-interface-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse modified UIKit and SwiftUI views
+        run: xcrun swiftc -frontend -parse 'AltStore/My Apps/MyAppsViewController.swift' 'SideStore/Views/Settings/TechyThings/ErrorLog/ConsoleLogView.swift'
+      - name: Run V7 interface state and existing UI regressions
+        run: python3 Tests/UIReliability/run.py

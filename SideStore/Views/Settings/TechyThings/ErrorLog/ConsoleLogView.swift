@@ -14,16 +14,46 @@ enum LogSource: Equatable {
     case imported(url: URL)
 }
 
+// MARK: - Console read coordination (Foundation only)
+struct ConsoleReadGate {
+    private(set) var generation = UUID()
+    private var reading = false
+    private var pending = false
+    mutating func reset() { self = Self() }
+    mutating func begin() -> UUID? {
+        if reading { pending = true; return nil }
+        reading = true
+        return generation
+    }
+    mutating func readAgain(_ token: UUID) -> Bool {
+        guard token == generation else { return false }
+        if pending { pending = false; return true }
+        reading = false
+        return false
+    }
+}
+
+enum ConsoleByteWindow {
+    static func range(size: UInt64, offset: UInt64, initial: Bool, limit: UInt64) -> (start: UInt64, reset: Bool, truncated: Bool) {
+        let reset = initial || size < offset
+        let start = reset ? 0 : offset
+        let truncated = size - start > limit
+        return (truncated ? size - limit : start, reset || truncated, truncated)
+    }
+}
+// MARK: - End console read coordination
+
 @MainActor
 class ConsoleLogViewModel: ObservableObject {
     @Published var logLines: [String] = []
     @Published var activeSource: LogSource = .console
     @Published var importedURL: URL? = nil
     
-    @Published var searchTerm: String = ""
+    @Published var searchTerm: String = "" { didSet { performSearch() } }
     @Published var currentSearchIndex: Int = 0
     @Published var searchResults: [Int] = []  // Stores indices of matching lines
     
+    private var readGate = ConsoleReadGate()
     private let safeSizeLimit: UInt64 = 15 * 1024 * 1024
     
     private var fileWatcher: DispatchSourceFileSystemObject?
@@ -62,8 +92,10 @@ class ConsoleLogViewModel: ObservableObject {
         
         startFileWatcher() // Start monitoring the initial log file for changes
         
-        Task {
-            await reloadLogData(isInitial: true)
+        let token = readGate.generation
+        Task { [weak self] in
+            guard let self, token == self.readGate.generation else { return }
+            await self.reloadLogData(isInitial: true)
         }
     }
     
@@ -75,10 +107,9 @@ class ConsoleLogViewModel: ObservableObject {
     
     func importLog(from url: URL) {
         // Access security-scoped resource if needed
-        if url.startAccessingSecurityScopedResource() {
-            currentSecurityScopedURL?.stopAccessingSecurityScopedResource()
-            currentSecurityScopedURL = url
-        }
+        let opened = url.startAccessingSecurityScopedResource()
+        currentSecurityScopedURL?.stopAccessingSecurityScopedResource()
+        currentSecurityScopedURL = opened ? url : nil
         
         self.importedURL = url
         self.activeSource = .imported(url: url)
@@ -96,6 +127,7 @@ class ConsoleLogViewModel: ObservableObject {
     }
     
     private func resetAndReload() {
+        readGate.reset()
         fileWatcher?.cancel()
         fileWatcher = nil
         lastReadOffset = 0
@@ -105,8 +137,10 @@ class ConsoleLogViewModel: ObservableObject {
         currentSearchIndex = 0
         
         startFileWatcher()
-        Task {
-            await reloadLogData(isInitial: true)
+        let token = readGate.generation
+        Task { [weak self] in
+            guard let self, token == self.readGate.generation else { return }
+            await self.reloadLogData(isInitial: true)
         }
     }
     
@@ -120,9 +154,11 @@ class ConsoleLogViewModel: ObservableObject {
         
         let queue = DispatchQueue(label: "com.myapp.backgroundQueue", qos: .background)
         fileWatcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fileDescriptor, eventMask: .write, queue: queue)
+        let token = readGate.generation
         fileWatcher?.setEventHandler { [weak self] in
-            Task { [weak self] in
-                await self?.reloadLogData(isInitial: false)
+            Task { @MainActor [weak self] in
+                guard let self, token == self.readGate.generation else { return }
+                await self.reloadLogData(isInitial: false)
             }
         }
         fileWatcher?.setCancelHandler {
@@ -132,6 +168,15 @@ class ConsoleLogViewModel: ObservableObject {
     }
     
     private func reloadLogData(isInitial: Bool) async {
+        guard let token = readGate.begin() else { return }
+        var initial = isInitial
+        repeat {
+            await readOnce(isInitial: initial, token: token)
+            initial = false
+        } while readGate.readAgain(token)
+    }
+
+    private func readOnce(isInitial: Bool, token: UUID) async {
         let targetURL = self.activeLogURL
         let lastReadOffset = self.lastReadOffset
         let safeSizeLimit = self.safeSizeLimit
@@ -143,47 +188,37 @@ class ConsoleLogViewModel: ObservableObject {
                 
                 let currentSize = try fileHandle.seekToEnd()
                 
-                if currentSize > safeSizeLimit && isInitial {
-                    let startOffset = currentSize - safeSizeLimit
-                    try fileHandle.seek(toOffset: startOffset)
-                    if let data = try fileHandle.readToEnd() {
-                        let content = String(decoding: data, as: UTF8.self)
-                        let lines = content.split(whereSeparator: \.isNewline).map { String($0) }
-                        let formattedLimit = ByteCountFormatter.string(fromByteCount: Int64(safeSizeLimit), countStyle: .file)
-                        var formattedLines = ["--- [File truncated: showing last \(formattedLimit) of log] ---"]
-                        formattedLines.append(contentsOf: lines)
-                        return (formattedLines, currentSize, true)
-                    }
+                let window = ConsoleByteWindow.range(size: currentSize, offset: lastReadOffset, initial: isInitial, limit: safeSizeLimit)
+                if currentSize == window.start {
+                    return window.reset ? ([], currentSize, true) : nil
                 }
-                
-                if isInitial || currentSize < lastReadOffset {
-                    try fileHandle.seek(toOffset: 0)
-                    if let data = try fileHandle.readToEnd() {
-                        let content = String(decoding: data, as: UTF8.self)
-                        let lines = content.split(whereSeparator: \.isNewline).map { String($0) }
-                        return (lines, currentSize, true)
-                    }
-                } else if currentSize > lastReadOffset {
-                    try fileHandle.seek(toOffset: lastReadOffset)
-                    if let data = try fileHandle.readToEnd() {
-                        let content = String(decoding: data, as: UTF8.self)
-                        let lines = content.split(whereSeparator: \.isNewline).map { String($0) }
-                        return (lines, currentSize, false)
-                    }
+                try fileHandle.seek(toOffset: window.start)
+                // Do not read past sampled EOF or advance past bytes actually read.
+                let data = try fileHandle.read(upToCount: Int(currentSize - window.start)) ?? Data()
+                var lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+                if window.truncated {
+                    let limit = ByteCountFormatter.string(fromByteCount: Int64(safeSizeLimit), countStyle: .file)
+                    lines.insert("--- [File truncated: showing last \(limit) of log] ---", at: 0)
                 }
+                return (lines, window.start + UInt64(data.count), window.reset)
             } catch {
                 debugLog("Error reading log file at \(targetURL.path): \(error)")
             }
             return nil
         }.value
         
-        guard let result = result else { return }
+        guard token == readGate.generation, let result = result else { return }
         
         self.lastReadOffset = result.newOffset
         if result.isReset {
             self.logLines = result.lines
+            performSearch()
         } else {
+            let base = self.logLines.count
             self.logLines.append(contentsOf: result.lines)
+            if !searchTerm.isEmpty {
+                self.searchResults += result.lines.indices.compactMap { result.lines[$0].localizedCaseInsensitiveContains(searchTerm) ? base + $0 : nil }
+            }
         }
     }
     
@@ -193,6 +228,8 @@ class ConsoleLogViewModel: ObservableObject {
     }
     
     func performSearch() {
+        currentSearchIndex = 0
+        guard !searchTerm.isEmpty else { searchResults = []; return }
         searchResults = logLines.enumerated()
             .filter { $0.element.localizedCaseInsensitiveContains(searchTerm) }
             .map { $0.offset }
@@ -212,12 +249,11 @@ class ConsoleLogViewModel: ObservableObject {
 
 public struct ConsoleLogView: View {
     
-    @ObservedObject var viewModel: ConsoleLogViewModel
+    @StateObject private var viewModel: ConsoleLogViewModel
     @State private var scrollToBottom: Bool = false  // State variable to trigger scroll
     @State private var searchBarState: Bool = false
     @FocusState private var isSearchFieldFocused: Bool
     
-    @State private var searchText: String = ""
     @State private var scrollToIndex: Int?
     @State private var showTimestamp: Bool = false
     @State private var showShareSheet: Bool = false
@@ -235,7 +271,7 @@ public struct ConsoleLogView: View {
     private let otherResultsOpacity = 0.3
 
     init(logURL: URL) {
-        self.viewModel = ConsoleLogViewModel(logURL: logURL)
+        self._viewModel = StateObject(wrappedValue: ConsoleLogViewModel(logURL: logURL))
     }
     
     public var body: some View {
@@ -383,23 +419,19 @@ public struct ConsoleLogView: View {
                       .foregroundColor(.gray)
                       .padding(.trailing, 4)
 
-                   TextField("Search", text: $searchText)
+                   TextField("Search", text: $viewModel.searchTerm)
                        #if !os(tvOS)
                        .textFieldStyle(RoundedBorderTextFieldStyle())
                        #endif
-                       .onChange(of: searchText) { newValue in
-                           viewModel.searchTerm = newValue
-                           viewModel.performSearch()
-                       }
                        #if !os(tvOS)
                        .keyboardShortcut("f", modifiers: .command) // Focus search field
                        #endif
                    
-                   if !searchText.isEmpty {
+                   if !viewModel.searchTerm.isEmpty {
                        // Search navigation buttons
                        SwiftUI.Button(action: {
                            viewModel.previousSearchResult()
-                           scrollToIndex = viewModel.searchResults[viewModel.currentSearchIndex]
+                           scrollToIndex = viewModel.searchResults[safe: viewModel.currentSearchIndex]
                        }) {
                            Image(systemName: "chevron.up")
                        }
@@ -410,7 +442,7 @@ public struct ConsoleLogView: View {
                        
                        SwiftUI.Button(action: {
                            viewModel.nextSearchResult()
-                           scrollToIndex = viewModel.searchResults[viewModel.currentSearchIndex]
+                           scrollToIndex = viewModel.searchResults[safe: viewModel.currentSearchIndex]
                        }) {
                            Image(systemName: "chevron.down")
                        }
@@ -420,7 +452,7 @@ public struct ConsoleLogView: View {
                        .disabled(viewModel.searchResults.isEmpty)
 
                        // Results counter
-                       Text("\(viewModel.currentSearchIndex + 1)/\(viewModel.searchResults.count)")
+                       Text("\(viewModel.searchResults.isEmpty ? 0 : viewModel.currentSearchIndex + 1)/\(viewModel.searchResults.count)")
                            .foregroundColor(.gray)
                            .font(.caption)
                    }
