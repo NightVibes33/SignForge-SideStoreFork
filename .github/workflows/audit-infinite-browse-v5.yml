@@ -1,0 +1,21 @@
+name: Infinite Browse catalog checks
+on:
+  push:
+    branches: ['audit/infinite-browse-v5']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: infinite-browse-v5
+  cancel-in-progress: true
+jobs:
+  catalog:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 nightly-browse-fix/test-catalog-integrity.py
+      - run: python3 nightly-browse-fix/test-catalog-query.py
+      - run: swiftc -frontend -parse AltStore/Browse/BrowseViewController.swift AltStore/Browse/FeaturedViewController.swift

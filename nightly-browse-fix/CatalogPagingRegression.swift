@@ -36,6 +36,7 @@ struct FixtureController {
     // @PRODUCTION_REQUEST_BUILDER@
 }
 
+// @PRODUCTION_SCROLL_CURSOR@
 let model = NSManagedObjectModel()
 func attribute(_ name: String, _ type: NSAttributeType) -> NSAttributeDescription {
     let property = NSAttributeDescription()
@@ -153,4 +154,58 @@ for sorting in [FixtureSorting.default, .developer, .lastUpdated] {
 }
 let item = try container.viewContext.existingObject(with: matching[0])
 precondition(item.value(forKey: "name") as? String == "App-119-119")
+
+// Pin the production reader to a catalog snapshot and exercise every append.
+// An earlier deletion must not shift later offset reads within the same session.
+try reader.performAndWait {
+    reader.reset()
+    try reader.setQueryGenerationFrom(.current)
+}
+var cursor = CatalogScrollCursor<NSManagedObjectID>()
+var seen = Set<NSManagedObjectID>()
+var total = 0
+var pages = 0
+while let token = cursor.begin() {
+    let index = cursor.nextPage
+    // Fast repeated scroll callbacks cannot begin a parallel query.
+    precondition(cursor.begin() == nil)
+    let fetched = try fetchPage(index)
+    if index == 1 {
+        precondition(cursor.reject(token))
+        precondition(cursor.nextPage == 1 && total == 48)
+        let retry = cursor.begin()!
+        precondition(cursor.accept(token, ids: fetched, hasMore: false) == nil)
+        let added = cursor.accept(retry, ids: Array(fetched.prefix(48)), hasMore: fetched.count > 48)!
+        precondition(added.count == 48 && seen.isDisjoint(with: added))
+        seen.formUnion(added)
+        total += added.count
+        pages += 1
+        continue
+    }
+    let added = cursor.accept(token, ids: Array(fetched.prefix(48)), hasMore: fetched.count > 48)!
+    precondition(added.count <= 48 && seen.isDisjoint(with: added))
+    seen.formUnion(added)
+    total += added.count
+    pages += 1
+    if index == 0 {
+        try writer.performAndWait {
+            writer.delete(try writer.existingObject(with: added[0]))
+            try writer.save()
+        }
+    }
+}
+precondition(total == 14_400 && pages == 300 && seen.count == 14_400)
+precondition(!cursor.hasMore && cursor.begin() == nil)
+try reader.performAndWait {
+    reader.reset()
+    try reader.setQueryGenerationFrom(.current)
+}
+var filteredCursor = CatalogScrollCursor<NSManagedObjectID>()
+let filteredToken = filteredCursor.begin()!
+let changed = try fetchPage(0, predicate: NSPredicate(format: "name == %@", "App-119-119"))
+precondition(filteredCursor.accept(filteredToken, ids: changed, hasMore: false) == matching)
+precondition(!filteredCursor.hasMore)
+let deletedRecord = try fetchPage(0, predicate: NSPredicate(format: "name == %@", "App-000-000"))
+precondition(deletedRecord.isEmpty, "Next query generation must see the committed deletion")
+print("PASS: 300 actual bounded app appends through production cursor, repeated trigger, failed/retried append, stable query generation over deletion, refreshed filter, end-of-list")
 print("PASS: 120 sources, 14,400 apps; bounded pages, disjoint records, last page, full-catalog search and source filtering")

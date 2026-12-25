@@ -55,7 +55,7 @@ extension FeaturedViewController
 
 class FeaturedViewController: UICollectionViewController
 {
-    // Browse's storyboard root. Store only the current shelf page, never a live FRC over the whole catalog.
+    // Browse's storyboard root. Append bounded pages of IDs; materialize only visible source/app cells.
     private static let pageSize = 6
     private struct PageIDs: @unchecked Sendable {
         // NSManagedObjectID is thread-safe; no NSManagedObject ever crosses contexts.
@@ -64,21 +64,23 @@ class FeaturedViewController: UICollectionViewController
         let shelves: [(NSManagedObjectID, [NSManagedObjectID])]
         let hasNext: Bool
     }
-    private var recent: [StoreApp] = []
+    private var recent: [NSManagedObjectID] = []
     private var categories: [StoreCategory] = []
-    private var shelves: [(source: Source, apps: [StoreApp])] = []
-    private var page = 0
-    private var hasNext = false
-    private var loading = false
+    private var shelves: [(source: NSManagedObjectID, apps: [NSManagedObjectID])] = []
+    private var pageCursor = CatalogScrollCursor<NSManagedObjectID>()
+    private var loading: Bool { pageCursor.isLoading }
+    private var insertingSections = false
+    private var pendingReset = false
+    private var loadError: Error?
     private var task: Task<Void, Never>?
-    private var generation = UUID()
     private var updates: AnyCancellable?
     private var needsRefresh = true
     private var appeared = false
     private lazy var reader = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-    private lazy var nextSourcePageItem = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(nextShelfPage))
-    private lazy var previousSourcePageItem = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(previousShelfPage))
+    private lazy var retrySourceItem = UIBarButtonItem(title: NSLocalizedString("Retry", comment: ""), style: .plain, target: self, action: #selector(retrySources))
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private let navigationSpinner = UIActivityIndicatorView(style: .medium)
+    private lazy var loadingItem = UIBarButtonItem(customView: navigationSpinner)
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
     private var appliedHorizontalMargins: [CGFloat] = []
@@ -99,15 +101,13 @@ class FeaturedViewController: UICollectionViewController
         self.collectionView.dataSource = self
         self.collectionView.prefetchDataSource = nil
         self.collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "EmptyShelf")
-        previousSourcePageItem.accessibilityLabel = NSLocalizedString("Previous sources", comment: "")
-        nextSourcePageItem.accessibilityLabel = NSLocalizedString("Next sources", comment: "")
         spinner.hidesWhenStopped = true
         self.collectionView.backgroundView = spinner
-        self.updatePaging()
+        self.updateScrollStatus()
         updates = AppManager.shared.$updateSourcesResult.dropFirst().receive(on: RunLoop.main).sink { [weak self] result in
             guard let self, case .some(.success) = result else { return }
             self.needsRefresh = true
-            if self.appeared { self.loadPage(self.page) }
+            if self.appeared && self.shelves.isEmpty && !self.loading { self.loadPage(reset: true) }
         }
         
         self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: ReuseID.recent.rawValue)
@@ -199,18 +199,23 @@ class FeaturedViewController: UICollectionViewController
         
         self.navigationController?.navigationBar.tintColor = .altPrimary
         appeared = true
-        if needsRefresh && !loading { loadPage(page) }
+        if needsRefresh { loadPage(reset: true) }
+        else if !loading && pageCursor.nextPage == 0 { loadPage(reset: false) }
+        else { if !insertingSections { collectionView.reloadData() }; maybeLoadMore() }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         appeared = false
-        generation = UUID()
         task?.cancel()
         task = nil
-        loading = false
-        needsRefresh = true
-        spinner.stopAnimating()
+        pageCursor.cancelRequest()
+        updateScrollStatus()
+    }
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        super.scrollViewDidScroll(scrollView)
+        maybeLoadMore()
     }
 
     deinit { task?.cancel() }
@@ -314,23 +319,53 @@ private extension FeaturedViewController
         return layout
     }
     
-    func updatePaging() {
-        previousSourcePageItem.isEnabled = page > 0 && !loading
-        nextSourcePageItem.isEnabled = hasNext && !loading
-        navigationItem.rightBarButtonItems = (page > 0 || hasNext) ? [nextSourcePageItem, previousSourcePageItem] : []
+    func updateScrollStatus() {
+        // Avoid navigation prompt height changes while scrolling. This small
+        // indicator only occupies the existing bar, not the collection layout.
+        navigationSpinner.accessibilityLabel = NSLocalizedString("Loading sources", comment: "")
+        if loading { navigationSpinner.startAnimating() } else { navigationSpinner.stopAnimating() }
+        navigationItem.rightBarButtonItems = loadError != nil ? [retrySourceItem] : loading ? [loadingItem] : []
+        if loading && shelves.isEmpty { spinner.startAnimating() } else { spinner.stopAnimating() }
     }
 
-    @objc func nextShelfPage() { if hasNext && !loading { loadPage(page + 1) } }
-    @objc func previousShelfPage() { if page > 0 && !loading { loadPage(page - 1) } }
+    func maybeLoadMore() {
+        guard appeared, !loading, !insertingSections,
+              loadError == nil, pageCursor.hasMore, collectionView.bounds.height > 0 else { return }
+        if !shelves.isEmpty {
+            let tail = 3 + max(0, shelves.count - 2)
+            guard collectionView.indexPathsForVisibleItems.contains(where: { $0.section >= tail }) else { return }
+        }
+        let remaining = collectionView.contentSize.height
+            - (collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom)
+        if remaining <= max(600, collectionView.bounds.height * 1.25) {
+            loadPage(reset: false)
+        }
+    }
 
-    func loadPage(_ requested: Int) {
-        task?.cancel()
-        let token = UUID()
-        generation = token
-        loading = true
-        needsRefresh = false
-        updatePaging()
-        spinner.startAnimating()
+    @objc func retrySources() { loadPage(reset: false) }
+
+    func loadPage(reset: Bool) {
+        if insertingSections {
+            if reset { pendingReset = true }
+            return
+        }
+        if reset {
+            task?.cancel()
+            pageCursor = CatalogScrollCursor()
+        }
+        guard let token = pageCursor.begin() else { return }
+        if reset {
+            recent = []
+            categories = []
+            shelves = []
+            collectionView.reloadData()
+            collectionView.setContentOffset(
+                CGPoint(x: collectionView.contentOffset.x, y: -collectionView.adjustedContentInset.top), animated: false)
+        }
+        let requested = pageCursor.nextPage
+        if reset { needsRefresh = false }
+        loadError = nil
+        updateScrollStatus()
         let context = reader
         let pageSize = Self.pageSize
         let before = CFAbsoluteTimeGetCurrent()
@@ -338,6 +373,10 @@ private extension FeaturedViewController
             do {
                 let result: PageIDs = try await context.perform {
                     try Task.checkCancellation()
+                    if requested == 0 {
+                        context.reset()
+                        try context.setQueryGenerationFrom(.current)
+                    }
                     let visible = StoreApp.visibleAppsPredicate
                     func appIDs(_ filter: NSPredicate?, _ order: [NSSortDescriptor], _ limit: Int) throws -> [NSManagedObjectID] {
                         let q = NSFetchRequest<NSManagedObjectID>(entityName: "StoreApp")
@@ -350,15 +389,18 @@ private extension FeaturedViewController
                     }
                     let tie = [NSSortDescriptor(key: "bundleIdentifier", ascending: true),
                                NSSortDescriptor(key: "sourceIdentifier", ascending: true)]
-                    let recent = try appIDs(nil, [NSSortDescriptor(keyPath: \StoreApp.latestSupportedVersion?.date, ascending: false),
-                                                  NSSortDescriptor(key: "name", ascending: true)] + tie, 10)
-                    // At most one matching ID per declared category, including malformed/nil raw categories as Other.
+                    // Recent and category headers are fetched only once per session.
+                    var recent = [NSManagedObjectID]()
                     var categoryNames = [String]()
-                    for category in StoreCategory.allCases {
-                        try Task.checkCancellation()
-                        let filter = category == .other ? StoreApp.otherCategoryPredicate :
-                            NSPredicate(format: "%K == %@", #keyPath(StoreApp._category), category.rawValue)
-                        if try !appIDs(filter, [], 1).isEmpty { categoryNames.append(category.rawValue) }
+                    if requested == 0 {
+                        recent = try appIDs(nil, [NSSortDescriptor(keyPath: \StoreApp.latestSupportedVersion?.date, ascending: false),
+                                                  NSSortDescriptor(key: "name", ascending: true)] + tie, 10)
+                        for category in StoreCategory.allCases {
+                            try Task.checkCancellation()
+                            let filter = category == .other ? StoreApp.otherCategoryPredicate :
+                                NSPredicate(format: "%K == %@", #keyPath(StoreApp._category), category.rawValue)
+                            if try !appIDs(filter, [], 1).isEmpty { categoryNames.append(category.rawValue) }
+                        }
                     }
                     let q = NSFetchRequest<NSManagedObjectID>(entityName: "Source")
                     q.resultType = .managedObjectIDResultType
@@ -380,60 +422,76 @@ private extension FeaturedViewController
                     return PageIDs(recent: recent, categories: categoryNames, shelves: groups, hasNext: sources.count > pageSize)
                 }
                 try Task.checkCancellation()
-                guard let self, self.generation == token else { return }
-                let viewContext = DatabaseManager.shared.viewContext
-                func app(_ id: NSManagedObjectID) -> StoreApp? {
-                    guard let app = (try? viewContext.existingObject(with: id)) as? StoreApp,
-                          !app.isDeleted, app.managedObjectContext != nil else { return nil }
-                    return app
+                guard let self, self.pageCursor.owns(token) else { return }
+                let resolvedShelves = result.shelves.filter { self.source(with: $0.0) != nil }
+                guard let newSources = self.pageCursor.accept(token, ids: resolvedShelves.map { $0.0 }, hasMore: result.hasNext) else { return }
+                if !self.pageCursor.hasMore {
+                    releaseCatalogReadSnapshot(context)
                 }
-                let resolvedShelves: [(source: Source, apps: [StoreApp])] = result.shelves.compactMap { entry in
-                    guard let source = (try? viewContext.existingObject(with: entry.0)) as? Source,
-                          !source.isDeleted, source.managedObjectContext != nil else { return nil }
-                    return (source: source, apps: entry.1.compactMap(app))
+                // Keep the original source order; no hydrated managed objects are held in the shelf index.
+                var pending = Set(newSources)
+                let additions = resolvedShelves.compactMap { entry -> (source: NSManagedObjectID, apps: [NSManagedObjectID])? in
+                    guard pending.remove(entry.0) != nil else { return nil }
+                    return (source: entry.0, apps: entry.1)
                 }
-                // A source may disappear after the reader returned its ID. Never
-                // publish an unreachable empty tail based solely on the reader's count.
-                if resolvedShelves.isEmpty && requested > 0 { self.loadPage(0); return }
-                self.recent = result.recent.compactMap(app)
-                self.categories = result.categories.compactMap(StoreCategory.init(rawValue:))
-                self.shelves = resolvedShelves
-                let pageChanged = self.page != requested
-                self.page = requested
-                self.hasNext = result.hasNext
-                self.loading = false
-                self.spinner.stopAnimating()
-                self.updatePaging()
-                self.collectionView.reloadData()
-                if pageChanged && !self.shelves.isEmpty {
-                    self.collectionView.scrollToItem(at: IndexPath(item: 0, section: 3), at: .top, animated: false)
+                if requested == 0 {
+                    self.recent = result.recent
+                    self.categories = result.categories.compactMap(StoreCategory.init(rawValue:))
+                    self.shelves = additions
+                    self.collectionView.reloadData()
+                } else if !additions.isEmpty {
+                    let start = 3 + self.shelves.count
+                    let sections = IndexSet(integersIn: start..<(start + additions.count))
+                    self.insertingSections = true
+                    UIView.performWithoutAnimation {
+                        self.collectionView.performBatchUpdates({
+                            self.shelves.append(contentsOf: additions)
+                            self.collectionView.insertSections(sections)
+                        }) { [weak self] _ in
+                            guard let self else { return }
+                            self.insertingSections = false
+                            if self.pendingReset {
+                                self.pendingReset = false
+                                self.loadPage(reset: true)
+                            } else {
+                                self.maybeLoadMore()
+                            }
+                        }
+                    }
                 }
-                debugLog("Featured Browse page \(requested + 1): \(self.shelves.count) sources, \(CFAbsoluteTimeGetCurrent() - before)s")
+                self.updateScrollStatus()
+                DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
+                debugLog("Featured Browse appended \(additions.count) sources, \(CFAbsoluteTimeGetCurrent() - before)s")
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, self.generation == token else { return }
-                self.loading = false
-                self.needsRefresh = true
-                self.spinner.stopAnimating()
-                self.updatePaging()
-                let toast = ToastView(error: error)
-                toast.show(in: self)
+                guard let self, self.pageCursor.reject(token) else { return }
+                self.loadError = error
+                self.updateScrollStatus()
+                ToastView(error: error).show(in: self)
             }
         }
     }
 
+    func source(with id: NSManagedObjectID) -> Source? {
+        guard let source = (try? DatabaseManager.shared.viewContext.existingObject(with: id)) as? Source,
+              !source.isDeleted, source.managedObjectContext != nil else { return nil }
+        return source
+    }
+
     func app(at indexPath: IndexPath) -> StoreApp? {
-        let app: StoreApp
+        let id: NSManagedObjectID
         if indexPath.section == 0 {
             guard recent.indices.contains(indexPath.item) else { return nil }
-            app = recent[indexPath.item]
+            id = recent[indexPath.item]
         } else {
             let index = indexPath.section - 3
             guard shelves.indices.contains(index), shelves[index].apps.indices.contains(indexPath.item) else { return nil }
-            app = shelves[index].apps[indexPath.item]
+            id = shelves[index].apps[indexPath.item]
         }
-        return !app.isDeleted && app.managedObjectContext != nil ? app : nil
+        guard let app = (try? DatabaseManager.shared.viewContext.existingObject(with: id)) as? StoreApp,
+              !app.isDeleted, app.managedObjectContext != nil else { return nil }
+        return app
     }
 
 }
@@ -649,8 +707,18 @@ extension FeaturedViewController
         case ElementKind.sourceHeader.rawValue:
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! IconButtonCollectionReusableView
             
-            let source = shelves[indexPath.section - 3].source
-            
+            let sourceID = shelves[indexPath.section - 3].source
+            let buttons = [headerView.iconButton, headerView.titleButton]
+            guard let source = self.source(with: sourceID) else {
+                headerView.titleButton.setTitle(NSLocalizedString("Source unavailable", comment: ""), for: .normal)
+                headerView.iconButton.setImage(nil, for: .normal)
+                for button in buttons {
+                    button.removeAction(identifiedBy: .showSourceDetails, for: .primaryActionTriggered)
+                    button.isEnabled = false
+                }
+                return headerView
+            }
+            for button in buttons { button.isEnabled = true }
             var content = UIListContentConfiguration.plainHeader()
             content.text = source.name
             content.textProperties.numberOfLines = 1
@@ -672,13 +740,12 @@ extension FeaturedViewController
             if let iconURL = source.effectiveIconURL
             {
                 Task { @MainActor [weak self, weak headerView] in
-                    guard let image = try? await ImagePipeline.shared.image(for: iconURL), let self, let headerView, self.collectionView.supplementaryView(forElementKind: kind, at: indexPath) === headerView, self.shelves.indices.contains(indexPath.section - 3), self.shelves[indexPath.section - 3].source.objectID == source.objectID else { return }
+                    guard let image = try? await ImagePipeline.shared.image(for: iconURL), let self, let headerView, self.collectionView.supplementaryView(forElementKind: kind, at: indexPath) === headerView, self.shelves.indices.contains(indexPath.section - 3), self.shelves[indexPath.section - 3].source == sourceID else { return }
                     headerView.iconButton.backgroundColor = .white
                     headerView.iconButton.setImage(image, for: .normal)
                 }
             }
             
-            let buttons = [headerView.iconButton, headerView.titleButton]
             for button in buttons
             {
                 button.removeAction(identifiedBy: .showSourceDetails, for: .primaryActionTriggered)
@@ -686,7 +753,8 @@ extension FeaturedViewController
                 do
                 {
                     let action = UIAction(identifier: .showSourceDetails) { [weak self] _ in
-                        self?.showSourceDetails(for: source)
+                        guard let self, let source = self.source(with: sourceID) else { return }
+                        self.showSourceDetails(for: source)
                     }
                     button.addAction(action, for: .primaryActionTriggered)
                 }
@@ -722,8 +790,13 @@ extension FeaturedViewController
         case ElementKind.button.rawValue where section.isFeaturedAppsSection:
             let buttonView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! ButtonCollectionReusableView
             
-            let source = shelves[indexPath.section - 3].source
-            
+            let sourceID = shelves[indexPath.section - 3].source
+            guard let source = self.source(with: sourceID) else {
+                buttonView.button.removeAction(identifiedBy: .showAllApps, for: .primaryActionTriggered)
+                buttonView.button.isHidden = true
+                return buttonView
+            }
+            buttonView.button.isHidden = false
             buttonView.tintColor = source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
             
             buttonView.button.setTitle(NSLocalizedString("See All", comment: ""), for: .normal)
@@ -757,7 +830,8 @@ extension FeaturedViewController
             do
             {
                 let action = UIAction(identifier: .showAllApps) { [weak self] _ in
-                    self?.showAllApps(for: source)
+                    guard let self, let source = self.source(with: sourceID) else { return }
+                    self.showAllApps(for: source)
                 }
                 buttonView.button.addAction(action, for: .primaryActionTriggered)
             }
@@ -768,6 +842,12 @@ extension FeaturedViewController
         }
     }
     
+    override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if indexPath.section >= 3 + max(0, shelves.count - 2) {
+            DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
+        }
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         if indexPath.section == 1, categories.indices.contains(indexPath.item) {
             performSegue(withIdentifier: "showBrowseViewController", sender: categories[indexPath.item])
@@ -775,7 +855,8 @@ extension FeaturedViewController
             navigationController?.pushViewController(AppViewController.makeAppViewController(app: app), animated: true)
         } else if shelves.indices.contains(indexPath.section - 3), shelves[indexPath.section - 3].apps.isEmpty {
             // Only the explicit empty-shelf cell is a shortcut to the source.
-            showAllApps(for: shelves[indexPath.section - 3].source)
+            guard let source = self.source(with: shelves[indexPath.section - 3].source) else { return }
+            showAllApps(for: source)
         }
     }
 
