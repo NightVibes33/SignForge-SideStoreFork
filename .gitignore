@@ -104,3 +104,4 @@ tmp
 
 scratch*.sh
 *.sh
+!nightly-browse-fix/test-prefetch-requests.sh

@@ -1,7 +1,7 @@
 name: Nightly SideStore build
 on:
   push:
-    branches: [main]
+    branches: [main, audit/build-test-xhigh]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -22,23 +22,8 @@ jobs:
         run: |
           xcodebuild -version
           brew install ldid xcbeautify
-      - name: Verify tested source matches the retained audit fixtures
-        run: |
-          set -euo pipefail
-          cmp "nightly-browse-fix/BrowseViewController.swift" "AltStore/Browse/BrowseViewController.swift"
-          cmp "nightly-browse-fix/AppCardCollectionViewCell.swift" "AltStore/Components/AppCardCollectionViewCell.swift"
-          cmp "nightly-browse-fix/FeaturedViewController.swift" "AltStore/Browse/FeaturedViewController.swift"
-          cmp "nightly-browse-fix/AppManager.swift" "AltStore/Managing Apps/AppManager.swift"
-          cmp "nightly-browse-fix/BackupAndRestoreView.swift" "SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift"
-          cmp "nightly-browse-fix/Source.swift" "AltStore/Core/Model/Source.swift"
-          cmp "nightly-browse-fix/SourcesViewController.swift" "AltStore/Sources/SourcesViewController.swift"
-          cmp "nightly-browse-fix/StorageExplorerViewModel.swift" "SideStore/Views/Settings/TechyThings/StorageExplorer/StorageExplorerViewModel.swift"
-          cmp "nightly-browse-fix/ArrayDataSource.swift" "AltStore/Core/DataSources/ArrayDataSource.swift"
-          cmp "nightly-browse-fix/FetchedResultsDataSource.swift" "AltStore/Core/DataSources/FetchedResultsDataSource.swift"
-          cmp "nightly-browse-fix/CompositeDataSource.swift" "AltStore/Core/DataSources/CompositeDataSource.swift"
-          cmp "nightly-browse-fix/CellContentPrefetchingDataSource.swift" "AltStore/Core/DataSources/CellContentPrefetchingDataSource.swift"
-      - name: Synthetic 120-source catalog regression
-        run: swift nightly-browse-fix/CatalogPagingRegression.swift
+      - name: Shipping Browse query against a synthetic 120-source SQLite catalog
+        run: python3 nightly-browse-fix/test-catalog-query.py
       - name: Source refresh, source export and storage regressions
         run: python3 nightly-browse-fix/ReliabilityRegression.py
       - name: Artwork request ownership regression

@@ -13,6 +13,18 @@ This maintained branch is based on the official SideStore develop revision `452e
 - Storage Explorer performs recursive size scans off the main actor, ignores superseded reads, reports read errors, and uses strict comparisons for equal sort keys. No destructive file-operation changes.
 
 ## Verification
-Three synthetic regression scripts exercise bounded Core Data fetches with 120 sources / 14,400 apps, source refresh and export logic, storage comparators, and artwork request ownership. CI builds and checks the exact IPA archive identity. All three suites and the build passed; the maintainer confirmed Browse opens on their iPhone with the exact original IPA. Other real-device behaviors remain unverified. Keep the existing install and use the same signing account for an in-place update; if update is rejected, don't delete SideStore.
+The revision-3 release used three synthetic regression scripts to exercise bounded Core Data fetches with 120 sources / 14,400 apps, source refresh and export logic, storage comparators, and artwork request ownership. CI builds and checks the exact IPA archive identity. All three suites and the build passed; the maintainer confirmed Browse opens on their iPhone with the exact original IPA. Other real-device behaviors remain unverified. Keep the existing install and use the same signing account for an in-place update; if update is rejected, don't delete SideStore.
  
 Astra audit source branches: `bda02a751bb569b2c829ebf98beac61c470b71ac`, `3dd98f8c0213aebe051f745176d49fe8855c404d`, `6d8292c5a7c860197b6a35c72c2736009327a902`. All upstream code and changes retain AGPL-3.0 licensing.
+
+## Running the current tests
+
+From the repository root on macOS with Swift and Python 3 installed:
+
+```sh
+python3 nightly-browse-fix/test-catalog-query.py
+python3 nightly-browse-fix/ReliabilityRegression.py
+bash nightly-browse-fix/test-prefetch-requests.sh
+```
+
+The catalog test runs the shipping Browse request builder against fixture Core Data entities and a temporary SQLite catalog. It does not instantiate the UIKit landing screen or time real scrolling. The other tests read the shipping source paths, not the archived Swift snapshots beside this document. The source scheduling test gates the first wave explicitly instead of assuming a fixed delay implies overlap. The snapshots remain historical evidence only: editing the app does not require editing a second copy.

@@ -1,4 +1,4 @@
-name: Stable SignForge build
+name: Stable SideStore build
 
 on:
   push:
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build SignForge - stable
+    name: Build SideStore - stable
     runs-on: macos-26
 
     env:
@@ -98,13 +98,15 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SignForge-${{ env.MARKETING_VERSION }}.ipa
-          path: SignForge.ipa
+          name: SideStore-${{ env.MARKETING_VERSION }}.ipa
+          path: SideStore.ipa
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SignForge-${{ env.MARKETING_VERSION }}-dSYMs.zip
-          path: SignForge.dSYMs.zip
+          name: SideStore-${{ env.MARKETING_VERSION }}-dSYMs.zip
+          path: SideStore.dSYMs.zip
+          if-no-files-found: error
 
       - name: Generate Metadata
         run: |

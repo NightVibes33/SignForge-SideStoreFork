@@ -8,9 +8,9 @@ from pathlib import Path
 from textwrap import dedent
 import subprocess, sys
 
-base = Path(__file__).resolve().parent
-manager = (base / "AppManager.swift").read_text()
-view = (base / "BackupAndRestoreView.swift").read_text()
+base = Path(__file__).resolve().parents[1]
+manager = (base / "AltStore/Managing Apps/AppManager.swift").read_text()
+view = (base / "SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift").read_text()
 
 def region(source, start, end):
     begin = source.index(start)
@@ -26,14 +26,14 @@ if "source.sourceURL" in rules or "context." in rules:
 line = next(x.strip() for x in view.splitlines() if "self.text = urls.joined" in x)
 assert "document = SourceURLDocument(urls: urls.filter { selected.contains($0) })" in view
 assert "completionHandler(.failure(.init(error)))" in manager
-source = (base / "Source.swift").read_text()
-row = (base / "SourcesViewController.swift").read_text()
+source = (base / "AltStore/Core/Model/Source.swift").read_text()
+row = (base / "AltStore/Sources/SourcesViewController.swift").read_text()
 assert "source.apps.filter" not in row and "source.lastUpdatedDate" not in row
 assert "StoreApp.visibleAppsPredicate" in row and "try context.count(for: request)" in row
 dates = region(source, "    internal func mostRecentCatalogDate(", "\n}\n\npublic extension Source")
 
 
-storage = (base / "StorageExplorerViewModel.swift").read_text()
+storage = (base / "SideStore/Views/Settings/TechyThings/StorageExplorer/StorageExplorerViewModel.swift").read_text()
 sort = region(storage, "        result.sort {", "\n        return result")
 assert "nonisolated static func calculateDirectorySize" in storage
 assert "await Self.calculateDirectorySize" not in storage
@@ -42,15 +42,30 @@ import Foundation
 actor Counter {
     var active = 0
     var peak = 0
-    func begin() { active += 1; peak = max(active, peak) }
+    let firstWave: Int
+    var opened = false
+    var waiters = [CheckedContinuation<Void, Never>]()
+    init(firstWave: Int) { self.firstWave = firstWave }
+    func begin() async {
+        active += 1
+        peak = max(active, peak)
+        if !opened && active == firstWave {
+            opened = true
+            let pending = waiters
+            waiters.removeAll()
+            for continuation in pending { continuation.resume() }
+        }
+        if !opened {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
     func end() { active -= 1 }
 }
 func schedule(_ count: Int) async {
-    let meter = Counter(), sourceData = Array(0..<count)
+    let meter = Counter(firstWave: min(count, 4)), sourceData = Array(0..<count)
     var taskResults = [(Int, Result<Int, Error>)]()
     @Sendable func fetchOne(_ data: Int) async -> (Int, Result<Int, Error>) {
         await meter.begin()
-        try? await Task.sleep(nanoseconds: 3_000_000)
         await meter.end()
         return data % 7 == 0 ? (data, .failure(CocoaError(.fileReadUnknown))) : (data, .success(data))
     }
