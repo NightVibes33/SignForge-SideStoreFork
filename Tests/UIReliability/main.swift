@@ -70,3 +70,32 @@ do {
 check(starts == 3 && stops == 2, "unbalanced scope after file read or throw")
 check(try SelectedImportFile.data(at: previous.appendingPathComponent("data/value.txt")) == Data("prior".utf8), "actual local file")
 print("file import: successful, non-scoped, failing reads and balanced access lifetimes passed")
+
+check(ScreenshotGeometry.validatedSize(width: 0, height: 0) == nil, "zero constraint multiplier")
+check(ScreenshotGeometry.validatedSize(width: -640, height: 480) == nil, "negative dimensions")
+check(ScreenshotGeometry.validatedSize(width: .nan, height: .infinity) == nil, "non-finite dimensions")
+check(ScreenshotGeometry.validatedSize(width: nil, height: 300) == nil, "missing dimensions")
+check(ScreenshotGeometry.validatedSize(width: 640, height: 480) == CGSize(width: 640, height: 480), "ordinary screenshot")
+
+@MainActor
+func verifyRetryOwnership() async {
+    let worker = ScreenshotRetryWorker()
+    var received: [Int] = []
+    var release: CheckedContinuation<Void, Never>?
+    let stopped = worker.start(load: { () async throws -> Int in
+        await withCheckedContinuation { release = $0 }
+        return 1  // Mimics a provider that ignores cancellation.
+    }, finish: { received.append((try? $0.get()) ?? -1) })
+    while release == nil { await Task.yield() }
+    let current = worker.start(load: { 2 }, finish: { received.append((try? $0.get()) ?? -1) })
+    release?.resume()
+    await stopped.value
+    await current.value
+    check(received == [2], "reused cell painted stale retry")
+    let failed = worker.start(load: { () throws -> Int in throw CocoaError(.fileReadUnknown) },
+        finish: { received.append((try? $0.get()) ?? -1) })
+    await failed.value
+    check(received == [2, -1], "valid retry failure did not surface")
+}
+await verifyRetryOwnership()
+print("screenshots: malformed sizes fall back; stale retry suppressed; current success/failure delivered")

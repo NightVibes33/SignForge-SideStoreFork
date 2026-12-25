@@ -19,6 +19,11 @@ with tempfile.TemporaryDirectory() as temp:
     selected_file.write_text("import Foundation\n" + certs[certs.index("enum SelectedImportFile"):certs.index("// MARK: - End selected file access")])
     method = certs.split("func processNextImport() {", 1)[1].split("func submitImportPassword()", 1)[0]
     assert "processNextImport()" not in method, "the callback recursed synchronously again"
-    subprocess.run(["xcrun", "swiftc", str(actual), str(widget), str(selected_file), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True)
+    screenshot = (root / "AltStore/Core/Model/AppScreenshot.swift").read_text()
+    cell = (root / "AltStore/App Detail/Screenshots/AppScreenshotCollectionViewCell.swift").read_text()
+    helpers = work / "ScreenshotHelpers.swift"
+    helpers.write_text("import Foundation\n" + screenshot[screenshot.index("enum ScreenshotGeometry"):screenshot.index("// MARK: - End screenshot geometry")]
+        + cell[cell.index("@MainActor\nfinal class ScreenshotRetryWorker"):cell.index("// MARK: - End screenshot retry ownership")])
+    subprocess.run(["xcrun", "swiftc", str(actual), str(widget), str(selected_file), str(helpers), str(root / "Tests/UIReliability/main.swift"), "-o", str(work / "suite")], check=True)
     subprocess.run([str(work / "suite")], check=True)
 print("Confirmed destructive file promotion only occurs inside the confirm action.")

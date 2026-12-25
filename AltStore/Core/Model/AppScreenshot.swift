@@ -10,6 +10,16 @@ import CoreData
 
 import SideSign
 
+// MARK: - Screenshot geometry (Foundation only)
+enum ScreenshotGeometry {
+    static func validatedSize(width: Double?, height: Double?) -> CGSize? {
+        guard let width = width, let height = height, width.isFinite, height.isFinite,
+              width > 0, height > 0, (width / height).isFinite, width / height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+}
+// MARK: - End screenshot geometry
+
 public extension AppScreenshot
 {
     static let defaultAspectRatio = CGSize(width: 9, height: 19.5)
@@ -23,8 +33,7 @@ public class AppScreenshot: BaseEntity, Decodable
     
     public private(set) var size: CGSize? {
         get {
-            guard let width = self.width?.doubleValue, let height = self.height?.doubleValue else { return nil }
-            return CGSize(width: width, height: height)
+            return ScreenshotGeometry.validatedSize(width: width?.doubleValue, height: height?.doubleValue)
         }
         set {
             if let newValue
