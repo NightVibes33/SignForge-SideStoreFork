@@ -1,13 +1,13 @@
 name: Database model regression
 on:
   push:
-    branches: [audit/database-model-xhigh]
+    branches: [audit/database-model-xhigh, audit/v4-model-postmerge]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   model:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -23,3 +23,8 @@ jobs:
           set -euo pipefail
           swiftc -swift-version 5 AltStore/Core/Model/DatabaseManager/PersistentContainer.swift AltStore/Core/Model/MergePolicies/RelationshipPreservingMergePolicy.swift scripts/tests/database-model/ContainerRegression.swift -o "$RUNNER_TEMP/container-regression"
           "$RUNNER_TEMP/container-regression"
+      - name: Verify native-width error codes against the existing Int32 SQLite schema
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift AltStore/Core/Model/LoggedError.swift scripts/tests/database-model/LoggedErrorRegression.swift -o "$RUNNER_TEMP/logged-error-regression"
+          "$RUNNER_TEMP/logged-error-regression"

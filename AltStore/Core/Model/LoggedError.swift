@@ -72,8 +72,9 @@ public class LoggedError: BaseEntity
         let nsError = error as NSError
         
         self.domain = nsError.domain
-        self.code = Int32(nsError.code)
-        self.userInfo = nsError.userInfo
+        let storage = LoggedErrorCodeStorage.encode(code: nsError.code, userInfo: nsError.userInfo)
+        self.code = storage.code
+        self.userInfo = storage.userInfo
         
         self.appName = app.name
         self.appBundleID = app.bundleIdentifier
@@ -106,7 +107,8 @@ public extension LoggedError
     }
     
     var error: NSError {
-        let nsError = NSError(domain: self.domain, code: Int(self.code), userInfo: self.userInfo)
+        let storage = LoggedErrorCodeStorage.decode(code: self.code, userInfo: self.userInfo)
+        let nsError = NSError(domain: self.domain, code: storage.code, userInfo: storage.userInfo)
         return nsError
     }
     
@@ -139,5 +141,45 @@ public extension LoggedError
     @nonobjc class func fetchRequest() -> NSFetchRequest<LoggedError>
     {
         return NSFetchRequest<LoggedError>(entityName: "LoggedError")
+    }
+}
+
+// The existing Core Data model stores a signed 32-bit integer, but NSError uses Int.
+// Keep the old column compatible and store the exact native value as decimal text
+// in the already-present secure userInfo dictionary. Ordinary error metadata is
+// unchanged; preserve any value that occupied our reserved key.
+enum LoggedErrorCodeStorage {
+    static let metadataKey = "io.sidestore.loggedError.codeStorage"
+    private static let format = "SideStore.LoggedErrorCode/v1"
+
+    static func encode(code: Int, userInfo: [String: Any]) -> (code: Int32, userInfo: [String: Any]) {
+        let storedCode = Int32(clamping: code)
+        guard Int32(exactly: code) == nil || userInfo[metadataKey] != nil else {
+            return (storedCode, userInfo)
+        }
+
+        var info = userInfo
+        var metadata: [String: Any] = ["format": format, "nativeCode": String(code)]
+        if let previousValue = info[metadataKey] {
+            metadata["previousValue"] = previousValue
+        }
+        info[metadataKey] = metadata
+        return (storedCode, info)
+    }
+
+    static func decode(code: Int32, userInfo: [String: Any]) -> (code: Int, userInfo: [String: Any]) {
+        let fallback = (Int(code), userInfo)
+        guard let metadata = userInfo[metadataKey] as? [String: Any],
+              metadata["format"] as? String == format,
+              let nativeCode = metadata["nativeCode"] as? String,
+              let exactCode = Int(nativeCode), String(exactCode) == nativeCode,
+              Int32(clamping: exactCode) == code else { return fallback }
+        let previousValue = metadata["previousValue"]
+        guard metadata.count == (previousValue == nil ? 2 : 3),
+              Int32(exactly: exactCode) == nil || previousValue != nil else { return fallback }
+
+        var info = userInfo
+        info[metadataKey] = previousValue
+        return (exactCode, info)
     }
 }

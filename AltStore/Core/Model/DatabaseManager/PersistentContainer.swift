@@ -368,10 +368,24 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
 final class DatabaseStartupGate: @unchecked Sendable {
     private let lock = NSLock()
     private var ready = false
+    private var storesLoaded = false
     private var current: Task<Void, Error>?
     var isStarted: Bool { self.lock.withLock { self.ready } }
 
-    func start(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+    func start(loadStores: @escaping @Sendable () async throws -> Void,
+               prepare: @escaping @Sendable () async throws -> Void) async throws {
+        try await self.run {
+            // If preparation fails after opening the database, retry preparation rather
+            // than opening/migrating the same store again. A failed load remains retryable.
+            if !self.lock.withLock({ self.storesLoaded }) {
+                try await loadStores()
+                self.lock.withLock { self.storesLoaded = true }
+            }
+            try await prepare()
+        }
+    }
+
+    private func run(_ operation: @escaping @Sendable () async throws -> Void) async throws {
         let task: Task<Void, Error>? = self.lock.withLock {
             if self.ready { return nil }
             if let current = self.current { return current }
