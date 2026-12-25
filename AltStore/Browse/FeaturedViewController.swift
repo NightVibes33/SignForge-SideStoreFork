@@ -380,17 +380,23 @@ private extension FeaturedViewController
                 }
                 try Task.checkCancellation()
                 guard let self, self.generation == token else { return }
-                if result.shelves.isEmpty && requested > 0 { self.loadPage(0); return }
                 let viewContext = DatabaseManager.shared.viewContext
                 func app(_ id: NSManagedObjectID) -> StoreApp? {
-                    return (try? viewContext.existingObject(with: id)) as? StoreApp
+                    guard let app = (try? viewContext.existingObject(with: id)) as? StoreApp,
+                          !app.isDeleted, app.managedObjectContext != nil else { return nil }
+                    return app
                 }
-                self.recent = result.recent.compactMap(app)
-                self.categories = result.categories.compactMap(StoreCategory.init(rawValue:))
-                self.shelves = result.shelves.compactMap { entry in
-                    guard let source = (try? viewContext.existingObject(with: entry.0)) as? Source else { return nil }
+                let resolvedShelves: [(source: Source, apps: [StoreApp])] = result.shelves.compactMap { entry in
+                    guard let source = (try? viewContext.existingObject(with: entry.0)) as? Source,
+                          !source.isDeleted, source.managedObjectContext != nil else { return nil }
                     return (source: source, apps: entry.1.compactMap(app))
                 }
+                // A source may disappear after the reader returned its ID. Never
+                // publish an unreachable empty tail based solely on the reader's count.
+                if resolvedShelves.isEmpty && requested > 0 { self.loadPage(0); return }
+                self.recent = result.recent.compactMap(app)
+                self.categories = result.categories.compactMap(StoreCategory.init(rawValue:))
+                self.shelves = resolvedShelves
                 let pageChanged = self.page != requested
                 self.page = requested
                 self.hasNext = result.hasNext
@@ -417,10 +423,16 @@ private extension FeaturedViewController
     }
 
     func app(at indexPath: IndexPath) -> StoreApp? {
-        if indexPath.section == 0 { return recent.indices.contains(indexPath.item) ? recent[indexPath.item] : nil }
-        let index = indexPath.section - 3
-        guard shelves.indices.contains(index), shelves[index].apps.indices.contains(indexPath.item) else { return nil }
-        return shelves[index].apps[indexPath.item]
+        let app: StoreApp
+        if indexPath.section == 0 {
+            guard recent.indices.contains(indexPath.item) else { return nil }
+            app = recent[indexPath.item]
+        } else {
+            let index = indexPath.section - 3
+            guard shelves.indices.contains(index), shelves[index].apps.indices.contains(indexPath.item) else { return nil }
+            app = shelves[index].apps[indexPath.item]
+        }
+        return !app.isDeleted && app.managedObjectContext != nil ? app : nil
     }
 
 }
@@ -458,11 +470,13 @@ private extension FeaturedViewController
     
     func showAllApps(for source: Source)
     {
+        guard !source.isDeleted, source.managedObjectContext != nil else { return }
         self.performSegue(withIdentifier: "showBrowseViewController", sender: source)
     }
     
     func showSourceDetails(for source: Source)
     {
+        guard !source.isDeleted, source.managedObjectContext != nil else { return }
         self.performSegue(withIdentifier: "showSourceDetails", sender: source)
     }
 }
@@ -491,7 +505,7 @@ private extension FeaturedViewController
     func install(_ storeApp: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
         InstallAppDialog.present(storeApp: storeApp, from: self) { [weak self] in
-            guard let self else { return }
+            guard let self, !storeApp.isDeleted, storeApp.managedObjectContext != nil else { return }
             let previousProgress = AppManager.shared.installationProgress(for: storeApp)
             guard previousProgress == nil else {
                 previousProgress?.cancel()
@@ -751,7 +765,8 @@ extension FeaturedViewController
             performSegue(withIdentifier: "showBrowseViewController", sender: categories[indexPath.item])
         } else if let app = app(at: indexPath) {
             navigationController?.pushViewController(AppViewController.makeAppViewController(app: app), animated: true)
-        } else if shelves.indices.contains(indexPath.section - 3) {
+        } else if shelves.indices.contains(indexPath.section - 3), shelves[indexPath.section - 3].apps.isEmpty {
+            // Only the explicit empty-shelf cell is a shortcut to the source.
             showAllApps(for: shelves[indexPath.section - 3].source)
         }
     }

@@ -25,6 +25,14 @@ assert "if !catalogLoading" in appear and "hasLoadedCatalog" not in appear
 refresh = method(browse, "    func updateSources()")
 assert "guard case .failure" in refresh and "itemCount >" not in refresh
 
+cursor = browse.split("private struct BrowseCatalogPageCursor {", 1)[1].split("\n}", 1)[0]
+load_page = method(browse, "    func loadCatalogPage(")
+assert "if reset { self.dataSource.items = [] }" in load_page
+assert load_page.index("viewContext.existingObject") < load_page.index("self.pageCursor.commit(") < load_page.index("self.dataSource.items = apps")
+assert "pageCursor" not in load_page.split("} catch is CancellationError", 1)[1]
+featured = (root / "AltStore/Browse/FeaturedViewController.swift").read_text()
+assert featured.index("let resolvedShelves:") < featured.index("if resolvedShelves.isEmpty") < featured.index("self.shelves = resolvedShelves")
+
 fixture = r'''
 import Foundation
 
@@ -45,6 +53,17 @@ final class Source: NSObject {
 enum StoreCategory: String { case games, utilities, other }
 @MainActor final class Menu { // INSERT NORMALIZE
 }
+struct Cursor { // INSERT CURSOR
+}
+var cursor = Cursor()
+precondition(cursor.commit(requested: 0, rowCount: 48, hasNext: true))
+precondition(cursor.index == 0 && cursor.hasNext)
+precondition(!cursor.commit(requested: 1, rowCount: 0, hasNext: false))
+precondition(cursor.index == 0 && cursor.hasNext, "Disappeared page cannot change visible cursor")
+precondition(cursor.commit(requested: 1, rowCount: 1, hasNext: false))
+precondition(cursor.index == 1 && !cursor.hasNext)
+precondition(cursor.commit(requested: 0, rowCount: 0, hasNext: false))
+precondition(cursor.index == 0 && !cursor.hasNext)
 let count = 12_000
 let apps = (0..<count).map { StoreApp("id.\($0)") }
 let twin = StoreApp(apps[7].value)
@@ -71,7 +90,7 @@ precondition(keys.count == 3 && Set(keys) == Set(["games","utilities","other"]))
 precondition(Menu.normalizedCategoryKeys([], key: "c").isEmpty)
 print("PASS: actual source membership body, \(count) apps, \(reads) identifier reads; order, duplicate identities, stale inverse clearing, nil vs empty; actual category normalizer for missing/unknown/duplicate keys.")
 '''
-fixture = fixture.replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize)
+fixture = fixture.replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor)
 with tempfile.TemporaryDirectory() as directory:
     file = pathlib.Path(directory) / "main.swift"
     file.write_text(fixture)
