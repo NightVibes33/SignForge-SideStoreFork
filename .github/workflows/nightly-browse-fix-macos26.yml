@@ -1,4 +1,4 @@
-name: SideStore Nightly Browse Fix (macOS 26 fallback)
+name: SideStore Nightly Reliability Fix
 on:
   push:
     branches: ['temp/nightly-browse-fix-macos26']
@@ -26,12 +26,22 @@ jobs:
           submodules: recursive
           path: upstream
           persist-credentials: false
-      - name: Apply Browse performance changes
+      - name: Apply Astra audited reliability changes
         run: |
           set -euo pipefail
           test "$(git -C upstream rev-parse HEAD)" = "452e5f97796e8feae1725e7b15f4b1b0923c8a08"
           cp patch/nightly-browse-fix/BrowseViewController.swift upstream/AltStore/Browse/BrowseViewController.swift
           cp patch/nightly-browse-fix/AppCardCollectionViewCell.swift upstream/AltStore/Components/AppCardCollectionViewCell.swift
+          cp "patch/nightly-browse-fix/FeaturedViewController.swift" "upstream/AltStore/Browse/FeaturedViewController.swift"
+          cp "patch/nightly-browse-fix/AppManager.swift" "upstream/AltStore/Managing Apps/AppManager.swift"
+          cp "patch/nightly-browse-fix/BackupAndRestoreView.swift" "upstream/SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift"
+          cp "patch/nightly-browse-fix/Source.swift" "upstream/AltStore/Core/Model/Source.swift"
+          cp "patch/nightly-browse-fix/SourcesViewController.swift" "upstream/AltStore/Sources/SourcesViewController.swift"
+          cp "patch/nightly-browse-fix/StorageExplorerViewModel.swift" "upstream/SideStore/Views/Settings/TechyThings/StorageExplorer/StorageExplorerViewModel.swift"
+          cp "patch/nightly-browse-fix/ArrayDataSource.swift" "upstream/AltStore/Core/DataSources/ArrayDataSource.swift"
+          cp "patch/nightly-browse-fix/FetchedResultsDataSource.swift" "upstream/AltStore/Core/DataSources/FetchedResultsDataSource.swift"
+          cp "patch/nightly-browse-fix/CompositeDataSource.swift" "upstream/AltStore/Core/DataSources/CompositeDataSource.swift"
+          cp "patch/nightly-browse-fix/CellContentPrefetchingDataSource.swift" "upstream/AltStore/Core/DataSources/CellContentPrefetchingDataSource.swift"
           git -C upstream diff --check
           git -C upstream diff --stat
           grep -q 'fetchRequest.fetchLimit = self.pageSize + 1' upstream/AltStore/Browse/BrowseViewController.swift
@@ -39,12 +49,18 @@ jobs:
           ! grep -q 'FetchedResultsCollectionViewPrefetchingDataSource' upstream/AltStore/Browse/BrowseViewController.swift
           grep -q 'usesBrowseSelfSizing = true' upstream/AltStore/Browse/BrowseViewController.swift
           ! grep -q 'sizeForItemAt indexPath' upstream/AltStore/Browse/BrowseViewController.swift
+          ! grep -q 'FetchedResultsCollectionViewPrefetchingDataSource' upstream/AltStore/Browse/FeaturedViewController.swift
+          grep -q 'q.fetchLimit = pageSize + 1' upstream/AltStore/Browse/FeaturedViewController.swift
       - name: Toolchain
         run: |
           xcodebuild -version
           brew install ldid xcbeautify
       - name: Synthetic 120-source catalog regression
         run: swift patch/nightly-browse-fix/CatalogPagingRegression.swift
+      - name: Source refresh, source export and storage regressions
+        run: python3 patch/nightly-browse-fix/ReliabilityRegression.py
+      - name: Artwork request ownership regression
+        run: bash patch/nightly-browse-fix/test-prefetch-requests.sh
       - name: Build unsigned SideStore Nightly IPA
         working-directory: upstream
         run: |
@@ -70,7 +86,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: SideStore-Nightly-Browse-Fix-macOS26
+          name: SideStore-Nightly-Reliability-Fix
           path: upstream/SideStore.ipa
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

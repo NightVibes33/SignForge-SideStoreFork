@@ -24,7 +24,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     
     var searchPredicate: NSPredicate? {
         didSet {
-            self.updateDataSource()
+            // The Featured landing screen owns the global search controller.
+            self.loadCatalogPage(reset: true, debounce: true)
         }
     }
     
@@ -99,6 +100,7 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
         #endif
 
         self.collectionView.register(AppCardCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
+        self.collectionView.register(BrowseCatalogPageFooter.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "BrowseCatalogPageFooter")
         
         self.collectionView.dataSource = self.dataSource
         // Visible cells load their icons; never prefetch an unbounded catalog.
@@ -289,6 +291,7 @@ private extension BrowseViewController
     func makeDataSource() -> ArrayCollectionViewDataSource<StoreApp>
     {
         let dataSource = ArrayCollectionViewDataSource<StoreApp>(items: [])
+        dataSource.proxy = self
         dataSource.placeholderView = self.placeholderView
         dataSource.cellConfigurationHandler = { [weak self] (cell, app, indexPath) in
             guard let self, let cell = cell as? AppCardCollectionViewCell else { return }
@@ -390,9 +393,22 @@ private extension BrowseViewController
     {
         previousPageButton?.isEnabled = !catalogLoading && pageIndex > 0
         nextPageButton?.isEnabled = !catalogLoading && hasNextPage
+        if isViewLoaded {
+            for case let footer as BrowseCatalogPageFooter in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
+                configureFooter(footer)
+            }
+        }
         #if !os(tvOS)
         navigationItem.prompt = catalogLoading ? "Loading page \(pageIndex + 1)…" : "Page \(pageIndex + 1)"
         #endif
+    }
+
+    func configureFooter(_ footer: BrowseCatalogPageFooter) {
+        footer.pageLabel.text = "Page \(pageIndex + 1)"
+        footer.previousButton.isEnabled = !catalogLoading && pageIndex > 0
+        footer.nextButton.isEnabled = !catalogLoading && hasNextPage
+        footer.onPrevious = { [weak self] in self?.previousCatalogPage() }
+        footer.onNext = { [weak self] in self?.nextCatalogPage() }
     }
 
     @objc func previousCatalogPage()
@@ -713,6 +729,17 @@ private extension BrowseViewController
 
 extension BrowseViewController: UICollectionViewDelegateFlowLayout
 {
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, referenceSizeForFooterInSection section: Int) -> CGSize {
+        guard !dataSource.items.isEmpty, pageIndex > 0 || hasNextPage else { return .zero }
+        return CGSize(width: collectionView.bounds.width, height: 70)
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
+        let footer = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "BrowseCatalogPageFooter", for: indexPath) as! BrowseCatalogPageFooter
+        configureFooter(footer)
+        return footer
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
         let app = self.dataSource.item(at: indexPath)
@@ -749,3 +776,37 @@ extension BrowseViewController: UIViewControllerPreviewingDelegate
     }
 }
 
+
+private final class BrowseCatalogPageFooter: UICollectionReusableView {
+    let previousButton = UIButton(type: .system)
+    let nextButton = UIButton(type: .system)
+    let pageLabel = UILabel()
+    var onPrevious: (() -> Void)?
+    var onNext: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        previousButton.setTitle(NSLocalizedString("Previous", comment: ""), for: .normal)
+        nextButton.setTitle(NSLocalizedString("Next", comment: ""), for: .normal)
+        previousButton.addTarget(self, action: #selector(goPrevious), for: .primaryActionTriggered)
+        nextButton.addTarget(self, action: #selector(goNext), for: .primaryActionTriggered)
+        pageLabel.textAlignment = .center
+        pageLabel.font = .preferredFont(forTextStyle: .subheadline)
+        pageLabel.adjustsFontForContentSizeCategory = true
+        let stack = UIStackView(arrangedSubviews: [previousButton, pageLabel, nextButton])
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func goPrevious() { onPrevious?() }
+    @objc private func goNext() { onNext?() }
+}
