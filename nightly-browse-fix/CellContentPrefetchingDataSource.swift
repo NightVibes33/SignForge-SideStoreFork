@@ -31,7 +31,8 @@ final class CellPrefetchRequests<Key: Hashable> {
         active.removeValue(forKey: key)?.1.cancel()
     }
 
-    func start(_ key: Key, work: @escaping @MainActor (UUID) async -> Void) {
+    @discardableResult
+    func start(_ key: Key, work: @escaping @MainActor (UUID) async -> Void) -> Task<Void, Never> {
         cancel(key)
         let id = UUID()
         let task = Task { @MainActor [weak self] in
@@ -42,6 +43,7 @@ final class CellPrefetchRequests<Key: Hashable> {
             }
         }
         active[key] = (id, task)
+        return task
     }
 
     deinit { for (_, task) in active.values { task.cancel() } }

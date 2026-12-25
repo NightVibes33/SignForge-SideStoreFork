@@ -29,14 +29,14 @@ import Foundation
         let started = Signal(), allowOld = Signal(), oldDone = Signal()
         let replaced = Signal(), allowNew = Signal(), newDone = Signal()
         var newID: UUID?
-        visible.start(1) { id in
+        let oldTask = visible.start(1) { id in
             started.fire()
             await allowOld.wait() // intentionally ignores cancellation
             precondition(Task.isCancelled && !visible.owns(id, for: 1))
             oldDone.fire()
         }
         await started.wait()
-        visible.start(1) { id in
+        let newTask = visible.start(1) { id in
             newID = id
             replaced.fire()
             await allowNew.wait()
@@ -48,9 +48,11 @@ import Foundation
         speculative.cancel(1)
         allowOld.fire()
         await oldDone.wait()
+        await oldTask.value
         precondition(visible.owns(newID!, for: 1))
         allowNew.fire()
         await newDone.wait()
+        await newTask.value
         precondition(!visible.contains(1))
         let original = NSObject(), replacement = NSObject()
         precondition(cellPrefetchItemsMatch(original, original))
