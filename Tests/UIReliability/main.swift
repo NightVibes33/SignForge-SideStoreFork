@@ -138,3 +138,81 @@ check(try realIcon.get() == 5, "present icon lost")
 let failedIcon: Result<Int?, Error> = await visiblePrefetchResult { throw CocoaError(.fileReadUnknown) }
 switch failedIcon { case .failure: break; default: fatalError("icon failure swallowed") }
 print("shared prefetch: absent content, present content, error and ownership guard integration passed")
+
+let backupRoot = parent.appendingPathComponent("backup-transaction", isDirectory: true)
+try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
+let latest = backupRoot.appendingPathComponent("current")
+let older = backupRoot.appendingPathComponent("older")
+try write("existing-current", dir: latest)
+try write("existing-older", dir: older)
+func originalBackupsRemain() throws {
+    check(try read(latest) == "existing-current", "failed import modified the current backup")
+    check(try read(older) == "existing-older", "failed import modified the previous backup")
+    check(try fm.contentsOfDirectory(atPath: backupRoot.path).allSatisfy { !$0.hasPrefix(".import-backup-") }, "temporary staging leak")
+}
+// Partial output followed by error from decoding, reading, or a full destination.
+for testError in [CocoaError(.fileReadCorruptFile), CocoaError(.fileWriteOutOfSpace)] {
+    do {
+        try BackupImportTransaction.replace(current: latest, previous: older) { candidate in
+            try write("partial", dir: candidate)
+            throw testError
+        }
+        fatalError("failed writer published partial data")
+    } catch { try originalBackupsRemain() }
+}
+var swaps = 0
+do {
+    try BackupImportTransaction.replace(current: latest, previous: older, exchange: { a, b in
+        swaps += 1
+        if swaps == 2 { throw CocoaError(.fileWriteUnknown) }
+        try BackupImportTransaction.exchange(a, b)
+    }) { candidate in try write("replacement", dir: candidate) }
+    fatalError("rotation failure succeeded")
+} catch { try originalBackupsRemain() }
+check(swaps == 3, "rotation rollback not exercised")
+swaps = 0
+do {
+    try BackupImportTransaction.replace(current: latest, previous: older, exchange: { a, b in
+        swaps += 1
+        if swaps >= 2 { throw CocoaError(.fileWriteUnknown) }
+        try BackupImportTransaction.exchange(a, b)
+    }) { candidate in try write("uncommitted replacement", dir: candidate) }
+    fatalError("unrecoverable rotation failure must report recovery")
+} catch let recovery as BackupImportTransaction.RecoveryNeeded {
+    check(try read(recovery.preservedDirectory.appendingPathComponent("snapshot")) == "existing-current", "failed rollback erased original")
+    check(try read(older) == "existing-older", "failed rollback erased previous")
+    // Fixture-only cleanup/recovery, independent of the shipping rollback.
+    try BackupImportTransaction.exchange(latest, recovery.preservedDirectory.appendingPathComponent("snapshot"))
+    try fm.removeItem(at: recovery.preservedDirectory)
+}
+try originalBackupsRemain()
+try BackupImportTransaction.replace(current: latest, previous: older) { candidate in
+    try write("new-current", dir: candidate)
+}
+check(try read(latest) == "new-current", "new backup not published")
+check(try read(older) == "existing-current", "old current not preserved as previous")
+let brandNew = backupRoot.appendingPathComponent("new")
+try BackupImportTransaction.replace(current: brandNew, previous: older) { candidate in
+    try write("first", dir: candidate)
+}
+check(try read(brandNew) == "first" && read(older) == "existing-current", "first import discarded older data")
+var gate = BackupActionGate()
+check(gate.begin("app.one"), "first backup operation")
+check(!gate.begin("app.one"), "overlapping operation for same app")
+check(gate.begin("app.two") && gate.isBusy("app.one"), "operations for distinct apps")
+gate.finish("app.one")
+check(gate.begin("app.one"), "gate did not release")
+let archive1 = try BackupExportStaging.prepare(name: "Same/name", parent: parent) { try Data("one".utf8).write(to: $0) }
+let archive2 = try BackupExportStaging.prepare(name: "Same/name", parent: parent) { try Data("two".utf8).write(to: $0) }
+check(archive1 != archive2 && archive1.lastPathComponent == archive2.lastPathComponent, "export collisions")
+check(try Data(contentsOf: archive1) == Data("one".utf8), "second export replaced first")
+let directoryCount = try fm.contentsOfDirectory(atPath: parent.path).count
+do {
+    _ = try BackupExportStaging.prepare(name: "failure", parent: parent) { url in
+        try Data("partial".utf8).write(to: url)
+        throw CocoaError(.fileWriteOutOfSpace)
+    }
+    fatalError("export failure returned success")
+} catch {}
+check(try fm.contentsOfDirectory(atPath: parent.path).count == directoryCount, "failed export leaked staged archive")
+print("backup import/export: partial writes, simulated storage/rotation failures, rollback retention, duplicate exports, and gate ownership passed")

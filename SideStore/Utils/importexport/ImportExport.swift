@@ -12,6 +12,70 @@ import SideSign
 import CryptoKit
 import CommonCrypto
 import UniformTypeIdentifiers
+import Darwin
+#if !os(tvOS)
+import ObjectiveC
+#endif
+
+// MARK: - Backup import transaction (Foundation and Darwin only)
+enum BackupImportTransaction {
+    // An injected exchange supports failure-path tests; production uses the
+    // same-volume atomic directory exchange, never deleting an original first.
+    static func exchange(_ lhs: URL, _ rhs: URL) throws {
+        let code: Int32 = lhs.withUnsafeFileSystemRepresentation { from in
+            rhs.withUnsafeFileSystemRepresentation { to in
+                guard let from = from, let to = to else { return EINVAL }
+                return Darwin.renamex_np(from, to, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+            }
+        }
+        guard code == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+    }
+
+    struct RecoveryNeeded: LocalizedError {
+        let preservedDirectory: URL
+        var errorDescription: String? {
+            "The imported backup could not be published or rolled back. The original snapshot has been preserved in \(preservedDirectory.lastPathComponent)."
+        }
+    }
+
+    static func replace(current: URL, previous: URL, manager: FileManager = .default,
+                        exchange swap: (URL, URL) throws -> Void = BackupImportTransaction.exchange,
+                        write: (URL) throws -> Void) throws {
+        let parent = current.deletingLastPathComponent()
+        try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staging = parent.appendingPathComponent(".import-backup-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        var retainForRecovery = false
+        defer { if !retainForRecovery { try? manager.removeItem(at: staging) } }
+
+        let candidate = staging.appendingPathComponent("snapshot", isDirectory: true)
+        try manager.createDirectory(at: candidate, withIntermediateDirectories: false)
+        // The entire copy/extraction must succeed before either snapshot changes.
+        try write(candidate)
+        guard manager.fileExists(atPath: current.path) else {
+            try manager.moveItem(at: candidate, to: current)
+            return  // Preserve an existing N−1 when there is no current backup.
+        }
+
+        try swap(candidate, current)  // candidate now contains the old current.
+        do {
+            if manager.fileExists(atPath: previous.path) {
+                try swap(candidate, previous)  // Only now retire N−1.
+            } else {
+                try manager.moveItem(at: candidate, to: previous)
+            }
+        } catch {
+            let rotationError = error
+            do { try swap(candidate, current) }
+            catch {
+                retainForRecovery = true
+                throw RecoveryNeeded(preservedDirectory: staging)
+            }
+            throw rotationError
+        }
+    }
+}
+// MARK: - End backup import transaction
 
 enum BackupEncryptionError: Error, LocalizedError {
     case invalidPassword
@@ -34,6 +98,7 @@ enum BackupEncryptionError: Error, LocalizedError {
 }
 
 class ImportExport {
+    private static let backupImportQueue = DispatchQueue(label: "io.sidestore.backup-import", qos: .userInitiated)
     
     #if !os(tvOS)
     public static var documentPickerHandler: DocumentPickerHandler?
@@ -142,22 +207,6 @@ class ImportExport {
         return backupBakURL
     }
     
-    /// Renames the existing backup contents at `backupURL` to `<foldername>.bak`.
-    private static func renameBackupContents(at backupURL: URL) throws {
-        
-        // rename backup to backup.bak dir only if backup dir exists
-        guard FileManager.default.fileExists(atPath: backupURL.path) else { return }
-        
-        let backupBakURL = getPreviousBackupURL(backupURL)
-        
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: backupBakURL.path) {
-            try fileManager.removeItem(at: backupBakURL) // Remove any existing .bak directory
-        }
-        
-        try fileManager.moveItem(at: backupURL, to: backupBakURL)
-    }
-    
     /// Handles importing new backup data into the designated backup directory.
     private static func importBackupContents(from documentPickerURL: URL, to backupURL: URL) throws {
         let fileManager = FileManager.default
@@ -219,18 +268,21 @@ class ImportExport {
                 )
             }
             
-            do {
-                // Rename existing backup contents to `<foldername>.bak`.
-                try Self.renameBackupContents(at: backupURL)
-                
-                // Import the contents of the selected folder into the backup directory.
-                try Self.importBackupContents(from: selectedURL, to: backupURL)
-                
-                debugLog("Backup imported successfully to: \(backupURL.path)")
-                return completionHandler(.success(()))
-            } catch {
-                debugLog("Backup Error: \(error)")
-                return completionHandler(.failure( OperationError.invalidParameters(error.localizedDescription)))
+            let accessed = selectedURL.startAccessingSecurityScopedResource()
+            Self.backupImportQueue.async {
+                defer { if accessed { selectedURL.stopAccessingSecurityScopedResource() } }
+                let result: Result<Void, Error>
+                do {
+                    try BackupImportTransaction.replace(current: backupURL, previous: Self.getPreviousBackupURL(backupURL)) { candidate in
+                        try Self.importBackupContents(from: selectedURL, to: candidate)
+                    }
+                    debugLog("Backup imported successfully to: \(backupURL.path)")
+                    result = .success(())
+                } catch {
+                    debugLog("Backup Error: \(error)")
+                    result = .failure(OperationError.invalidParameters(error.localizedDescription))
+                }
+                DispatchQueue.main.async { completionHandler(result) }
             }
         }
 
@@ -240,11 +292,8 @@ class ImportExport {
         documentPicker.allowsMultipleSelection = false
                 
         // Create a handler and set it as the delegate
-        Self.documentPickerHandler = DocumentPickerHandler { selectedURL in
-            handleSelectedURL(selectedURL)
-        }
-        
-        documentPicker.delegate = Self.documentPickerHandler
+        let handler = DocumentPickerHandler(completion: handleSelectedURL)
+        handler.attach(to: documentPicker)
         // Present the picker
         presentingViewController.present(documentPicker, animated: true, completion: nil)
         #else
@@ -302,18 +351,30 @@ private struct AssociatedKeys {
 
 
 class DocumentPickerHandler: NSObject, UIDocumentPickerDelegate {
-    private let completion: (URL?) -> Void
+    private var completion: ((URL?) -> Void)?
 
     init(completion: @escaping (URL?) -> Void) {
         self.completion = completion
     }
 
+    func attach(to controller: UIDocumentPickerViewController) {
+        objc_setAssociatedObject(controller, &AssociatedKeys.documentPickerHandler, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        controller.delegate = self
+    }
+
+    private func finish(on controller: UIDocumentPickerViewController, url: URL?) {
+        let callback = completion
+        completion = nil
+        callback?(url)
+        objc_setAssociatedObject(controller, &AssociatedKeys.documentPickerHandler, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        completion(urls.first)
+        finish(on: controller, url: urls.first)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        completion(nil)
+        finish(on: controller, url: nil)
     }
 }
 #endif
