@@ -1,0 +1,31 @@
+name: Verify nightly IPA structural checks
+on:
+  push:
+    branches: [audit/v6-testing-review]
+    paths:
+      - 'scripts/ci/*nightly_payload.py'
+      - '.github/workflows/audit-v6-ipa-structure.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/test_nightly_payload.py
+      # One-time baseline check for this audit: do not copy the pinned download to
+      # future build workflows; verify *their freshly built* SideStore.ipa instead.
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17872323610'
+          run-id: '51846317891'
+          github-token: ${{ github.token }}
+          path: prior
+          merge-multiple: true
+      - name: Check V5's originally delivered IPA, without installing it
+        run: python3 scripts/ci/check_nightly_payload.py prior/SideStore.ipa --commit 33dab659eeba23b3900c6433673497b637df3d44 --run-number 1

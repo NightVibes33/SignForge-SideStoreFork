@@ -16,3 +16,20 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/tests/ordered-maps/run.py
+  portable:
+    # This Linux probe can surface a nonterminating deleted key even when the
+    # Xcode runner is waiting. Native XCTest/ARC coverage remains in the macOS job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bounded deletion and balance on the shipping source
+        shell: bash
+        run: |
+          set -euo pipefail
+          { cat SideStore/Utils/datastructures/TreeMap.swift; echo; cat scripts/tests/ordered-maps/TreeChecks.swift; } > "$RUNNER_TEMP/main.swift"
+          swiftc -swift-version 5 "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/tree-check"
+          timeout 10s "$RUNNER_TEMP/tree-check" root-delete
+          timeout 90s "$RUNNER_TEMP/tree-check" differential
