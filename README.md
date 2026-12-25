@@ -1,5 +1,9 @@
 # SideStore
 
+**Community fork by NightVibes33.** This branch follows official [SideStore](https://github.com/SideStore/SideStore) and includes the tested Browse reliability fixes. It is not an official SideStore distribution.
+
+[Download the Browse Fix nightly](https://github.com/NightVibes33/SignForge-SideStoreFork/releases/tag/nightly-20261225-browse-fix) · [Changes and verification](nightly-browse-fix/README.md)
+
 > SideStore is an *untethered, community driven* alternative app store for non-jailbroken iOS devices 
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)

@@ -6,11 +6,10 @@
 //  Copyright © 2020 Riley Testut. All rights reserved.
 //
 
-import UIKit
+#if !os(tvOS)
+@preconcurrency import UIKit
 import Foundation
-import AltStoreCore
 
-@available(iOS 14, *)
 final class IntentHandler: NSObject, RefreshAllIntentHandling
 {
     private let queue = DispatchQueue(label: "io.sidestore.IntentHandler")
@@ -41,7 +40,7 @@ final class IntentHandler: NSObject, RefreshAllIntentHandling
         // 10 seconds or longer results in timeout regardless.
         self.queue.asyncAfter(deadline: .now() + 8.0) {
             Task {
-                if await minimuxerStatus == .ready {
+                if await isMinimuxerReady().isSuccess {
                     self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
                 } else {
                     self.finish(intent, response: RefreshAllIntentResponse(code: .failure, userActivity: nil))
@@ -49,24 +48,17 @@ final class IntentHandler: NSObject, RefreshAllIntentHandling
             }
         }
         
-        if !DatabaseManager.shared.isStarted
-        {
-            DatabaseManager.shared.start() { (error) in
-                if let error = error
-                {
-                    self.finish(intent, response: RefreshAllIntentResponse.failure(localizedDescription: error.localizedDescription))
-                }
-                else
-                {
-                    self.finish(intent, response: RefreshAllIntentResponse(code: .ready, userActivity: nil))
-                    self.refreshApps(intent: intent)
-                }
+        Task<Void, Never>.detached(priority: .userInitiated) {
+            do
+            {
+                try await DatabaseManager.shared.start()
+                self.finish(intent, response: RefreshAllIntentResponse(code: .ready, userActivity: nil))
+                self.refreshApps(intent: intent)
             }
-        }
-        else
-        {
-            self.finish(intent, response: RefreshAllIntentResponse(code: .ready, userActivity: nil))
-            self.refreshApps(intent: intent)
+            catch
+            {
+                self.finish(intent, response: RefreshAllIntentResponse.failure(localizedDescription: error.localizedDescription))
+            }
         }
     }
     
@@ -92,7 +84,7 @@ final class IntentHandler: NSObject, RefreshAllIntentHandling
                     // so we'll now present a normal notification when finished.
                     operation.presentsFinishedNotification = true
                     Task {
-                        if await minimuxerStatus == .ready {
+                        if await isMinimuxerReady().isSuccess {
                             self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
                         } else {
                             self.finish(intent, response: RefreshAllIntentResponse(code: .failure, userActivity: nil))
@@ -129,37 +121,38 @@ private extension IntentHandler
     
     func refreshApps(intent: RefreshAllIntent)
     {
-        DatabaseManager.shared.persistentContainer.performBackgroundTask { (context) in
-            let installedApps = InstalledApp.fetchAppsForRefreshingAll(in: context)
-            let operation = AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: false) { (result) in
-                do
+        
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        let installedApps = InstalledApp.fetchAppsForRefreshingAll(in: context)
+        let operation = try? AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: false) { (result) in
+            do
+            {
+                let results = try result.get()
+                
+                for (_, result) in results
                 {
-                    let results = try result.get()
-                    
-                    for (_, result) in results
-                    {
-                        guard case let .failure(error) = result else { continue }
-                        throw error
-                    }
-                    
-                    self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
-                    UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
-                }
-                catch ~RefreshErrorCode.noInstalledApps
-                {
-                    self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
-                    UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
-                }
-                catch let error as NSError
-                {
-                    debugLog("Failed to refresh apps in background. \(error)")
-                    self.finish(intent, response: RefreshAllIntentResponse.failure(localizedDescription: error.localizedFailureReason ?? error.localizedDescription))
+                    guard case let .failure(error) = result else { continue }
+                    throw error
                 }
                 
-                self.operations[intent] = nil
+                self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
+                UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
+            }
+            catch OperationError.noInstalledApps
+            {
+                self.finish(intent, response: RefreshAllIntentResponse(code: .success, userActivity: nil))
+                UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
+            }
+            catch let error as NSError
+            {
+                debugLog("Failed to refresh apps in background. \(error)")
+                self.finish(intent, response: RefreshAllIntentResponse.failure(localizedDescription: error.localizedFailureReason ?? error.localizedDescription))
             }
             
-            self.operations[intent] = operation
+            self.operations[intent] = nil
         }
+        
+        self.operations[intent] = operation
     }
 }
+#endif

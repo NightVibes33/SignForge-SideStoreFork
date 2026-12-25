@@ -6,14 +6,19 @@
 //  Copyright © 2020 Riley Testut. All rights reserved.
 //
 
-import UIKit
+@preconcurrency import UIKit
 import CoreData
-@preconcurrency import AltStoreCore
 import SwiftUI
-import AltSign
+import SideSign
+
+extension AppIDsViewController {
+    static let didDismissNotification = Notification.Name("AppIDsViewControllerDidDismissNotification")
+}
 
 final class AppIDsViewController: UICollectionViewController
 {
+    var activeTeam: ALTTeam?
+    
     private lazy var dataSource = self.makeDataSource()
     
     private var didInitialFetch = false
@@ -22,12 +27,17 @@ final class AppIDsViewController: UICollectionViewController
             self.update()
         }
     }
-    private var isEditingMode = false
     private var doneBarButtonItem: UIBarButtonItem?
     
     private weak var footerView: TextCollectionReusableView?
     
     @IBOutlet var activityIndicatorBarButtonItem: UIBarButtonItem!
+
+    override func viewWillDisappear(_ animated: Bool)
+    {
+        super.viewWillDisappear(animated)
+        NotificationCenter.default.post(name: AppIDsViewController.didDismissNotification, object: self)
+    }
     
     override func viewDidLoad()
     {
@@ -47,40 +57,18 @@ final class AppIDsViewController: UICollectionViewController
     {
         super.viewWillAppear(animated)
         
+        self.updateActiveTeam()
+        
         if !self.didInitialFetch
         {
-            Task { @MainActor in
-                if UserDefaults.standard.isMinimuxerStatusCheckEnabled, await minimuxerStatus.operationError != nil
-                {
-                    // Silently skip initial network fetch
-                    self.didInitialFetch = true
-                    self.isLoading = false
-                    self.update()
-                }
-                else
-                {
-                    self.fetchAppIDs()
-                }
-            }
-        }
-    }
-
-    var isMinimuxerReady: Bool {
-        get async {
-            if UserDefaults.standard.isMinimuxerStatusCheckEnabled {
-                if let error = await minimuxerStatus.operationError {
-                    ToastView(error: error).show(in: self)
-                    return false
-                }
-            }
-            return true
+            self.fetchAppIDs()
         }
     }
 }
 
 private extension AppIDsViewController
 {
-    func makeDataSource() -> RSTFetchedResultsCollectionViewDataSource<AppID>
+    func makeDataSource() -> FetchedResultsCollectionViewDataSource<AppID>
     {
         let fetchRequest = AppID.fetchRequest() as NSFetchRequest<AppID>
         fetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \AppID.name, ascending: true),
@@ -88,16 +76,16 @@ private extension AppIDsViewController
                                         NSSortDescriptor(keyPath: \AppID.expirationDate, ascending: true)]
         fetchRequest.returnsObjectsAsFaults = false
         
-        if let team = DatabaseManager.shared.activeTeam()
+        if let team = self.activeTeam
         {
-            fetchRequest.predicate = NSPredicate(format: "%K == %@", #keyPath(AppID.team), team)
+            fetchRequest.predicate = NSPredicate(format: "%K == %@", #keyPath(AppID.team.identifier), team.identifier)
         }
         else
         {
             fetchRequest.predicate = NSPredicate(value: false)
         }
         
-        let dataSource = RSTFetchedResultsCollectionViewDataSource<AppID>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
+        let dataSource = FetchedResultsCollectionViewDataSource<AppID>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.proxy = self
         dataSource.cellConfigurationHandler = { [weak self] (cell, appID, indexPath) in
             guard let self = self else { return }
@@ -107,6 +95,7 @@ private extension AppIDsViewController
             cell.tintColor = tintColor
             
             cell.contentView.preservesSuperviewLayoutMargins = false
+            cell.contentView.insetsLayoutMarginsFromSafeArea = false
             cell.contentView.layoutMargins = UIEdgeInsets(top: 0, left: self.view.layoutMargins.left, bottom: 0, right: self.view.layoutMargins.right)
                         
             cell.bannerView.iconImageView.isHidden = true
@@ -163,9 +152,6 @@ private extension AppIDsViewController
             cell.bannerView.accessibilityAttributedLabel = attributedAccessibilityLabel
             
             cell.layoutIfNeeded()
-            
-            let isSelected = self.collectionView.indexPathsForSelectedItems?.contains(indexPath) ?? false
-            cell.setEditing(self.isEditingMode, isSelected: isSelected)
         }
         
         return dataSource
@@ -173,14 +159,7 @@ private extension AppIDsViewController
     
     @objc func fetchAppIDs()
     {
-        Task { @MainActor in
-            guard await isMinimuxerReady else
-            {
-                self.collectionView.refreshControl?.endRefreshing()
-                return
-            }
-            self.fetchAppIDsFromServer(completion: nil)
-        }
+        self.fetchAppIDsFromServer(completion: nil)
     }
     
     func fetchAppIDsFromServer(completion: (() -> Void)?)
@@ -188,12 +167,11 @@ private extension AppIDsViewController
         guard !self.isLoading else { return }
         self.isLoading = true
         
-        AppManager.shared.fetchAppIDs { [weak self] (result) in
+        AppManager.shared.syncAppIDs { [weak self] (result) in
             guard let self = self else { return }
             do
             {
-                let (_, context) = try result.get()
-                try context.save()
+                try result.get()
             }
             catch
             {
@@ -217,50 +195,22 @@ private extension AppIDsViewController
         
         if !isInitialLoading
         {
+            #if !os(tvOS)
             self.collectionView.refreshControl?.endRefreshing()
+            #endif
             self.activityIndicatorBarButtonItem.isIndicatingActivity = false
             
-            if let activeTeam = DatabaseManager.shared.activeTeam(), activeTeam.type != .free
-            {
-                if self.isEditingMode
-                {
-                    let selectedCount = self.collectionView.indexPathsForSelectedItems?.count ?? 0
-                    let title = selectedCount > 0 ? NSLocalizedString("Delete", comment: "") : NSLocalizedString("Cancel", comment: "")
-                    let style: UIBarButtonItem.Style = selectedCount > 0 ? .done : .plain
-                    self.navigationItem.leftBarButtonItem = UIBarButtonItem(title: title, style: style, target: self, action: #selector(self.editButtonTapped))
-                }
-                else
-                {
-                    self.navigationItem.leftBarButtonItem = UIBarButtonItem(title: NSLocalizedString("Edit", comment: ""), style: .plain, target: self, action: #selector(self.editButtonTapped))
-                }
-            }
-            else
-            {
-                self.navigationItem.leftBarButtonItem = nil
-            }
+            self.navigationItem.leftBarButtonItem = nil
+            self.navigationItem.rightBarButtonItem = self.doneBarButtonItem
             
-            if self.isEditingMode
+            #if !os(tvOS)
+            if self.collectionView.refreshControl == nil
             {
-                self.navigationItem.rightBarButtonItem = nil
+                let refreshControl = UIRefreshControl()
+                refreshControl.addTarget(self, action: #selector(AppIDsViewController.fetchAppIDs), for: .primaryActionTriggered)
+                self.collectionView.refreshControl = refreshControl
             }
-            else
-            {
-                self.navigationItem.rightBarButtonItem = self.doneBarButtonItem
-            }
-            
-            if self.isEditingMode
-            {
-                self.collectionView.refreshControl = nil
-            }
-            else
-            {
-                if self.collectionView.refreshControl == nil
-                {
-                    let refreshControl = UIRefreshControl()
-                    refreshControl.addTarget(self, action: #selector(AppIDsViewController.fetchAppIDs), for: .primaryActionTriggered)
-                    self.collectionView.refreshControl = refreshControl
-                }
-            }
+            #endif
         }
         else
         {
@@ -279,6 +229,29 @@ private extension AppIDsViewController
     func refreshFooter()
     {
         self.footerView?.textLabel.text = self.footerText()
+    }
+    
+    func updateActiveTeam()
+    {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let team = try? await AuthManager.shared.getAuthenticatedTeam()
+            if self.activeTeam != team
+            {
+                self.activeTeam = team
+                if let team = self.activeTeam
+                {
+                    self.dataSource.fetchedResultsController.fetchRequest.predicate = NSPredicate(format: "%K == %@", #keyPath(AppID.team.identifier), team.identifier)
+                }
+                else
+                {
+                    self.dataSource.fetchedResultsController.fetchRequest.predicate = NSPredicate(value: false)
+                }
+                try? self.dataSource.fetchedResultsController.performFetch()
+                self.collectionView.reloadData()
+                self.refreshFooter()
+            }
+        }
     }
 }
 
@@ -302,7 +275,14 @@ extension AppIDsViewController: UICollectionViewDelegateFlowLayout
         
         // NOTE: double dequeue of cell has been discontinued
         // TODO: Using harcoded value until this is fixed
-        return CGSize(width: collectionView.bounds.width, height: 200)
+        if let activeTeam = self.activeTeam, activeTeam.type == .free
+        {
+            return CGSize(width: collectionView.bounds.width, height: 220)
+        }
+        else
+        {
+            return CGSize(width: collectionView.bounds.width, height: 160)
+        }
     }
     
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, referenceSizeForFooterInSection section: Int) -> CGSize
@@ -316,10 +296,11 @@ extension AppIDsViewController: UICollectionViewDelegateFlowLayout
         {
         case UICollectionView.elementKindSectionHeader:
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "Header", for: indexPath) as! TextCollectionReusableView
+            headerView.insetsLayoutMarginsFromSafeArea = false
             headerView.layoutMargins.left = self.view.layoutMargins.left
             headerView.layoutMargins.right = self.view.layoutMargins.right
             
-            if let activeTeam = DatabaseManager.shared.activeTeam(), activeTeam.type == .free
+            if let activeTeam = self.activeTeam, activeTeam.type == .free
             {
                 let text = NSLocalizedString("""
                 Each app and app extension installed with SideStore must register an App ID with Apple. Apple limits non-developer Apple IDs to 10 App IDs at a time.
@@ -352,287 +333,6 @@ extension AppIDsViewController: UICollectionViewDelegateFlowLayout
     }
 }
 
-// MARK: - Editing & Deletion
-private extension AppIDsViewController
-{
-    func enterEditMode()
-    {
-        self.isEditingMode = true
-        self.collectionView.allowsMultipleSelection = true
-        self.navigationController?.isModalInPresentation = true
-        
-        for cell in self.collectionView.visibleCells {
-            if let cell = cell as? AppBannerCollectionViewCell, let indexPath = self.collectionView.indexPath(for: cell) {
-                let isSelected = self.collectionView.indexPathsForSelectedItems?.contains(indexPath) ?? false
-                cell.setEditing(true, isSelected: isSelected, animated: true)
-            }
-        }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            self.collectionView.reloadData()
-        }
-        
-        self.update()
-    }
-    
-    func exitEditMode()
-    {
-        self.isEditingMode = false
-        self.collectionView.allowsMultipleSelection = false
-        if let selectedItems = self.collectionView.indexPathsForSelectedItems {
-            for indexPath in selectedItems {
-                self.collectionView.deselectItem(at: indexPath, animated: false)
-            }
-        }
-        self.navigationController?.isModalInPresentation = false
-        
-        for cell in self.collectionView.visibleCells {
-            if let cell = cell as? AppBannerCollectionViewCell {
-                cell.setEditing(false, isSelected: false, animated: true)
-            }
-        }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            self.collectionView.reloadData()
-        }
-        
-        self.update()
-    }
-    
-    func updateLeftBarButtonItem()
-    {
-        let selectedCount = self.collectionView.indexPathsForSelectedItems?.count ?? 0
-        let title = selectedCount > 0 ? NSLocalizedString("Delete", comment: "") : NSLocalizedString("Cancel", comment: "")
-        let style: UIBarButtonItem.Style = selectedCount > 0 ? .done : .plain
-        self.navigationItem.leftBarButtonItem?.title = title
-        self.navigationItem.leftBarButtonItem?.style = style
-    }
-    
-    @objc func editButtonTapped()
-    {
-        Task { @MainActor in
-            if self.isEditingMode
-            {
-                let selectedCount = self.collectionView.indexPathsForSelectedItems?.count ?? 0
-                if selectedCount > 0
-                {
-                    guard await isMinimuxerReady else { return }
-                    
-                    let alert = UIAlertController(
-                        title: NSLocalizedString("Delete App IDs", comment: ""),
-                        message: String(format: NSLocalizedString("Are you sure you want to proceed to delete %d appIds?", comment: ""), selectedCount),
-                        preferredStyle: .alert
-                    )
-                    alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
-                    alert.addAction(UIAlertAction(title: NSLocalizedString("Delete", comment: ""), style: .destructive) { [weak self] _ in
-                        self?.deleteSelectedAppIDs()
-                    })
-                    self.present(alert, animated: true)
-                }
-                else
-                {
-                    self.exitEditMode()
-                }
-            }
-            else
-            {
-                guard await isMinimuxerReady else { return }
-                self.enterEditMode()
-            }
-        }
-    }
-    
-    func reselectRemainingAppIDs(bundleIdentifiers: Set<String>)
-    {
-        for section in 0..<self.collectionView.numberOfSections
-        {
-            for item in 0..<self.collectionView.numberOfItems(inSection: section)
-            {
-                let indexPath = IndexPath(item: item, section: section)
-                let appID = self.dataSource.item(at: indexPath)
-                if bundleIdentifiers.contains(appID.bundleIdentifier)
-                {
-                    self.collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-                    if let cell = self.collectionView.cellForItem(at: indexPath) as? AppBannerCollectionViewCell {
-                        cell.setEditing(true, isSelected: true, animated: false)
-                    }
-                }
-            }
-        }
-        self.updateLeftBarButtonItem()
-    }
-    
-    func getSessionAndTeam() async throws -> (ALTTeam, ALTAppleAPISession)
-    {
-        try await withCheckedThrowingContinuation { continuation in
-            AppManager.shared.authenticate(presentingViewController: self) { result in
-                switch result {
-                case .success(let (team, _, session)):
-                    continuation.resume(returning: (team, session))
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-    }
-    
-    func deleteSelectedAppIDs()
-    {
-        let selectedIndexPaths = self.collectionView.indexPathsForSelectedItems ?? []
-        let appIDsToDelete = selectedIndexPaths.compactMap { self.dataSource.item(at: $0) }
-        guard !appIDsToDelete.isEmpty else { return }
-        
-        let progressModel = DeleteProgressModel(total: appIDsToDelete.count)
-        let overlayView = DeleteOverlayView(model: progressModel) { [weak self] in
-            self?.dismiss(animated: true) {
-                self?.fetchAppIDs()
-            }
-        }
-        
-        let hostingController = UIHostingController(rootView: overlayView)
-        hostingController.modalPresentationStyle = .overFullScreen
-        hostingController.modalTransitionStyle = .crossDissolve
-        hostingController.view.backgroundColor = .clear
-        
-        self.present(hostingController, animated: true) {
-            Task {
-                var completedCount = 0
-                var failedAppID: AppID?
-                var deletionError: Error?
-                
-                do
-                {
-                    let (team, session) = try await self.getSessionAndTeam()
-                    
-                    for appID in appIDsToDelete
-                    {
-                        let progressText = String(format: NSLocalizedString("Deleting App IDs (%d/%d)...", comment: ""), completedCount + 1, appIDsToDelete.count)
-                        await MainActor.run {
-                            progressModel.status = .deleting(progressText: progressText)
-                        }
-                        
-                        let altAppID = ALTAppID(
-                            name: appID.name,
-                            identifier: appID.identifier,
-                            bundleIdentifier: appID.bundleIdentifier,
-                            expirationDate: appID.expirationDate,
-                            features: appID.features
-                        )
-                        
-                        let success = try await withCheckedThrowingContinuation { (c: CheckedContinuation<Bool, Error>) in
-                            ALTAppleAPI.shared.deleteAppID(altAppID, for: team, session: session) { (success, error) in
-                                if let error = error {
-                                    c.resume(throwing: error)
-                                } else {
-                                    c.resume(returning: success)
-                                }
-                            }
-                        }
-                        
-                        if success
-                        {
-                            await DatabaseManager.shared.persistentContainer.viewContext.perform {
-                                DatabaseManager.shared.persistentContainer.viewContext.delete(appID)
-                                try? DatabaseManager.shared.persistentContainer.viewContext.save()
-                            }
-                            completedCount += 1
-                        }
-                        else
-                        {
-                            failedAppID = appID
-                            deletionError = AppIDDeletionError.unknown
-                            break
-                        }
-                    }
-                }
-                catch
-                {
-                    deletionError = error
-                    if failedAppID == nil && completedCount < appIDsToDelete.count
-                    {
-                        failedAppID = appIDsToDelete[completedCount]
-                    }
-                }
-                
-                let finalFailedAppID = failedAppID
-                let finalError = deletionError
-                
-                await MainActor.run {
-                    if let finalError = finalError
-                    {
-                        Logger.sideload.error("Failed to delete App ID: \(finalError.localizedDescription)")
-                        
-                        hostingController.dismiss(animated: true) {
-                            let alertTitle = NSLocalizedString("Delete Failed", comment: "")
-                            var alertMessage = ""
-                            if let failedAppID = finalFailedAppID
-                            {
-                                alertMessage = String(
-                                    format: NSLocalizedString("Deleted %d of %d App IDs.\n\nFailed to delete %@ (%@):\n%@", comment: ""),
-                                    completedCount,
-                                    appIDsToDelete.count,
-                                    failedAppID.name,
-                                    failedAppID.bundleIdentifier,
-                                    finalError.localizedDescription
-                                )
-                            }
-                            else
-                            {
-                                alertMessage = String(
-                                    format: NSLocalizedString("Deleted %d of %d App IDs.\n\nError:\n%@", comment: ""),
-                                    completedCount,
-                                    appIDsToDelete.count,
-                                    finalError.localizedDescription
-                                )
-                            }
-                            
-                            let alert = UIAlertController(title: alertTitle, message: alertMessage, preferredStyle: .alert)
-                            alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default) { _ in
-                                let remainingBundleIdentifiers = Set(appIDsToDelete[completedCount...].map { $0.bundleIdentifier })
-                                self.fetchAppIDsFromServer(completion: {
-                                    DispatchQueue.main.async {
-                                        self.reselectRemainingAppIDs(bundleIdentifiers: remainingBundleIdentifiers)
-                                    }
-                                })
-                            })
-                            self.present(alert, animated: true)
-                        }
-                    }
-                    else
-                    {
-                        progressModel.status = .success
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Collection View Delegate overrides
-extension AppIDsViewController
-{
-    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
-    {
-        if self.isEditingMode
-        {
-            self.updateLeftBarButtonItem()
-            if let cell = collectionView.cellForItem(at: indexPath) as? AppBannerCollectionViewCell {
-                cell.setEditing(true, isSelected: true, animated: true)
-            }
-        }
-    }
-    
-    override func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath)
-    {
-        if self.isEditingMode
-        {
-            self.updateLeftBarButtonItem()
-            if let cell = collectionView.cellForItem(at: indexPath) as? AppBannerCollectionViewCell {
-                cell.setEditing(true, isSelected: false, animated: true)
-            }
-        }
-    }
-}
 
 // MARK: - NSFetchedResultsControllerDelegate (proxy)
 extension AppIDsViewController: NSFetchedResultsControllerDelegate
@@ -663,100 +363,3 @@ extension AppIDsViewController: NSFetchedResultsControllerDelegate
     }
 }
 
-// MARK: - SwiftUI Delete Overlay Views
-enum DeleteStatus
-{
-    case deleting(progressText: String)
-    case success
-}
-
-class DeleteProgressModel: ObservableObject
-{
-    @Published var status: DeleteStatus
-    let total: Int
-    
-    init(total: Int)
-    {
-        self.total = total
-        self.status = .deleting(progressText: String(format: NSLocalizedString("Deleting App IDs (0/%d)...", comment: ""), total))
-    }
-}
-
-struct DeleteOverlayView: View
-{
-    @ObservedObject var model: DeleteProgressModel
-    var onDismiss: () -> Void
-    
-    var body: some View
-    {
-        ZStack
-        {
-            Color.black.opacity(0.4)
-                .ignoresSafeArea()
-            
-            VStack(spacing: 24)
-            {
-                switch model.status
-                {
-                case .deleting(let progressText):
-                    VStack(spacing: 20)
-                    {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .scaleEffect(1.5)
-                            .padding(.top, 10)
-                        
-                        Text(progressText)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundColor(.white)
-                            .multilineTextAlignment(.center)
-                    }
-                    
-                case .success:
-                    VStack(spacing: 20)
-                    {
-                        AnimatedCheckmarkView()
-                            .padding(.top, 10)
-                        
-                        Text("App IDs Deleted")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundColor(.white)
-                            .multilineTextAlignment(.center)
-                        
-                        SwiftUI.Button(action: {
-                            onDismiss()
-                        }) {
-                            Text("OK")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 16)
-                                .background(Color.white.opacity(0.12))
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                }
-            }
-            .padding(24)
-            .frame(width: 320)
-            .background(.ultraThinMaterial)
-            .environment(\.colorScheme, .dark)
-            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .shadow(color: Color.black.opacity(0.3), radius: 20, x: 0, y: 10)
-        }
-    }
-}
-
-// MARK: - Error Types
-enum AppIDDeletionError: LocalizedError
-{
-    case unknown
-    
-    var errorDescription: String? {
-        switch self {
-        case .unknown:
-            return NSLocalizedString("Unknown deletion error", comment: "")
-        }
-    }
-}

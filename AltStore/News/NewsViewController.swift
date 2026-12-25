@@ -6,11 +6,9 @@
 //  Copyright © 2019 Riley Testut. All rights reserved.
 //
 
-import UIKit
-import SafariServices
+@preconcurrency import UIKit
 import Combine
 import CoreData
-import AltStoreCore
 
 import Nuke
 
@@ -41,19 +39,23 @@ private final class AppBannerFooterView: UICollectionReusableView
     }
 }
 
-class NewsViewController: UICollectionViewController, PeekPopPreviewing
+class NewsViewController: UICollectionViewController
 {
     // Nil == Show news from all sources.
     var source: Source?
     
     private lazy var dataSource = self.makeDataSource()
-    private lazy var placeholderView = RSTPlaceholderView(frame: .zero)
+    private lazy var placeholderView = PlaceholderView(frame: .zero)
     private var retryButton: UIButton!
     
     private var prototypeCell: NewsCollectionViewCell!
     
     // Cache
     private var cachedCellSizes = [String: CGSize]()
+    private var appliedHorizontalMargins = [CGFloat]()
+    private var pendingPositionSnapshot: ViewPositionSnapshot?
+    private var lastSnapshotLeftInset: CGFloat = 0
+    private var isReconcilingLayout = false
     private var cancellables = Set<AnyCancellable>()
     
     init?(source: Source?, coder: NSCoder)
@@ -80,6 +82,7 @@ class NewsViewController: UICollectionViewController, PeekPopPreviewing
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(NewsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         self.collectionView.backgroundColor = .altBackground
         
@@ -100,14 +103,16 @@ class NewsViewController: UICollectionViewController, PeekPopPreviewing
         self.collectionView.prefetchDataSource = self.dataSource
         self.dataSource.contentView = self.collectionView
         
-        self.collectionView.register(NewsCollectionViewCell.nib, forCellWithReuseIdentifier: RSTCellContentGenericCellIdentifier)
+        self.collectionView.register(NewsCollectionViewCell.nib, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         self.collectionView.register(AppBannerFooterView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "AppBanner")
         
-        (self as PeekPopPreviewing).registerForPreviewing(with: self, sourceView: self.collectionView)
+        #if !os(tvOS)
+        self.registerForPreviewing(with: self, sourceView: self.collectionView)
         
         let refreshControl = UIRefreshControl(frame: .zero)
         refreshControl.addTarget(self, action: #selector(NewsViewController.updateSources), for: .primaryActionTriggered)
         self.collectionView.refreshControl = refreshControl
+        #endif
         
         self.retryButton = UIButton(type: .system)
         self.retryButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
@@ -120,6 +125,7 @@ class NewsViewController: UICollectionViewController, PeekPopPreviewing
             let tintColor = source.effectiveTintColor ?? .altPrimary
             self.view.tintColor = tintColor
             
+            #if !os(tvOS)
             let appearance = NavigationBarAppearance()
             appearance.configureWithTintColor(tintColor)
             appearance.configureWithDefaultBackground()
@@ -129,6 +135,7 @@ class NewsViewController: UICollectionViewController, PeekPopPreviewing
             
             self.navigationItem.standardAppearance = appearance
             self.navigationItem.scrollEdgeAppearance = edgeAppearance
+            #endif
         }
         
         self.preparePipeline()
@@ -146,10 +153,119 @@ class NewsViewController: UICollectionViewController, PeekPopPreviewing
             self.collectionView.contentInset.bottom = 20
         }
     }
+    
+    override func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView)
+    {
+        self.collectionView.collectionViewLayout.invalidateLayout()
+    }
+
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        self.applyPhoneTitleMargin()
+        
+        // Sidebar show/hide and rotation change the margins without recreating cells, so reapply them.
+        let margins = [self.view.layoutMargins.left, self.view.layoutMargins.right]
+        if margins != self.appliedHorizontalMargins { debugLog("[Margins] News: view margins \(margins), width \(self.view.bounds.width), safe left \(self.view.safeAreaInsets.left)") }
+        guard margins != self.appliedHorizontalMargins else
+        {
+            self.reconcileCellMargins()
+            return
+        }
+        
+        let isInitialPass = self.appliedHorizontalMargins.isEmpty
+        self.appliedHorizontalMargins = margins
+        guard !isInitialPass else { return }
+        
+        // Apply the new layout instantly, then slide every view from where it was.
+        let snapshot = self.pendingPositionSnapshot ?? ViewPositionSnapshot(roots: self.collectionView.visibleLayoutRoots)
+        self.pendingPositionSnapshot = nil
+        
+        self.cachedCellSizes.removeAll()
+        UIView.performWithoutAnimation {
+            self.refreshHorizontalMargins()
+            self.collectionView.collectionViewLayout.invalidateLayout()
+            self.collectionView.layoutIfNeeded()
+        }
+        snapshot.animateToCurrent(label: "News")
+    }
+    
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator)
+    {
+        super.viewWillTransition(to: size, with: coordinator)
+        
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.collectionView.collectionViewLayout.invalidateLayout()
+            self?.view.setNeedsLayout()
+        }
+    }
+    
+    override func viewLayoutMarginsDidChange()
+    {
+        super.viewLayoutMarginsDidChange()
+        self.view.setNeedsLayout()
+    }
+    
+    override func viewSafeAreaInsetsDidChange()
+    {
+        super.viewSafeAreaInsetsDidChange()
+        
+        debugLog("[SidebarAnimation] News: safe area changed, left inset \(self.view.safeAreaInsets.left)")
+        guard self.viewIfLoaded?.window != nil, !self.appliedHorizontalMargins.isEmpty else { return }
+        let left = self.view.safeAreaInsets.left
+        guard abs(left - self.lastSnapshotLeftInset) > 0.5 else { return }
+        self.lastSnapshotLeftInset = left
+        self.pendingPositionSnapshot = ViewPositionSnapshot(roots: self.collectionView.visibleLayoutRoots)
+    }
 }
 
 private extension NewsViewController
 {
+    /// Coming back from the background or a window resize can leave cells configured with margins from a transient layout.
+    @objc func handleDidBecomeActive()
+    {
+        self.view.setNeedsLayout()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.view.setNeedsLayout() }
+    }
+    
+    /// Heals cells that kept margins from a transient layout: compares what each visible cell has with what it should have.
+    func reconcileCellMargins()
+    {
+        guard !self.isReconcilingLayout else { return }
+        
+        let (left, right) = UIView.contentMargins(from: self.view)
+        let expectedWidth = self.collectionView.availableItemWidth
+        let staleMargins = self.collectionView.visibleCells.contains {
+            abs($0.contentView.layoutMargins.left - left) > 0.5 || abs($0.contentView.layoutMargins.right - right) > 0.5
+        }
+        let staleWidth = self.collectionView.visibleCells.contains { abs($0.bounds.width - expectedWidth) > 0.5 }
+        guard staleMargins || staleWidth else { return }
+        
+        debugLog("[Margins] stale cells healed (margins: \(staleMargins), width: \(staleWidth), expected width \(expectedWidth))")
+        self.isReconcilingLayout = true
+        defer { self.isReconcilingLayout = false }
+        
+        self.cachedCellSizes.removeAll()
+        UIView.performWithoutAnimation {
+            self.refreshHorizontalMargins()
+            self.collectionView.collectionViewLayout.invalidateLayout()
+            self.collectionView.layoutIfNeeded()
+        }
+    }
+    
+    func refreshHorizontalMargins()
+    {
+        for cell in self.collectionView.visibleCells
+        {
+            cell.contentView.applyHorizontalMargins(from: self.view)
+        }
+        
+        for footerView in self.collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter)
+        {
+            footerView.applyHorizontalMargins(from: self.view)
+        }
+    }
+    
     func preparePipeline()
     {
         AppManager.shared.$updateSourcesResult
@@ -160,7 +276,7 @@ private extension NewsViewController
             .store(in: &self.cancellables)
     }
     
-    func makeDataSource() -> RSTFetchedResultsCollectionViewPrefetchingDataSource<NewsItem, UIImage>
+    func makeDataSource() -> FetchedResultsCollectionViewPrefetchingDataSource<NewsItem, UIImage>
     {
         let fetchRequest = NewsItem.sortedFetchRequest(for: self.source)
         let context = self.source?.managedObjectContext ?? DatabaseManager.shared.viewContext
@@ -168,14 +284,13 @@ private extension NewsViewController
         // Use fetchedResultsController to split NewsItems up into sections.
         let fetchedResultsController = NSFetchedResultsController(fetchRequest: fetchRequest, managedObjectContext: context, sectionNameKeyPath: #keyPath(NewsItem.objectID), cacheName: nil)
         
-        let dataSource = RSTFetchedResultsCollectionViewPrefetchingDataSource<NewsItem, UIImage>(fetchedResultsController: fetchedResultsController)
+        let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<NewsItem, UIImage>(fetchedResultsController: fetchedResultsController)
         dataSource.proxy = self
         dataSource.cellConfigurationHandler = { [weak self] (cell, newsItem, indexPath) in
             guard let self else { return }
             
             let cell = cell as! NewsCollectionViewCell
-            cell.contentView.layoutMargins.left = self.view.layoutMargins.left
-            cell.contentView.layoutMargins.right = self.view.layoutMargins.right
+            cell.contentView.applyHorizontalMargins(from: self.view)
             
             cell.titleLabel.text = newsItem.title
             cell.captionLabel.text = newsItem.caption
@@ -206,20 +321,9 @@ private extension NewsViewController
                 cell.accessibilityTraits.remove(.button)
             }
         }
-        dataSource.prefetchHandler = { (newsItem, indexPath, completionHandler) in
+        dataSource.prefetchHandler = { (newsItem, indexPath) in
             guard let imageURL = newsItem.imageURL else { return nil }
-            
-            return RSTAsyncBlockOperation() { (operation) in
-                ImagePipeline.shared.loadImage(with: imageURL, progress: nil) { result in
-                    guard !operation.isCancelled else { return operation.finish() }
-                    
-                    switch result
-                    {
-                    case .success(let response): completionHandler(response.image, nil)
-                    case .failure(let error): completionHandler(nil, error)
-                    }
-                }
-            }
+            return try await ImagePipeline.shared.image(for: imageURL)
         }
         dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! NewsCollectionViewCell
@@ -240,7 +344,9 @@ private extension NewsViewController
     @objc func updateSources()
     {
         AppManager.shared.updateAllSources() { result in
+            #if !os(tvOS)
             self.collectionView.refreshControl?.endRefreshing()
+            #endif
             
             guard case .failure(let error) = result else { return }
             
@@ -334,14 +440,14 @@ private extension NewsViewController
     
     func install(_ storeApp: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
-        let previousProgress = AppManager.shared.installationProgress(for: storeApp)
-        guard previousProgress == nil else {
-            previousProgress?.cancel()
-            return
-        }
-        
-        Task(priority: .userInitiated) { @MainActor in
-            // if let installedApp = storeApp.installedApp, installedApp.isUpdateAvailable
+        InstallAppDialog.present(storeApp: storeApp, from: self) { [weak self] in
+            guard let self else { return }
+            let previousProgress = AppManager.shared.installationProgress(for: storeApp)
+            guard previousProgress == nil else {
+                previousProgress?.cancel()
+                return
+            }
+            
             if let installedApp = storeApp.installedApp, installedApp.hasUpdate
             {
                 let progress = AppManager.shared.update(installedApp, presentingViewController: self, completionHandler: finish(_:))
@@ -349,28 +455,31 @@ private extension NewsViewController
             }
             else
             {
-                let group = await AppManager.shared.installAsync(storeApp, presentingViewController: self, completionHandler: finish(_:))
+                let group = AppManager.shared.install(
+                    .app(storeApp),
+                    presentingViewController: self,
+                    completionHandler: finish(_:)
+                )
                 progressUpdateHandler(group.progress)
             }
-        }
-        
-        @MainActor
-        func finish(_ result: Result<InstalledApp, Error>)
-        {
-            DispatchQueue.main.async {
-                switch result
-                {
-                case .failure(OperationError.cancelled): break // Ignore
-                case .failure(let error):
-                    let toastView = ToastView(error: error)
-                    toastView.opensErrorLog = true
-                    toastView.show(in: self)
+            
+            func finish(_ result: Result<InstalledApp, Error>) -> Void
+            {
+                DispatchQueue.main.async {
+                    switch result
+                    {
+                    case .failure(let error) where error is CancellationError: break // Ignore
+                    case .failure(let error):
+                        let toastView = ToastView(error: error)
+                        toastView.opensErrorLog = true
+                        toastView.show(in: self)
 
-                case .success: debugLog("Installed app: \(storeApp.bundleIdentifier)")
-                }
-                
-                UIView.performWithoutAnimation {
-                    self.collectionView.reloadSections(IndexSet(integer: indexPath.section))
+                    case .success: debugLog("Installed app: \(storeApp.bundleIdentifier)")
+                    }
+                    
+                    UIView.performWithoutAnimation {
+                        self.collectionView.reloadSections(IndexSet(integer: indexPath.section))
+                    }
                 }
             }
         }
@@ -398,9 +507,7 @@ extension NewsViewController
         
         if let externalURL = newsItem.externalURL
         {
-            let safariViewController = SFSafariViewController(url: externalURL)
-            safariViewController.preferredControlTintColor = newsItem.tintColor
-            self.present(safariViewController, animated: true, completion: nil)
+            self.openWebURL(externalURL, preferredTintColor: newsItem.tintColor)
         }
         else if let storeApp = newsItem.storeApp
         {
@@ -416,8 +523,7 @@ extension NewsViewController
         let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "AppBanner", for: indexPath) as! AppBannerFooterView
         guard let storeApp = item.storeApp else { return footerView }
         
-        footerView.layoutMargins.left = self.view.layoutMargins.left
-        footerView.layoutMargins.right = self.view.layoutMargins.right
+        footerView.applyHorizontalMargins(from: self.view)
         
         footerView.bannerView.button.isIndicatingActivity = false
         footerView.bannerView.configure(for: storeApp)
@@ -426,8 +532,13 @@ extension NewsViewController
         footerView.bannerView.button.addTarget(self, action: #selector(NewsViewController.performAppAction(_:)), for: .primaryActionTriggered)
         footerView.tapGestureRecognizer.addTarget(self, action: #selector(NewsViewController.handleTapGesture(_:)))
         
-        Nuke.loadImage(with: storeApp.iconURL, into: footerView.bannerView.iconImageView) { result in
-            footerView.bannerView.iconImageView.isIndicatingActivity = false
+        footerView.bannerView.iconImageView.isIndicatingActivity = true
+        Task { [weak footerView] in
+            defer { footerView?.bannerView.iconImageView.isIndicatingActivity = false }
+            if let image = try? await ImagePipeline.shared.image(for: storeApp.iconURL)
+            {
+                footerView?.bannerView.iconImageView.image = image
+            }
         }
         
         return footerView
@@ -439,20 +550,21 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize
     {        
         let item = self.dataSource.item(at: indexPath)
-        let globallyUniqueID = item.globallyUniqueID ?? item.identifier
+        let globallyUniqueID = "\(item.globallyUniqueID ?? item.identifier)@\(collectionView.availableItemWidth)-\(collectionView.layoutMargins.left)-\(collectionView.layoutMargins.right)"
         
         if let previousSize = self.cachedCellSizes[globallyUniqueID]
         {
             return previousSize
         }
         
-        let widthConstraint = self.prototypeCell.contentView.widthAnchor.constraint(equalToConstant: collectionView.bounds.width)
+        let widthConstraint = self.prototypeCell.contentView.widthAnchor.constraint(equalToConstant: collectionView.availableItemWidth)
         NSLayoutConstraint.activate([widthConstraint])
         defer { NSLayoutConstraint.deactivate([widthConstraint]) }
         
         self.dataSource.cellConfigurationHandler(self.prototypeCell, item, indexPath)
         
-        let size = self.prototypeCell.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        var size = self.prototypeCell.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        size.width = collectionView.availableItemWidth
         self.cachedCellSizes[globallyUniqueID] = size
         return size
     }
@@ -488,6 +600,7 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
     }
 }
 
+#if !os(tvOS)
 extension NewsViewController: UIViewControllerPreviewingDelegate
 {
     @available(iOS, deprecated: 13.0)
@@ -503,9 +616,7 @@ extension NewsViewController: UIViewControllerPreviewingDelegate
             
             if let externalURL = newsItem.externalURL
             {
-                let safariViewController = SFSafariViewController(url: externalURL)
-                safariViewController.preferredControlTintColor = newsItem.tintColor
-                return safariViewController
+                return self.makeWebViewController(for: externalURL, preferredTintColor: newsItem.tintColor)
             }
             else if let storeApp = newsItem.storeApp
             {
@@ -540,13 +651,14 @@ extension NewsViewController: UIViewControllerPreviewingDelegate
     @available(iOS, deprecated: 13.0)
     func previewingContext(_ previewingContext: UIViewControllerPreviewing, commit viewControllerToCommit: UIViewController)
     {
-        if let safariViewController = viewControllerToCommit as? SFSafariViewController
-        {
-            self.present(safariViewController, animated: true, completion: nil)
-        }
-        else
+        if viewControllerToCommit is AppViewController
         {
             self.navigationController?.pushViewController(viewControllerToCommit, animated: true)
         }
+        else
+        {
+            self.present(viewControllerToCommit, animated: true, completion: nil)
+        }
     }
 }
+#endif

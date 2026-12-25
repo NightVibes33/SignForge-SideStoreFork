@@ -6,10 +6,8 @@
 //  Copyright © 2023 Riley Testut. All rights reserved.
 //
 
-import UIKit
-import AltStoreCore
-
-import Nuke
+@preconcurrency import UIKit
+@preconcurrency import Nuke
 
 private let minimumItemSpacing = 8.0
 
@@ -19,6 +17,9 @@ class AppCardCollectionViewCell: UICollectionViewCell
     let captionLabel: UILabel
     
     var prefersPagingScreenshots = true
+    // Opt in only from Browse. Existing source/detail layouts keep their sizing behavior.
+    var usesBrowseSelfSizing = false
+    var browseIconTask: Task<Void, Never>?
     
     private let screenshotsCollectionView: UICollectionView
     private let stackView: UIStackView
@@ -29,6 +30,7 @@ class AppCardCollectionViewCell: UICollectionViewCell
     
     private var screenshots: [AppScreenshot] = [] {
         didSet {
+            guard self.screenshots != oldValue else { return }
             self.dataSource.items = self.screenshots
             
             if self.screenshots.isEmpty
@@ -53,7 +55,11 @@ class AppCardCollectionViewCell: UICollectionViewCell
         self.bannerView = AppBannerView(frame: .zero)
         self.bannerView.layoutMargins.bottom = 0
         
+        #if !os(tvOS)
         let vibrancyEffect = UIVibrancyEffect(blurEffect: UIBlurEffect(style: .systemChromeMaterial), style: .secondaryLabel)
+        #else
+        let vibrancyEffect = UIVibrancyEffect(blurEffect: UIBlurEffect(style: .regular))
+        #endif
         let captionVibrancyView = UIVisualEffectView(effect: vibrancyEffect)
         
         self.captionLabel = UILabel(frame: .zero)
@@ -113,7 +119,7 @@ class AppCardCollectionViewCell: UICollectionViewCell
         self.screenshotsCollectionView.panGestureRecognizer.require(toFail: self.topAreaPanGestureRecognizer)
         self.screenshotsCollectionView.addGestureRecognizer(self.topAreaPanGestureRecognizer)
         
-        self.screenshotsCollectionView.register(AppScreenshotCollectionViewCell.self, forCellWithReuseIdentifier: RSTCellContentGenericCellIdentifier)
+        self.screenshotsCollectionView.register(AppScreenshotCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         
         self.stackView.isLayoutMarginsRelativeArrangement = true
         self.stackView.layoutMargins.bottom = inset
@@ -130,11 +136,43 @@ class AppCardCollectionViewCell: UICollectionViewCell
         fatalError("init(coder:) has not been implemented")
     }
     
+    override func prepareForReuse()
+    {
+        super.prepareForReuse()
+        browseIconTask?.cancel()
+        browseIconTask = nil
+    }
+
+    override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes
+    {
+        guard self.usesBrowseSelfSizing, layoutAttributes.size.width > 0 else {
+            return super.preferredLayoutAttributesFitting(layoutAttributes)
+        }
+        let width = layoutAttributes.size.width
+        let fitting = self.contentView.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel)
+        guard fitting.height.isFinite, fitting.height > 0,
+              let attributes = layoutAttributes.copy() as? UICollectionViewLayoutAttributes else {
+            return layoutAttributes
+        }
+        attributes.size = CGSize(width: width, height: ceil(fitting.height))
+        return attributes
+    }
+
     override func layoutSubviews()
     {
         super.layoutSubviews()
         
         self.contentView.layer.cornerRadius = self.bannerView.layer.cornerRadius
+        
+        if let effectView = self.bannerView.backgroundEffectView
+        {
+            effectView.clipsToBounds = true
+            effectView.layer.cornerCurve = .continuous
+            effectView.layer.cornerRadius = self.bannerView.layer.cornerRadius
+        }
     }
 }
 
@@ -147,6 +185,13 @@ private extension AppCardCollectionViewCell
         
         let layout = UICollectionViewCompositionalLayout(sectionProvider: { [weak self] (sectionIndex, layoutEnvironment) -> NSCollectionLayoutSection? in
             guard let self else { return nil }
+            
+            guard !self.screenshots.isEmpty else {
+                let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .fractionalHeight(1.0))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+                return NSCollectionLayoutSection(group: group)
+            }
             
             var contentWidth = 0.0
             var numberOfVisibleScreenshots = 0
@@ -181,6 +226,13 @@ private extension AppCardCollectionViewCell
                 
                 contentWidth = totalContentWidth
                 numberOfVisibleScreenshots += 1
+            }
+            
+            guard numberOfVisibleScreenshots > 0 else {
+                let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .fractionalHeight(1.0))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+                return NSCollectionLayoutSection(group: group)
             }
             
             // Use .estimated(1) to ensure we don't over-estimate widths, which can cause incorrect layouts for the last group.
@@ -228,13 +280,42 @@ private extension AppCardCollectionViewCell
         return layout
     }
     
-    func makeDataSource() -> RSTArrayCollectionViewPrefetchingDataSource<AppScreenshot, UIImage>
+    func makeDataSource() -> ArrayCollectionViewPrefetchingDataSource<AppScreenshot, UIImage>
     {
-        let dataSource = RSTArrayCollectionViewPrefetchingDataSource<AppScreenshot, UIImage>(items: [])
+        let dataSource = ArrayCollectionViewPrefetchingDataSource<AppScreenshot, UIImage>(items: [])
         dataSource.cellConfigurationHandler = { (cell, screenshot, indexPath) in
             let cell = cell as! AppScreenshotCollectionViewCell
             cell.imageView.image = nil
             cell.imageView.isIndicatingActivity = true
+            cell.reloadImageView.isHidden = true
+            
+            cell.onRetry = { [weak cell] in
+                guard let cell = cell else { return }
+                cell.imageView.isIndicatingActivity = true
+                cell.reloadImageView.isHidden = true
+                
+                let imageURL = screenshot.imageURL
+                let request = ImageRequest(
+                    url: imageURL,
+                    processors: [ImageProcessors.Resize(size: CGSize(width: 250, height: 500))]
+                )
+                Task { [weak cell] in
+                    do
+                    {
+                        let image = try await ImagePipeline.shared.image(for: request)
+                        guard let cell else { return }
+                        cell.imageView.isIndicatingActivity = false
+                        cell.setImage(image)
+                    }
+                    catch
+                    {
+                        guard let cell else { return }
+                        cell.imageView.isIndicatingActivity = false
+                        cell.setImage(nil)
+                        cell.reloadImageView.isHidden = false
+                    }
+                }
+            }
             
             var aspectRatio = screenshot.aspectRatio
             if aspectRatio.width > aspectRatio.height
@@ -255,20 +336,13 @@ private extension AppCardCollectionViewCell
             
             cell.aspectRatio = aspectRatio
         }
-        dataSource.prefetchHandler = { (screenshot, indexPath, completionHandler) in
-            let imageURL = screenshot.imageURL
-            return RSTAsyncBlockOperation() { (operation) in
-                let request = ImageRequest(url: imageURL)
-                ImagePipeline.shared.loadImage(with: request, progress: nil) { result in
-                    guard !operation.isCancelled else { return operation.finish() }
-                    
-                    switch result
-                    {
-                    case .success(let response): completionHandler(response.image, nil)
-                    case .failure(let error): completionHandler(nil, error)
-                    }
-                }
-            }
+        dataSource.prefetchHandler = { (screenshot, indexPath) in
+            debugLog("Loading screenshot from \(screenshot.imageURL) at index \(indexPath.item)")
+            let request = ImageRequest(
+                url: screenshot.imageURL,
+                processors: [ImageProcessors.Resize(size: CGSize(width: 250, height: 500))]
+            )
+            return try await ImagePipeline.shared.image(for: request)
         }
         dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! AppScreenshotCollectionViewCell
@@ -277,7 +351,18 @@ private extension AppCardCollectionViewCell
             
             if let error = error
             {
-                debugLog("Error loading image: \(error)")
+                debugLog("Error loading image at index \(indexPath.item): \(error.localizedDescription)")
+                cell.reloadImageView.isHidden = false
+            }
+            else if image == nil
+            {
+                debugLog("Loaded image is nil at index \(indexPath.item)")
+                cell.reloadImageView.isHidden = false
+            }
+            else
+            {
+                debugLog("Successfully loaded image at index \(indexPath.item) with size: \(image?.size ?? .zero)")
+                cell.reloadImageView.isHidden = true
             }
         }
         

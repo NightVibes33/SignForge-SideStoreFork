@@ -6,8 +6,7 @@
 //  Copyright © 2019 Riley Testut. All rights reserved.
 //
 
-import UIKit
-import AltStoreCore
+@preconcurrency import UIKit
 
 import Nuke
 
@@ -45,6 +44,7 @@ final class AppViewController: UIViewController
     private var _backgroundBlurEffect: UIBlurEffect?
     private var _backgroundBlurTintColor: UIColor?
     
+    #if !os(tvOS)
     private var _preferredStatusBarStyle: UIStatusBarStyle = .default
     private var isNavigationBarHidden = true
     
@@ -59,12 +59,17 @@ final class AppViewController: UIViewController
             return _preferredStatusBarStyle
         }
     }
+    #else
+    private var isNavigationBarHidden = true
+    #endif
     
     override func viewDidLoad()
     {
         super.viewDidLoad()
         
         self.navigationBarDownloadButton = PillButton(type: .system)
+        self.navigationBarDownloadButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        self.navigationBarDownloadButton.setContentHuggingPriority(.required, for: .horizontal)
         self.navigationBarDownloadButton.addTarget(self, action: #selector(AppViewController.performAppAction(_:)), for: .primaryActionTriggered)
                         
         self.navigationBarTitleView.sizeToFit()
@@ -129,15 +134,29 @@ final class AppViewController: UIViewController
         self._backgroundBlurTintColor = self.backgroundBlurView.contentView.backgroundColor
         
         // Load Images
-        for imageView in [self.bannerView.iconImageView!, self.backgroundAppIconImageView!, self.navigationBarAppIconImageView!]
+        let imageViews = [self.bannerView.iconImageView, self.backgroundAppIconImageView, self.navigationBarAppIconImageView]
+        for imageView in imageViews
         {
-            imageView.isIndicatingActivity = true
-            
-            Nuke.loadImage(with: self.app.iconURL, options: .shared, into: imageView, progress: nil) { [weak imageView] (result) in
-                switch result
+            imageView?.isIndicatingActivity = true
+        }
+        
+        Task { [weak self] in
+            guard let self else { return }
+            do
+            {
+                let image = try await ImagePipeline.shared.image(for: self.app.iconURL)
+                for imageView in [self.bannerView.iconImageView, self.backgroundAppIconImageView, self.navigationBarAppIconImageView]
                 {
-                case .success: imageView?.isIndicatingActivity = false
-                case .failure(let error): debugLog("[ALTLog] Failed to load app icons. \(error)")
+                    imageView?.image = image
+                    imageView?.isIndicatingActivity = false
+                }
+            }
+            catch
+            {
+                debugLog("[SideStore] Failed to load app icons. \(error)")
+                for imageView in [self.bannerView.iconImageView, self.backgroundAppIconImageView, self.navigationBarAppIconImageView]
+                {
+                    imageView?.isIndicatingActivity = false
                 }
             }
         }
@@ -192,11 +211,8 @@ final class AppViewController: UIViewController
         self.contentViewController = segue.destination as? AppContentViewController
         self.contentViewController.app = self.app
         
-        if #available(iOS 15, *)
-        {
-            // Fix navigation bar + tab bar appearance on iOS 15.
-            self.setContentScrollView(self.scrollView)
-        }
+        // Fix navigation bar + tab bar appearance on iOS 15.
+        self.setContentScrollView(self.scrollView)
     }
     
     override func viewDidLayoutSubviews()
@@ -217,6 +233,7 @@ final class AppViewController: UIViewController
                 
         let statusBarHeight: Double
 
+        #if !os(tvOS)
         if let navigationController, navigationController.presentingViewController != nil, navigationController.modalPresentationStyle != .fullScreen
         {
             statusBarHeight = 20
@@ -229,6 +246,9 @@ final class AppViewController: UIViewController
         {
             statusBarHeight = 0
         }
+        #else
+        statusBarHeight = 0
+        #endif
 
         let cornerRadius = self.contentViewControllerShadowView.layer.cornerRadius
         
@@ -239,14 +259,21 @@ final class AppViewController: UIViewController
         var backButtonFrame = CGRect(x: inset, y: statusBarHeight,
                                      width: backButtonSize.width + 20, height: backButtonSize.height + 20)
         
+        #if os(tvOS)
+        let maximumContentY = self.view.bounds.height * 0.35
+        var headerFrame = CGRect(x: inset, y: 0, width: self.view.bounds.width - inset * 2, height: self.bannerView.bounds.height)
+        var contentFrame = CGRect(x: 0, y: 0, width: self.view.bounds.width, height: self.view.bounds.height)
+        var backgroundIconFrame = CGRect(x: 0, y: 0, width: self.view.bounds.width, height: self.view.bounds.height * 0.5)
+        #else
         var headerFrame = CGRect(x: inset, y: 0, width: self.view.bounds.width - inset * 2, height: self.bannerView.bounds.height)
         var contentFrame = CGRect(x: 0, y: 0, width: self.view.bounds.width, height: self.view.bounds.height)
         var backgroundIconFrame = CGRect(x: 0, y: 0, width: self.view.bounds.width, height: self.view.bounds.width)
+        let maximumContentY = self.view.bounds.width * 0.667
+        #endif
         
         let minimumHeaderY = backButtonFrame.maxY + 8
         
         let minimumContentY = minimumHeaderY + headerFrame.height + padding
-        let maximumContentY = self.view.bounds.width * 0.667
         
         // A full blur is too much, so we reduce the visible blur by 0.3, resulting in 70% blur.
         let minimumBlurFraction = 0.3 as CGFloat
@@ -416,7 +443,7 @@ private extension AppViewController
         self.navigationBarDownloadButton.progress = self.bannerView.button.progress
         self.navigationBarDownloadButton.countdownDate = self.bannerView.button.countdownDate
         
-        let currentSizeWidth = max(77, self.navigationBarDownloadButton.intrinsicContentSize.width)
+        let currentSizeWidth = max(PillButton.minimumSize.width, self.navigationBarDownloadButton.intrinsicContentSize.width)
         let targetWidth = currentSizeWidth + 2
         if let existingConstraint = self.downloadButtonWidthConstraint
         {
@@ -424,7 +451,8 @@ private extension AppViewController
         }
         else
         {
-            let constraint = self.navigationBarDownloadButton.widthAnchor.constraint(equalToConstant: targetWidth)
+            let constraint = self.navigationBarDownloadButton.widthAnchor.constraint(greaterThanOrEqualToConstant: targetWidth)
+            constraint.priority = .required
             constraint.isActive = true
             self.downloadButtonWidthConstraint = constraint
         }
@@ -465,6 +493,7 @@ private extension AppViewController
         
         self.updateNavigationBarAppearance(isHidden: false)
         
+        #if !os(tvOS)
         if self.traitCollection.userInterfaceStyle == .dark
         {
             self._preferredStatusBarStyle = .lightContent
@@ -478,6 +507,7 @@ private extension AppViewController
         {
             self.navigationController?.setNeedsStatusBarAppearanceUpdate()
         }
+        #endif
     }
     
     func hideNavigationBar()
@@ -492,17 +522,20 @@ private extension AppViewController
         
         self.updateNavigationBarAppearance(isHidden: true)
         
+        #if !os(tvOS)
         self._preferredStatusBarStyle = .lightContent
         
         if #unavailable(iOS 17)
         {
             self.navigationController?.setNeedsStatusBarAppearanceUpdate()
         }
+        #endif
     }
     
     // Copied from HeaderContentViewController
     func updateNavigationBarAppearance(isHidden: Bool)
     {
+        #if !os(tvOS)
         let barAppearance = self.navigationItem.standardAppearance as? NavigationBarAppearance ?? NavigationBarAppearance()
         
         if isHidden
@@ -521,6 +554,7 @@ private extension AppViewController
         
         self.navigationItem.standardAppearance = barAppearance
         self.navigationItem.scrollEdgeAppearance = barAppearance
+        #endif
     }
     
     func prepareBlur()
@@ -604,13 +638,15 @@ extension AppViewController
     {
         guard self.app.installedApp == nil else { return }
         
-        Task(priority: .userInitiated) {
-            let group = await AppManager.shared.installAsync(self.app, presentingViewController: self) { (result) in
+        InstallAppDialog.present(storeApp: self.app, from: self) { [weak self] in
+            guard let self else { return }
+            let group = AppManager.shared.install(.app(self.app), presentingViewController: self) { (result) in
+                debugLog("AppViewController: install completion handler invoked with result: \(result)")
                 do
                 {
                     _ = try result.get()
                 }
-                catch OperationError.cancelled
+                catch is CancellationError
                 {
                     // Ignore
                 }
@@ -624,6 +660,7 @@ extension AppViewController
                 }
                 
                 DispatchQueue.main.async {
+                    debugLog("AppViewController: clearing progress and updating UI...")
                     self.bannerView.button.progress = nil
                     self.navigationBarDownloadButton.progress = nil
                     self.update()
@@ -657,7 +694,7 @@ extension AppViewController
                 switch result
                 {
                 case .success: debugLog("Updated app from AppViewController: \(installedApp.bundleIdentifier)")
-                case .failure(OperationError.cancelled): break
+                case .failure(let error) where error is CancellationError: break
                 case .failure(let error):
                     let toastView = ToastView(error: error)
                     toastView.opensErrorLog = true
@@ -712,3 +749,29 @@ extension AppViewController: UIScrollViewDelegate
         self.view.layoutIfNeeded()
     }
 }
+
+#if os(tvOS)
+extension AppViewController
+{
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?)
+    {
+        guard let press = presses.first, press.type == .menu else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
+        
+        if let navigationController = self.navigationController, navigationController.viewControllers.count > 1
+        {
+            navigationController.popViewController(animated: true)
+        }
+        else if self.presentingViewController != nil
+        {
+            self.dismiss(animated: true)
+        }
+        else
+        {
+            super.pressesBegan(presses, with: event)
+        }
+    }
+}
+#endif

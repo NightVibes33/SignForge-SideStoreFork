@@ -6,9 +6,8 @@
 //  Copyright © 2020 Riley Testut. All rights reserved.
 //
 
-import UIKit
+@preconcurrency import UIKit
 import CoreData
-import AltStoreCore
 import Nuke
 
 @objc(SourcesFooterView)
@@ -34,19 +33,34 @@ final class SourcesViewController: UICollectionViewController
     
     private lazy var dataSource = self.makeDataSource()
     
+    // Only one row summary may fault catalog data at a time; reused cells cancel stale work.
+    private let summaryQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        return queue
+    }()
+    private var summaryJobs: [ObjectIdentifier: BlockOperation] = [:]
+
     private weak var _installingApp: StoreApp?
     
-    private var placeholderView: RSTPlaceholderView!
+    private var placeholderView: PlaceholderView!
     private var placeholderViewButton: UIButton!
     private var placeholderViewCenterYConstraint: NSLayoutConstraint!
+    
+    private var appliedHorizontalMargins = [CGFloat]()
+    private var pendingPositionSnapshot: ViewPositionSnapshot?
+    private var lastSnapshotLeftInset: CGFloat = 0
     
     override func viewDidLoad()
     {
         super.viewDidLoad()
         
         // Ensure large titles
+        #if !os(tvOS)
         navigationController?.navigationBar.prefersLargeTitles = true
         navigationItem.largeTitleDisplayMode = .automatic
+        #endif
 
         // Set title
         navigationItem.title = "Sources"
@@ -57,7 +71,7 @@ final class SourcesViewController: UICollectionViewController
         
         self.navigationController?.view.tintColor = .altPrimary
         
-        self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: RSTCellContentGenericCellIdentifier)
+        self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         
         self.collectionView.dataSource = self.dataSource
         self.collectionView.prefetchDataSource = self.dataSource
@@ -68,7 +82,7 @@ final class SourcesViewController: UICollectionViewController
         backgroundView.backgroundColor = .altBackground
         self.collectionView.backgroundView = backgroundView
         
-        self.placeholderView = RSTPlaceholderView(frame: .zero)
+        self.placeholderView = PlaceholderView(frame: .zero)
         self.placeholderView.translatesAutoresizingMaskIntoConstraints = false
         self.placeholderView.textLabel.text = NSLocalizedString("Add More Sources!", comment: "")
         self.placeholderView.detailTextLabel.text = NSLocalizedString("Sources determine what apps are available in SideStore. The more sources you add, the better your SideStore experience will be.\n\nDon’t know where to start? Try adding one of our Recommended Sources!", comment: "")
@@ -115,9 +129,47 @@ final class SourcesViewController: UICollectionViewController
         self.handleAddSourceDeepLink()
     }
     
+    override func viewSafeAreaInsetsDidChange()
+    {
+        super.viewSafeAreaInsetsDidChange()
+        
+        debugLog("[SidebarAnimation] Sources: safe area changed, left inset \(self.view.safeAreaInsets.left)")
+        guard self.viewIfLoaded?.window != nil, !self.appliedHorizontalMargins.isEmpty else { return }
+        let left = self.view.safeAreaInsets.left
+        guard abs(left - self.lastSnapshotLeftInset) > 0.5 else { return }
+        self.lastSnapshotLeftInset = left
+        self.pendingPositionSnapshot = ViewPositionSnapshot(roots: self.collectionView.visibleLayoutRoots)
+    }
+    
     override func viewDidLayoutSubviews() 
     {
         super.viewDidLayoutSubviews()
+        
+        // Cells copy the margins when configured, so they kept the sidebar's inset after it was hidden.
+        // Reapply when the margins change; this runs inside the sidebar's animation, so the rows slide with it.
+        let margins = [self.view.layoutMargins.left, self.view.layoutMargins.right]
+        if margins != self.appliedHorizontalMargins
+        {
+            let isInitialPass = self.appliedHorizontalMargins.isEmpty
+            self.appliedHorizontalMargins = margins
+            
+            if !isInitialPass
+            {
+                let snapshot = self.pendingPositionSnapshot ?? ViewPositionSnapshot(roots: self.collectionView.visibleLayoutRoots)
+                self.pendingPositionSnapshot = nil
+                
+                UIView.performWithoutAnimation {
+                    for cell in self.collectionView.visibleCells
+                    {
+                        cell.applyHorizontalMargins(from: self.view)
+                    }
+                    
+                    self.collectionView.collectionViewLayout.invalidateLayout()
+                    self.collectionView.layoutIfNeeded()
+                }
+                snapshot.animateToCurrent(label: "Sources")
+            }
+        }
         
         // Vertically center placeholder view in gap below first item.
         
@@ -139,9 +191,12 @@ private extension SourcesViewController
     func makeLayout() -> UICollectionViewCompositionalLayout
     {
         var configuration = UICollectionLayoutListConfiguration(appearance: .grouped)
+        #if !os(tvOS)
         configuration.showsSeparators = false
+        #endif
         configuration.backgroundColor = .clear
         
+        #if !os(tvOS)
         configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
             guard let self else { return UISwipeActionsConfiguration(actions: []) }
             
@@ -154,7 +209,10 @@ private extension SourcesViewController
                 
                 let removeAction = UIContextualAction(style: .destructive,
                                                       title: NSLocalizedString("Remove", comment: "")) { _, _, completion in
-                    self.remove(source, completionHandler: completion)
+                    // Close the swipe right away. Completing it after the row was deleted left the red action
+                    // circle floating at the top of the list. Needs proper testing.
+                    completion(false)
+                    self.remove(source)
                 }
                 removeAction.image = UIImage(systemName: "trash.fill")
                 
@@ -179,12 +237,13 @@ private extension SourcesViewController
             
             return config
         }
+        #endif
         
         let layout = UICollectionViewCompositionalLayout.list(using: configuration)
         return layout
     }
     
-    func makeDataSource() -> RSTFetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>
+    func makeDataSource() -> FetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>
     {
         // TODO: @mahee96: Need implementation to keep SideStore-Official source always on top
         let fetchRequest = Source.fetchRequest() as NSFetchRequest<Source>
@@ -199,7 +258,7 @@ private extension SourcesViewController
         let fetchedResultsController = NSFetchedResultsController(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: nil, cacheName: nil)
         fetchedResultsController.delegate = self
         
-        let dataSource = RSTFetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>(fetchedResultsController: fetchedResultsController)
+        let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>(fetchedResultsController: fetchedResultsController)
         dataSource.proxy = self
         dataSource.cellConfigurationHandler = { [weak self] (cell, source, indexPath) in
             guard let self else { return }
@@ -207,24 +266,26 @@ private extension SourcesViewController
             let cell = cell as! AppBannerCollectionViewCell
             cell.layoutMargins.top = 5
             cell.layoutMargins.bottom = 5
-            cell.layoutMargins.left = self.view.layoutMargins.left
-            cell.layoutMargins.right = self.view.layoutMargins.right
+            cell.applyHorizontalMargins(from: self.view)
             
             cell.bannerView.configure(for: source)
             
             cell.bannerView.iconImageView.image = nil
             cell.bannerView.iconImageView.isIndicatingActivity = true
             
-            let numberOfApps = source.apps.filter { StoreApp.visibleAppsPredicate.evaluate(with: $0) }.count
+            // Display the row immediately. Counts and dates come from a private context.
             
             UIView.performWithoutAnimation {
+                cell.bannerView.button.style = .custom
+                
+                let contentWidth: CGFloat
                 if let error = source.error
                 {
                     let image = UIImage(systemName: "exclamationmark")?.withTintColor(.white, renderingMode: .alwaysOriginal)
-                    
                     cell.bannerView.button.setImage(image, for: .normal)
                     cell.bannerView.button.setTitle(nil, for: .normal)
                     cell.bannerView.button.tintColor = .systemYellow.withAlphaComponent(0.75)
+                    contentWidth = image?.size.width ?? 7.0
                     
                     let action = UIAction(identifier: .showError) { _ in
                         self.present(error)
@@ -234,9 +295,13 @@ private extension SourcesViewController
                 }
                 else
                 {
+                    let text = "…"
                     cell.bannerView.button.setImage(nil, for: .normal)
-                    cell.bannerView.button.setTitle(numberOfApps.description, for: .normal)
+                    cell.bannerView.button.setTitle(text, for: .normal)
                     cell.bannerView.button.tintColor = .white.withAlphaComponent(0.2)
+                    
+                    let font = UIFont.boldSystemFont(ofSize: 14)
+                    contentWidth = (text as NSString).size(withAttributes: [.font: font]).width
                     
                     let action = UIAction(identifier: .showDetails) { _ in
                         self.showSourceDetails(for: source)
@@ -244,36 +309,19 @@ private extension SourcesViewController
                     cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
                     cell.bannerView.button.removeAction(identifiedBy: .showError, for: .primaryActionTriggered)
                 }
+                
+                var config = cell.bannerView.button.configuration ?? UIButton.Configuration.plain()
+                config.cornerStyle = .capsule
+                let horizontalPadding = max(0, (31.0 - contentWidth) / 2.0)
+                config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: horizontalPadding, bottom: 0, trailing: horizontalPadding)
+                cell.bannerView.button.configuration = config
             }
             
-            let dateText: String
-            if let lastUpdatedDate = source.lastUpdatedDate
-            {
-                dateText = Date().relativeDateString(since: lastUpdatedDate, dateFormatter: Date.shortDateFormatter)
-            }
-            else
-            {
-                dateText = NSLocalizedString("Never", comment: "")
-            }
-                            
-            let text = String(format: NSLocalizedString("Last Updated: %@", comment: ""), dateText)
-            cell.bannerView.subtitleLabel.text = text
+            cell.bannerView.subtitleLabel.text = String(format: NSLocalizedString("Last Updated: %@", comment: ""), "…")
             cell.bannerView.subtitleLabel.numberOfLines = 1
-            
-            let numberOfAppsText: String
-            if #available(iOS 15, *)
-            {
-                let attributedOutput = AttributedString(localized: "^[\(numberOfApps) app](inflect: true)")
-                numberOfAppsText = String(attributedOutput.characters)
-            }
-            else
-            {
-                numberOfAppsText = ""
-            }
-            
-            let accessibilityLabel = source.name + "\n" + text + ".\n" + numberOfAppsText
-            cell.bannerView.accessibilityLabel = accessibilityLabel
-                        
+            cell.bannerView.accessibilityLabel = source.name
+            self.loadSummary(for: source, in: cell)
+
             if source.identifier != Source.altStoreIdentifier
             {
                 cell.accessories = [.delete(displayed: .whenEditing)]
@@ -288,19 +336,9 @@ private extension SourcesViewController
             // Make sure refresh button is correct size.
             cell.layoutIfNeeded()
         }
-        dataSource.prefetchHandler = { (source, indexPath, completionHandler) in
+        dataSource.prefetchHandler = { (source, indexPath) in
             guard let imageURL = source.effectiveIconURL else { return nil }
-            return RSTAsyncBlockOperation() { (operation) in
-                ImagePipeline.shared.loadImage(with: imageURL, progress: nil) { result in
-                    guard !operation.isCancelled else { return operation.finish() }
-                    
-                    switch result
-                    {
-                    case .success(let response): completionHandler(response.image, nil)
-                    case .failure(let error): completionHandler(nil, error)
-                    }
-                }
-            }
+            return try await ImagePipeline.shared.image(for: imageURL)
         }
         dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! AppBannerCollectionViewCell
@@ -316,6 +354,61 @@ private extension SourcesViewController
         return dataSource
     }
     
+    func loadSummary(for source: Source, in cell: AppBannerCollectionViewCell) {
+        let key = ObjectIdentifier(cell)
+        summaryJobs[key]?.cancel()
+        let job = BlockOperation()
+        summaryJobs[key] = job
+        // Only IDs and values cross queues; the private context is discarded with this job.
+        let sourceID = source.objectID
+        let name = source.name
+        let hasError = source.error != nil
+        let container = DatabaseManager.shared.persistentContainer
+        job.addExecutionBlock { [weak self, weak cell, weak job] in
+            guard let job, !job.isCancelled else { return }
+            let context = container.newBackgroundContext()
+            let summary: (Int, Date?)? = try? context.performAndWait {
+                guard !job.isCancelled, let record = try context.existingObject(with: sourceID) as? Source else {
+                    throw CancellationError()
+                }
+                let request = StoreApp.fetchRequest()
+                request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                    NSPredicate(format: "%K == %@", #keyPath(StoreApp._source), record),
+                    StoreApp.visibleAppsPredicate
+                ])
+                let count = try context.count(for: request)
+                return (count, record.mostRecentCatalogDate(unlessCancelled: { job.isCancelled }))
+            }
+            guard !job.isCancelled else { return }
+            DispatchQueue.main.async { [weak self, weak cell] in
+                guard let self, self.summaryJobs[key] === job else { return }
+                self.summaryJobs.removeValue(forKey: key)
+                guard let cell else { return }
+                guard let (count, lastUpdated) = summary else {
+                    cell.bannerView.subtitleLabel.text = NSLocalizedString("Catalog details unavailable", comment: "")
+                    if !hasError { cell.bannerView.button.setTitle("—", for: .normal) }
+                    return
+                }
+                let date = lastUpdated.map { Date().relativeDateString(since: $0, dateFormatter: Date.shortDateFormatter) }
+                    ?? NSLocalizedString("Never", comment: "")
+                let subtitle = String(format: NSLocalizedString("Last Updated: %@", comment: ""), date)
+                cell.bannerView.subtitleLabel.text = subtitle
+                let noun = AttributedString(localized: "^[\(count) app](inflect: true)")
+                cell.bannerView.accessibilityLabel = name + "\n" + subtitle + ".\n" + String(noun.characters)
+                if !hasError {
+                    let text = String(count)
+                    cell.bannerView.button.setTitle(text, for: .normal)
+                    let width = (text as NSString).size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14)]).width
+                    let padding = max(0, (31.0 - width) / 2)
+                    var config = cell.bannerView.button.configuration ?? .plain()
+                    config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: padding, bottom: 0, trailing: padding)
+                    cell.bannerView.button.configuration = config
+                }
+            }
+        }
+        summaryQueue.addOperation(job)
+    }
+
     @IBSegueAction
     func makeSourceDetailViewController(_ coder: NSCoder, sender: Any?) -> UIViewController?
     {
@@ -335,53 +428,41 @@ private extension SourcesViewController
 {
     func handleAddSourceDeepLink()
     {
-        guard let url = self.deepLinkSourceURL, self.view.window != nil else { return }
-        
-        // Only handle deep link once.
-        self.deepLinkSourceURL = nil
-        
-        self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
-        
-        func finish(_ result: Result<Void, Error>)
-        {
-            DispatchQueue.main.async {
-                switch result
-                {
-                case .success: break
-                case .failure(OperationError.cancelled): break
-                    
-                case .failure(var error as SourceError):
-                    let title = String(format: NSLocalizedString("“%@” could not be added to SideStore.", comment: ""), error.$source.name)
-                    error.errorTitle = title
-                    self.present(error)
-                    
-                case .failure(let error as NSError):
-                    self.present(error.withLocalizedTitle(NSLocalizedString("Unable to Add Source", comment: "")))
-                }
-                
-                self.navigationItem.leftBarButtonItem?.isIndicatingActivity = false
-            }
-        }
-        
-        AppManager.shared.fetchSource(sourceURL: url) { (result) in
-            do
+        Task {
+            guard let url = self.deepLinkSourceURL, self.view.window != nil else { return }
+            
+            // Only handle deep link once.
+            self.deepLinkSourceURL = nil
+            
+            self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
+            
+            func finish(_ result: Result<Void, Error>)
             {
-                // Use @Managed before calling perform() to keep
-                // strong reference to source.managedObjectContext.
-                @Managed var source = try result.get()
-                                
-                #if !BETA
-                guard let trustedSourceIDs = UserDefaults.shared.trustedSourceIDs, trustedSourceIDs.contains(source.identifier) else { throw SourceError(code: .unsupported, source: source) }
-                #endif
-                
                 DispatchQueue.main.async {
-                    self.showSourceDetails(for: source)
+                    switch result
+                    {
+                    case .success: break
+                    case .failure(let error) where error is CancellationError: break
+                        
+                    case .failure(var error as SourceError):
+                        let title = String(format: NSLocalizedString("“%@” could not be added to SideStore.", comment: ""), error.$source.name)
+                        error.errorTitle = title
+                        self.present(error)
+                        
+                    case .failure(let error as NSError):
+                        self.present(error.withLocalizedTitle(NSLocalizedString("Unable to Add Source", comment: "")))
+                    }
+                    
+                    self.navigationItem.leftBarButtonItem?.isIndicatingActivity = false
                 }
-                
-                finish(.success(()))
             }
-            catch
-            {
+            
+            let backgroundContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            do {
+                let source = try await AppManager.shared.fetchSource(sourceURL: url, managedObjectContext: backgroundContext)
+                await MainActor.run { showSourceDetails(for: source) }
+                finish(.success(()))
+            } catch {
                 finish(.failure(error))
             }
         }
@@ -477,6 +558,13 @@ private extension SourcesViewController
 
 extension SourcesViewController
 {
+    override func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath)
+    {
+        // UIKit can already have reassigned the cell during a batch update.
+        guard collectionView.indexPath(for: cell) == nil else { return }
+        summaryJobs.removeValue(forKey: ObjectIdentifier(cell))?.cancel()
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
         self.collectionView.deselectItem(at: indexPath, animated: true)
@@ -511,54 +599,3 @@ extension SourcesViewController: NSFetchedResultsControllerDelegate
     }
 }
 
-@available(iOS 17, *)
-#Preview(traits: .portrait) {
-    DatabaseManager.shared.startForPreview()
-    
-    let storyboard = UIStoryboard(name: "Sources", bundle: nil)
-    let sourcesViewController = storyboard.instantiateInitialViewController()!
-    
-    let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-    context.performAndWait {
-        _ = Source.make(name: "OatmealDome's AltStore Source",
-                        groupID: "me.oatmealdome.altstore",
-                        sourceURL: URL(string: "https://altstore.oatmealdome.me")!,
-                        context: context)
-        
-        _ = Source.make(name: "UTM Repository",
-                        groupID: "com.utmapp.repos.UTM",
-                        sourceURL: URL(string: "https://alt.getutm.app")!,
-                        context: context)
-        
-        _ = Source.make(name: "Flyinghead",
-                        groupID: "com.flyinghead.source",
-                        sourceURL: URL(string: "https://flyinghead.github.io/flycast-builds/altstore.json")!,
-                        context: context)
-        
-        _ = Source.make(name: "Provenance",
-                        groupID: "org.provenance-emu.AltStore",
-                        sourceURL: URL(string: "https://provenance-emu.com/apps.json")!,
-                        context: context)
-        
-        _ = Source.make(name: "PojavLauncher Repository",
-                        groupID: "dev.crystall1ne.repos.PojavLauncher",
-                        sourceURL: URL(string: "http://alt.crystall1ne.dev")!,
-                        context: context)
-        
-        try! context.save()
-    }
-    
-    AppManager.shared.fetchSources { result in
-        do
-        {
-            let (_, context) = try result.get()
-            try context.save()
-        }
-        catch
-        {
-            debugLog("Preview failed to fetch sources: \(error)")
-        }
-    }
-    
-    return sourcesViewController
-}

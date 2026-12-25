@@ -6,11 +6,10 @@
 //  Copyright © 2023 Riley Testut. All rights reserved.
 //
 
-import UIKit
+@preconcurrency import UIKit
 import CoreData
-import AltStoreCore
-
-import Nuke
+import Combine
+@preconcurrency import Nuke
 
 extension UIAction.Identifier
 {
@@ -56,12 +55,35 @@ extension FeaturedViewController
 
 class FeaturedViewController: UICollectionViewController
 {
-    private lazy var dataSource = self.makeDataSource()
-    private lazy var recentlyUpdatedDataSource = self.makeRecentlyUpdatedDataSource()
-    private lazy var categoriesDataSource = self.makeCategoriesDataSource()
-    private lazy var featuredAppsDataSource = self.makeFeaturedAppsDataSource()
+    // Browse's storyboard root. Store only the current shelf page, never a live FRC over the whole catalog.
+    private static let pageSize = 6
+    private struct PageIDs: @unchecked Sendable {
+        // NSManagedObjectID is thread-safe; no NSManagedObject ever crosses contexts.
+        let recent: [NSManagedObjectID]
+        let categories: [String]
+        let shelves: [(NSManagedObjectID, [NSManagedObjectID])]
+        let hasNext: Bool
+    }
+    private var recent: [StoreApp] = []
+    private var categories: [StoreCategory] = []
+    private var shelves: [(source: Source, apps: [StoreApp])] = []
+    private var page = 0
+    private var hasNext = false
+    private var loading = false
+    private var task: Task<Void, Never>?
+    private var generation = UUID()
+    private var updates: AnyCancellable?
+    private var needsRefresh = true
+    private var appeared = false
+    private lazy var reader = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+    private lazy var nextSourcePageItem = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(nextShelfPage))
+    private lazy var previousSourcePageItem = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(previousShelfPage))
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private var pendingPositionSnapshot: ViewPositionSnapshot?
+    private var lastSnapshotLeftInset: CGFloat = 0
+    private var appliedHorizontalMargins: [CGFloat] = []
     
-    private var searchController: RSTSearchController!
+    private var searchController: UISearchController!
     private var searchBrowseViewController: BrowseViewController!
     
     override func viewDidLoad()
@@ -73,9 +95,19 @@ class FeaturedViewController: UICollectionViewController
         let layout = Self.makeLayout()
         self.collectionView.collectionViewLayout = layout
         
-        self.dataSource.proxy = self
-        self.collectionView.dataSource = self.dataSource
-        self.collectionView.prefetchDataSource = self.dataSource
+        self.collectionView.dataSource = self
+        self.collectionView.prefetchDataSource = nil
+        self.collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "EmptyShelf")
+        previousSourcePageItem.accessibilityLabel = NSLocalizedString("Previous sources", comment: "")
+        nextSourcePageItem.accessibilityLabel = NSLocalizedString("Next sources", comment: "")
+        spinner.hidesWhenStopped = true
+        self.collectionView.backgroundView = spinner
+        self.updatePaging()
+        updates = AppManager.shared.$updateSourcesResult.dropFirst().receive(on: RunLoop.main).sink { [weak self] result in
+            guard let self, case .some(.success) = result else { return }
+            self.needsRefresh = true
+            if self.appeared { self.loadPage(self.page) }
+        }
         
         self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: ReuseID.recent.rawValue)
         self.collectionView.register(LargeIconCollectionViewCell.self, forCellWithReuseIdentifier: ReuseID.category.rawValue)
@@ -95,20 +127,69 @@ class FeaturedViewController: UICollectionViewController
             return browseViewController
         }
         
-        self.searchController = RSTSearchController(searchResultsController: self.searchBrowseViewController)
-        self.searchController.searchableKeyPaths = [#keyPath(StoreApp.name),
-                                                    #keyPath(StoreApp.developerName),
-                                                    #keyPath(StoreApp.subtitle),
-                                                    #keyPath(StoreApp.bundleIdentifier)]
-        self.searchController.searchHandler = { [weak searchBrowseViewController] (searchValue, _) in
-            searchBrowseViewController?.searchPredicate = searchValue.predicate
-            return nil
-        }
+        self.searchController = UISearchController(searchResultsController: self.searchBrowseViewController)
+        self.searchController.searchResultsUpdater = self
+        self.searchController.obscuresBackgroundDuringPresentation = false
         
+        #if !os(tvOS)
         self.navigationItem.searchController = self.searchController
         self.navigationItem.hidesSearchBarWhenScrolling = true
         
         self.navigationItem.largeTitleDisplayMode = .always
+        #endif
+    }
+    
+    /// Cells and every kind of supplementary view (section titles, source headers, "See All"), not just the standard header/footer kinds.
+    private var allLayoutRoots: [UIView]
+    {
+        // Includes the orthogonal scrolling container that holds the Categories cells, which isn't a reusable view itself.
+        return self.collectionView.subviews.filter { !($0 is UIImageView) }
+    }
+    
+    override func viewSafeAreaInsetsDidChange()
+    {
+        super.viewSafeAreaInsetsDidChange()
+        
+        debugLog("[SidebarAnimation] Browse: safe area changed, left inset \(self.view.safeAreaInsets.left)")
+        guard self.viewIfLoaded?.window != nil, !self.appliedHorizontalMargins.isEmpty else { return }
+        let left = self.view.safeAreaInsets.left
+        guard abs(left - self.lastSnapshotLeftInset) > 0.5 else { return }
+        self.lastSnapshotLeftInset = left
+        self.pendingPositionSnapshot = ViewPositionSnapshot(roots: self.allLayoutRoots)
+    }
+    
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        self.applyPhoneTitleMargin()
+        
+        // Same flow as News and My Apps: react to the margins changing, apply the layout instantly, then slide
+        // every view from where it was. Needs proper testing.
+        let margins = [self.view.layoutMargins.left, self.view.layoutMargins.right]
+        
+        // The snapshot is taken when the safe area changes, which is the first layout pass of the sidebar resize.
+        // Waiting for the margins instead ran the glide one pass late, after UIKit had already moved the cards.
+        let marginsChanged = margins != self.appliedHorizontalMargins
+        guard marginsChanged || self.pendingPositionSnapshot != nil else { return }
+        
+        let isInitialPass = self.appliedHorizontalMargins.isEmpty
+        self.appliedHorizontalMargins = margins
+        guard !isInitialPass else { self.pendingPositionSnapshot = nil; return }
+        
+        let snapshot = self.pendingPositionSnapshot ?? ViewPositionSnapshot(roots: self.allLayoutRoots)
+        self.pendingPositionSnapshot = nil
+        
+        UIView.performWithoutAnimation {
+            self.collectionView.collectionViewLayout.invalidateLayout()
+            self.collectionView.layoutIfNeeded()
+        }
+        snapshot.animateToCurrent(label: "Browse")
+    }
+    
+    override func viewLayoutMarginsDidChange()
+    {
+        super.viewLayoutMarginsDidChange()
+        self.view.setNeedsLayout()
     }
     
     override func viewDidAppear(_ animated: Bool) 
@@ -116,7 +197,22 @@ class FeaturedViewController: UICollectionViewController
         super.viewDidAppear(animated)
         
         self.navigationController?.navigationBar.tintColor = .altPrimary
+        appeared = true
+        if needsRefresh && !loading { loadPage(page) }
     }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        appeared = false
+        generation = UUID()
+        task?.cancel()
+        task = nil
+        loading = false
+        needsRefresh = true
+        spinner.stopAnimating()
+    }
+
+    deinit { task?.cancel() }
 }
 
 private extension FeaturedViewController
@@ -188,7 +284,7 @@ private extension FeaturedViewController
                 return layoutSection
                 
             case _ where section.isFeaturedAppsSection:
-                let itemHeight: NSCollectionLayoutDimension = if #available(iOS 17, *) { .uniformAcrossSiblings(estimate: 350) } else { .estimated(350) }
+                let itemHeight: NSCollectionLayoutDimension = if #available(iOS 17, tvOS 17, *) { .uniformAcrossSiblings(estimate: 350) } else { .estimated(350) }
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: itemHeight)
                 let item = NSCollectionLayoutItem(layoutSize: itemSize)
                 
@@ -196,9 +292,10 @@ private extension FeaturedViewController
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
                 group.interItemSpacing = .fixed(spacing)
                 
-                let titleHeader = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: titleSize, elementKind: ElementKind.sourceHeader.rawValue, alignment: .topLeading)
+                let sourceHeaderSize = NSCollectionLayoutSize(widthDimension: .estimated(100), heightDimension: .absolute(30))
+                let titleHeader = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: sourceHeaderSize, elementKind: ElementKind.sourceHeader.rawValue, alignment: .topLeading)
                 
-                let buttonSize = NSCollectionLayoutSize(widthDimension: .estimated(44), heightDimension: .estimated(20))
+                let buttonSize = NSCollectionLayoutSize(widthDimension: .estimated(70), heightDimension: .absolute(30))
                 let buttonHeader = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: buttonSize, elementKind: ElementKind.button.rawValue, alignment: .topTrailing)
                 
                 let layoutSection = NSCollectionLayoutSection(group: group)
@@ -216,218 +313,116 @@ private extension FeaturedViewController
         return layout
     }
     
-    func makeDataSource() -> RSTCompositeCollectionViewPrefetchingDataSource<StoreApp, UIImage>
-    {
-        let featuredHeaderDataSource = RSTDynamicCollectionViewDataSource<StoreApp>()
-        featuredHeaderDataSource.numberOfSectionsHandler = { 1 }
-        featuredHeaderDataSource.numberOfItemsHandler = { _ in 0 }
-        
-        let dataSource = RSTCompositeCollectionViewPrefetchingDataSource<StoreApp, UIImage>(dataSources: [self.recentlyUpdatedDataSource, self.categoriesDataSource, featuredHeaderDataSource, self.featuredAppsDataSource])
-        dataSource.predicate = StoreApp.visibleAppsPredicate // Ensure we never accidentally show hidden apps
-        return dataSource
+    func updatePaging() {
+        previousSourcePageItem.isEnabled = page > 0 && !loading
+        nextSourcePageItem.isEnabled = hasNext && !loading
+        navigationItem.rightBarButtonItems = (page > 0 || hasNext) ? [nextSourcePageItem, previousSourcePageItem] : []
     }
-    
-    func makeRecentlyUpdatedDataSource() -> RSTFetchedResultsCollectionViewPrefetchingDataSource<StoreApp, UIImage>
-    {
-        let fetchRequest = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
-        fetchRequest.returnsObjectsAsFaults = false
-        fetchRequest.sortDescriptors = [
-            NSSortDescriptor(keyPath: \StoreApp.latestSupportedVersion?.date, ascending: false),
-            NSSortDescriptor(keyPath: \StoreApp.name, ascending: true),
-            NSSortDescriptor(keyPath: \StoreApp.bundleIdentifier, ascending: true),
-            NSSortDescriptor(keyPath: \StoreApp.sourceIdentifier, ascending: true),
-        ]
-        
-        let dataSource = RSTFetchedResultsCollectionViewPrefetchingDataSource<StoreApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
-        dataSource.cellIdentifierHandler = { _ in ReuseID.recent.rawValue }
-        dataSource.liveFetchLimit = 10 // Show 10 most recently updated apps
-        dataSource.cellConfigurationHandler = { cell, storeApp, indexPath in
-            let cell = cell as! AppBannerCollectionViewCell
-            cell.tintColor = storeApp.tintColor
-            cell.contentView.preservesSuperviewLayoutMargins = false
-            cell.contentView.layoutMargins = .zero
-            
-            cell.bannerView.button.isIndicatingActivity = false
-            cell.bannerView.configure(for: storeApp)
-            
-            if let versionDate = storeApp.latestSupportedVersion?.date
-            {
-                cell.bannerView.subtitleLabel.text = Date().relativeDateString(since: versionDate, dateFormatter: Date.mediumDateFormatter)
-            }
-            
-            cell.bannerView.button.addTarget(self, action: #selector(FeaturedViewController.performAppAction), for: .primaryActionTriggered)
-            
-            cell.bannerView.iconImageView.image = nil
-            cell.bannerView.iconImageView.isIndicatingActivity = true
-        }
-        dataSource.prefetchHandler = { (storeApp, indexPath, completion) -> Foundation.Operation? in
-            return RSTAsyncBlockOperation { (operation) in
-                storeApp.managedObjectContext?.perform {
-                    ImagePipeline.shared.loadImage(with: storeApp.iconURL, progress: nil) { result in
-                        guard !operation.isCancelled else { return operation.finish() }
-                        
-                        switch result
-                        {
-                        case .success(let response): completion(response.image, nil)
-                        case .failure(let error): completion(nil, error)
-                        }
+
+    @objc func nextShelfPage() { if hasNext && !loading { loadPage(page + 1) } }
+    @objc func previousShelfPage() { if page > 0 && !loading { loadPage(page - 1) } }
+
+    func loadPage(_ requested: Int) {
+        task?.cancel()
+        let token = UUID()
+        generation = token
+        loading = true
+        needsRefresh = false
+        updatePaging()
+        spinner.startAnimating()
+        let context = reader
+        let pageSize = Self.pageSize
+        let before = CFAbsoluteTimeGetCurrent()
+        task = Task { [weak self] in
+            do {
+                let result: PageIDs = try await context.perform {
+                    try Task.checkCancellation()
+                    let visible = StoreApp.visibleAppsPredicate
+                    func appIDs(_ filter: NSPredicate?, _ order: [NSSortDescriptor], _ limit: Int) throws -> [NSManagedObjectID] {
+                        let q = NSFetchRequest<NSManagedObjectID>(entityName: "StoreApp")
+                        q.resultType = .managedObjectIDResultType
+                        q.includesPendingChanges = false
+                        q.fetchLimit = limit
+                        q.predicate = filter.map { NSCompoundPredicate(andPredicateWithSubpredicates: [visible, $0]) } ?? visible
+                        q.sortDescriptors = order
+                        return try context.fetch(q)
                     }
-                }
-            }
-        }
-        dataSource.prefetchCompletionHandler = { [weak dataSource] (cell, image, indexPath, error) in
-            let cell = cell as! AppBannerCollectionViewCell
-            cell.bannerView.iconImageView.image = image
-            cell.bannerView.iconImageView.isIndicatingActivity = false
-            
-            if let error, let dataSource
-            {
-                let app = dataSource.item(at: indexPath)
-                debugLog("Failed to app icon from \(app.iconURL). \(error.localizedDescription)")
-            }
-        }
-        
-        return dataSource
-    }
-    
-    func makeCategoriesDataSource() -> RSTCompositeCollectionViewDataSource<StoreApp>
-    {
-        let knownCategories = StoreCategory.allCases.filter { $0 != .other }.map { $0.rawValue }
-        
-        let knownFetchRequest = StoreApp.fetchRequest()
-        knownFetchRequest.predicate = NSPredicate(format: "%K IN %@", #keyPath(StoreApp._category), knownCategories)
-        knownFetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \StoreApp._category, ascending: true),
-                                             NSSortDescriptor(keyPath: \StoreApp.bundleIdentifier, ascending: true),
-                                             NSSortDescriptor(keyPath: \StoreApp.sourceIdentifier, ascending: true)]
-        
-        let unknownFetchRequest = StoreApp.fetchRequest()
-        unknownFetchRequest.predicate = StoreApp.otherCategoryPredicate
-        unknownFetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \StoreApp._category, ascending: true),
-                                               NSSortDescriptor(keyPath: \StoreApp.bundleIdentifier, ascending: true),
-                                               NSSortDescriptor(keyPath: \StoreApp.sourceIdentifier, ascending: true)]
-        
-        let knownController = NSFetchedResultsController(fetchRequest: knownFetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: #keyPath(StoreApp._category), cacheName: nil)
-        let knownDataSource = RSTFetchedResultsCollectionViewDataSource<StoreApp>(fetchedResultsController: knownController)
-        knownDataSource.liveFetchLimit = 1 // One app per category
-        
-        let unknownController = NSFetchedResultsController(fetchRequest: unknownFetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: nil, cacheName: nil)
-        let unknownDataSource = RSTFetchedResultsCollectionViewDataSource<StoreApp>(fetchedResultsController: unknownController)
-        unknownDataSource.liveFetchLimit = 1
-        
-        // Use composite data source to ensure "Other" category is always last.
-        let dataSource = RSTCompositeCollectionViewDataSource<StoreApp>(dataSources: [knownDataSource, unknownDataSource])
-        dataSource.shouldFlattenSections = true // Combine into single section, with one StoreApp per category.
-        dataSource.cellIdentifierHandler = { _ in ReuseID.category.rawValue }
-        dataSource.cellConfigurationHandler = { cell, storeApp, indexPath in
-            let category = storeApp.category ?? .other
-            
-            let cell = cell as! LargeIconCollectionViewCell
-            cell.textLabel.text = category.localizedName
-            cell.imageView.image = UIImage(systemName: category.symbolName)
-            
-            var background = UIBackgroundConfiguration.clear()
-            background.backgroundColor = category.tintColor
-            background.cornerRadius = 16
-            cell.backgroundConfiguration = background
-        }
-        
-        return dataSource
-    }
-    
-    func makeFeaturedAppsDataSource() -> RSTCompositeCollectionViewPrefetchingDataSource<StoreApp, UIImage>
-    {
-        let fetchRequest = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
-        fetchRequest.returnsObjectsAsFaults = false
-        fetchRequest.sortDescriptors = [
-            // Sort by Source first to group into sections.
-            NSSortDescriptor(keyPath: \StoreApp._source?.featuredSortID, ascending: true),
-            
-            // Show uninstalled apps first.
-            // Sorting by StoreApp.installedApp crashes because InstalledApp does not respond to compare:
-            // Instead, sort by StoreApp.installedApp.storeApp.source.sourceIdentifier, which will be either nil OR source ID.
-            NSSortDescriptor(keyPath: \StoreApp.installedApp?.storeApp?.sourceIdentifier, ascending: true),
-            
-            // Show featured apps first.
-            // Sorting by StoreApp.featuringSource crashes because Source does not respond to compare:
-            // Instead, sort by StoreApp.featuringSource.identifier, which will be either nil OR source ID.
-            NSSortDescriptor(keyPath: \StoreApp.featuringSource?.identifier, ascending: false),
-            
-            // Randomize order within sections.
-            NSSortDescriptor(keyPath: \StoreApp.featuredSortID, ascending: true),
-            
-            // Sanity check to ensure stable ordering
-            NSSortDescriptor(keyPath: \StoreApp.bundleIdentifier, ascending: true)
-        ]
-        
-        let sourceHasRemainingAppsPredicate = NSPredicate(format:
-            """
-            SUBQUERY(%K, $app,
-                ($app.%K != %@) AND ($app.%K == nil)
-            ).@count > 0
-            """,
-            #keyPath(StoreApp._source._apps),
-            #keyPath(StoreApp.bundleIdentifier),
-            StoreApp.altstoreAppID,
-            #keyPath(StoreApp.installedApp)
-        )
-        
-        let primaryFetchRequest = fetchRequest.copy() as! NSFetchRequest<StoreApp>
-        primaryFetchRequest.predicate = sourceHasRemainingAppsPredicate
-        
-        let primaryController = NSFetchedResultsController(fetchRequest: primaryFetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: #keyPath(StoreApp._source.featuredSortID), cacheName: nil)
-        let primaryDataSource = RSTFetchedResultsCollectionViewDataSource<StoreApp>(fetchedResultsController: primaryController)
-        primaryDataSource.liveFetchLimit = 5
-        
-        let secondaryFetchRequest = fetchRequest.copy() as! NSFetchRequest<StoreApp>
-        secondaryFetchRequest.predicate = NSCompoundPredicate(notPredicateWithSubpredicate: sourceHasRemainingAppsPredicate)
-        
-        let secondaryController = NSFetchedResultsController(fetchRequest: secondaryFetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: #keyPath(StoreApp._source.featuredSortID), cacheName: nil)
-        let secondaryDataSource = RSTFetchedResultsCollectionViewDataSource<StoreApp>(fetchedResultsController: secondaryController)
-        secondaryDataSource.liveFetchLimit = 5
-        
-        // Ensure sources with no remaining apps always come last.
-        let dataSource = RSTCompositeCollectionViewPrefetchingDataSource<StoreApp, UIImage>(dataSources: [primaryDataSource, secondaryDataSource])
-        dataSource.cellIdentifierHandler = { _ in ReuseID.featuredApp.rawValue }
-        dataSource.cellConfigurationHandler = { cell, storeApp, indexPath in
-            let cell = cell as! AppCardCollectionViewCell
-            cell.configure(for: storeApp)
-            cell.prefersPagingScreenshots = false
-            
-            cell.bannerView.button.addTarget(self, action: #selector(FeaturedViewController.performAppAction), for: .primaryActionTriggered)
-            cell.bannerView.sourceIconImageView.isHidden = true
-            
-            cell.bannerView.iconImageView.image = nil
-            cell.bannerView.iconImageView.isIndicatingActivity = true
-        }
-        dataSource.prefetchHandler = { (storeApp, indexPath, completion) -> Foundation.Operation? in
-            return RSTAsyncBlockOperation { (operation) in
-                storeApp.managedObjectContext?.perform {
-                    ImagePipeline.shared.loadImage(with: storeApp.iconURL, progress: nil) { result in
-                        guard !operation.isCancelled else { return operation.finish() }
-                        
-                        switch result
-                        {
-                        case .success(let response): completion(response.image, nil)
-                        case .failure(let error): completion(nil, error)
-                        }
+                    let tie = [NSSortDescriptor(key: "bundleIdentifier", ascending: true),
+                               NSSortDescriptor(key: "sourceIdentifier", ascending: true)]
+                    let recent = try appIDs(nil, [NSSortDescriptor(keyPath: \StoreApp.latestSupportedVersion?.date, ascending: false),
+                                                  NSSortDescriptor(key: "name", ascending: true)] + tie, 10)
+                    // At most one matching ID per declared category, including malformed/nil raw categories as Other.
+                    var categoryNames = [String]()
+                    for category in StoreCategory.allCases {
+                        try Task.checkCancellation()
+                        let filter = category == .other ? StoreApp.otherCategoryPredicate :
+                            NSPredicate(format: "%K == %@", #keyPath(StoreApp._category), category.rawValue)
+                        if try !appIDs(filter, [], 1).isEmpty { categoryNames.append(category.rawValue) }
                     }
+                    let q = NSFetchRequest<NSManagedObjectID>(entityName: "Source")
+                    q.resultType = .managedObjectIDResultType
+                    q.includesPendingChanges = false
+                    q.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true), NSSortDescriptor(key: "identifier", ascending: true)]
+                    q.fetchOffset = requested * pageSize
+                    q.fetchLimit = pageSize + 1
+                    let sources = try context.fetch(q)
+                    var groups = [(NSManagedObjectID, [NSManagedObjectID])]()
+                    for id in sources.prefix(pageSize) {
+                        try Task.checkCancellation()
+                        let source = context.object(with: id)
+                        let filter = NSPredicate(format: "%K == %@", #keyPath(StoreApp._source), source)
+                        let order = [NSSortDescriptor(keyPath: \StoreApp.installedApp?.storeApp?.sourceIdentifier, ascending: true),
+                                     NSSortDescriptor(keyPath: \StoreApp.featuringSource?.identifier, ascending: false),
+                                     NSSortDescriptor(keyPath: \StoreApp.featuredSortID, ascending: true)] + tie
+                        groups.append((id, try appIDs(filter, order, 5)))
+                    }
+                    return PageIDs(recent: recent, categories: categoryNames, shelves: groups, hasNext: sources.count > pageSize)
                 }
+                try Task.checkCancellation()
+                guard let self, self.generation == token else { return }
+                if result.shelves.isEmpty && requested > 0 { self.loadPage(0); return }
+                let viewContext = DatabaseManager.shared.viewContext
+                func app(_ id: NSManagedObjectID) -> StoreApp? {
+                    return (try? viewContext.existingObject(with: id)) as? StoreApp
+                }
+                self.recent = result.recent.compactMap(app)
+                self.categories = result.categories.compactMap(StoreCategory.init(rawValue:))
+                self.shelves = result.shelves.compactMap { entry in
+                    guard let source = (try? viewContext.existingObject(with: entry.0)) as? Source else { return nil }
+                    return (source: source, apps: entry.1.compactMap(app))
+                }
+                let pageChanged = self.page != requested
+                self.page = requested
+                self.hasNext = result.hasNext
+                self.loading = false
+                self.spinner.stopAnimating()
+                self.updatePaging()
+                self.collectionView.reloadData()
+                if pageChanged && !self.shelves.isEmpty {
+                    self.collectionView.scrollToItem(at: IndexPath(item: 0, section: 3), at: .top, animated: false)
+                }
+                debugLog("Featured Browse page \(requested + 1): \(self.shelves.count) sources, \(CFAbsoluteTimeGetCurrent() - before)s")
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, self.generation == token else { return }
+                self.loading = false
+                self.needsRefresh = true
+                self.spinner.stopAnimating()
+                self.updatePaging()
+                let toast = ToastView(error: error)
+                toast.show(in: self)
             }
         }
-        dataSource.prefetchCompletionHandler = { [weak dataSource] (cell, image, indexPath, error) in
-            let cell = cell as! AppCardCollectionViewCell
-            cell.bannerView.iconImageView.image = image
-            cell.bannerView.iconImageView.isIndicatingActivity = false
-            
-            if let error = error, let dataSource
-            {
-                let app = dataSource.item(at: indexPath)
-                debugLog("Failed to app icon from \(app.iconURL). \(error.localizedDescription)")
-            }
-        }
-        
-        return dataSource
     }
+
+    func app(at indexPath: IndexPath) -> StoreApp? {
+        if indexPath.section == 0 { return recent.indices.contains(indexPath.item) ? recent[indexPath.item] : nil }
+        let index = indexPath.section - 3
+        guard shelves.indices.contains(index), shelves[index].apps.indices.contains(indexPath.item) else { return nil }
+        return shelves[index].apps[indexPath.item]
+    }
+
 }
 
 private extension FeaturedViewController
@@ -479,7 +474,7 @@ private extension FeaturedViewController
         let point = self.collectionView.convert(sender.center, from: sender.superview)
         guard let indexPath = self.collectionView.indexPathForItem(at: point) else { return }
         
-        let storeApp = self.dataSource.item(at: indexPath)
+        guard let storeApp = self.app(at: indexPath) else { return }
         
         // if let installedApp = storeApp.installedApp, !installedApp.isUpdateAvailable
         if let installedApp = storeApp.installedApp, !installedApp.hasUpdate
@@ -495,48 +490,51 @@ private extension FeaturedViewController
     
     func install(_ storeApp: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
-        let previousProgress = AppManager.shared.installationProgress(for: storeApp)
-        guard previousProgress == nil else {
-            previousProgress?.cancel()
-            return
-        }
-        
-        // if let installedApp = storeApp.installedApp, installedApp.isUpdateAvailable
-        if let installedApp = storeApp.installedApp, installedApp.hasUpdate
-        {
-            let progress = AppManager.shared.update(installedApp, presentingViewController: self, completionHandler: finish(_:))
-            progressUpdateHandler(progress)
-        }
-        else
-        {
-            let group = AppManager.shared.install(storeApp, presentingViewController: self, completionHandler: finish(_:))
-            progressUpdateHandler(group.progress)
-        }
-        
-        func finish(_ result: Result<InstalledApp, Error>)
-        {
-            DispatchQueue.main.async {
-                switch result
-                {
-                case .failure(OperationError.cancelled): break // Ignore
-                case .failure(let error):
-                    let toastView = ToastView(error: error)
-                    toastView.opensErrorLog = true
-                    toastView.show(in: self)
+        InstallAppDialog.present(storeApp: storeApp, from: self) { [weak self] in
+            guard let self else { return }
+            let previousProgress = AppManager.shared.installationProgress(for: storeApp)
+            guard previousProgress == nil else {
+                previousProgress?.cancel()
+                return
+            }
+            
+            // if let installedApp = storeApp.installedApp, installedApp.isUpdateAvailable
+            if let installedApp = storeApp.installedApp, installedApp.hasUpdate
+            {
+                let progress = AppManager.shared.update(installedApp, presentingViewController: self, completionHandler: finish(_:))
+                progressUpdateHandler(progress)
+            }
+            else
+            {
+                let group = AppManager.shared.install(.app(storeApp), presentingViewController: self, completionHandler: finish(_:))
+                progressUpdateHandler(group.progress)
+            }
+            
+            func finish(_ result: Result<InstalledApp, Error>)
+            {
+                DispatchQueue.main.async {
+                    switch result
+                    {
+                    case .failure(let error) where error is CancellationError: break // Ignore
+                    case .failure(let error):
+                        let toastView = ToastView(error: error)
+                        toastView.opensErrorLog = true
+                        toastView.show(in: self)
+                        
+                    case .success:
+                        debugLog("Installed app \(storeApp.bundleIdentifier) from FeaturedViewController.")
+                    }
                     
-                case .success:
-                    debugLog("Installed app \(storeApp.bundleIdentifier) from FeaturedViewController.")
-                }
-                
-                for indexPath in self.collectionView.indexPathsForVisibleItems
-                {
-                    // Only need to reload if it's still visible.
-                    
-                    let item = self.dataSource.item(at: indexPath)
-                    guard item == storeApp else { continue }
-                    
-                    UIView.performWithoutAnimation {
-                        self.collectionView.reloadItems(at: [indexPath])
+                    for indexPath in self.collectionView.indexPathsForVisibleItems
+                    {
+                        // Only need to reload if it's still visible.
+                        
+                        let item = self.app(at: indexPath)
+                        guard item == storeApp else { continue }
+                        
+                        UIView.performWithoutAnimation {
+                            self.collectionView.reloadItems(at: [indexPath])
+                        }
                     }
                 }
             }
@@ -551,6 +549,75 @@ private extension FeaturedViewController
 
 extension FeaturedViewController
 {
+    override func numberOfSections(in collectionView: UICollectionView) -> Int {
+        return 3 + shelves.count
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        switch section {
+        case 0: return recent.count
+        case 1: return categories.count
+        case 2: return 0
+        default: return shelves.indices.contains(section - 3) ? max(1, shelves[section - 3].apps.count) : 0
+        }
+    }
+
+    override func collectionView(_ cv: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+        if path.section == 1 {
+            let cell = cv.dequeueReusableCell(withReuseIdentifier: ReuseID.category.rawValue, for: path) as! LargeIconCollectionViewCell
+            let category = categories[path.item]
+            cell.textLabel.text = category.localizedName
+            cell.imageView.image = UIImage(systemName: category.symbolName)
+            var background = UIBackgroundConfiguration.clear()
+            background.backgroundColor = category.tintColor
+            background.cornerRadius = 16
+            cell.backgroundConfiguration = background
+            return cell
+        }
+        guard let app = self.app(at: path) else {
+            let cell = cv.dequeueReusableCell(withReuseIdentifier: "EmptyShelf", for: path) as! UICollectionViewListCell
+            var content = UIListContentConfiguration.cell()
+            content.text = NSLocalizedString("No visible apps in this source", comment: "")
+            cell.contentConfiguration = content
+            return cell
+        }
+        let cell: UICollectionViewCell
+        let banner: AppBannerView
+        if path.section == 0 {
+            let recentCell = cv.dequeueReusableCell(withReuseIdentifier: ReuseID.recent.rawValue, for: path) as! AppBannerCollectionViewCell
+            recentCell.tintColor = app.tintColor
+            recentCell.contentView.preservesSuperviewLayoutMargins = false
+            recentCell.contentView.layoutMargins = .zero
+            banner = recentCell.bannerView
+            banner.button.isIndicatingActivity = false
+            banner.configure(for: app)
+            if let date = app.latestSupportedVersion?.date {
+                banner.subtitleLabel.text = Date().relativeDateString(since: date, dateFormatter: Date.mediumDateFormatter)
+            }
+            cell = recentCell
+        } else {
+            let card = cv.dequeueReusableCell(withReuseIdentifier: ReuseID.featuredApp.rawValue, for: path) as! AppCardCollectionViewCell
+            card.configure(for: app)
+            card.prefersPagingScreenshots = false
+            banner = card.bannerView
+            banner.sourceIconImageView.isHidden = true
+            cell = card
+        }
+        banner.button.removeTarget(self, action: #selector(performAppAction(_:)), for: .primaryActionTriggered)
+        banner.button.addTarget(self, action: #selector(performAppAction(_:)), for: .primaryActionTriggered)
+        banner.iconImageView.image = nil
+        banner.iconImageView.isIndicatingActivity = true
+        let id = app.objectID
+        let url = app.iconURL
+        Task { @MainActor [weak self, weak cell, weak banner] in
+            let image = try? await ImagePipeline.shared.image(for: url)
+            guard let self, let cell, let actual = self.collectionView.indexPath(for: cell), self.app(at: actual)?.objectID == id else { return }
+            banner?.iconImageView.image = image
+            banner?.iconImageView.isIndicatingActivity = false
+        }
+        return cell
+    }
+
     override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView
     {
         let section = Section(rawValue: indexPath.section)
@@ -560,11 +627,10 @@ extension FeaturedViewController
         case ElementKind.sourceHeader.rawValue:
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! IconButtonCollectionReusableView
             
-            let indexPath = IndexPath(item: 0, section: indexPath.section)
-            let storeApp = self.dataSource.item(at: indexPath)
+            let source = shelves[indexPath.section - 3].source
             
             var content = UIListContentConfiguration.plainHeader()
-            content.text = storeApp.source?.name ?? NSLocalizedString("Unknown Source", comment: "")
+            content.text = source.name
             content.textProperties.numberOfLines = 1
             
             content.directionalLayoutMargins.leading = 0
@@ -578,16 +644,15 @@ extension FeaturedViewController
                 headerView.titleButton.layoutIfNeeded()
             }
             
-            headerView.iconButton.backgroundColor = storeApp.source?.effectiveTintColor?.adjustedForDisplay
+            headerView.iconButton.backgroundColor = source.effectiveTintColor?.adjustedForDisplay
             headerView.iconButton.setImage(nil, for: .normal)
             
-            if let iconURL = storeApp.source?.effectiveIconURL
+            if let iconURL = source.effectiveIconURL
             {
-                ImagePipeline.shared.loadImage(with: iconURL) { result in
-                    guard case .success(let image) = result else { return }
-
+                Task { @MainActor [weak self, weak headerView] in
+                    guard let image = try? await ImagePipeline.shared.image(for: iconURL), let self, let headerView, self.collectionView.supplementaryView(forElementKind: kind, at: indexPath) === headerView, self.shelves.indices.contains(indexPath.section - 3), self.shelves[indexPath.section - 3].source.objectID == source.objectID else { return }
                     headerView.iconButton.backgroundColor = .white
-                    headerView.iconButton.setImage(image.image, for: .normal)
+                    headerView.iconButton.setImage(image, for: .normal)
                 }
             }
             
@@ -596,7 +661,7 @@ extension FeaturedViewController
             {
                 button.removeAction(identifiedBy: .showSourceDetails, for: .primaryActionTriggered)
                 
-                if let source = storeApp.source
+                do
                 {
                     let action = UIAction(identifier: .showSourceDetails) { [weak self] _ in
                         self?.showSourceDetails(for: source)
@@ -612,12 +677,11 @@ extension FeaturedViewController
             
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! UICollectionViewListCell
             
-            var content: UIListContentConfiguration = if #available(iOS 15, *) {
-                .prominentInsetGroupedHeader()
-            }
-            else {
-                .groupedHeader()
-            }
+            #if !os(tvOS)
+            var content: UIListContentConfiguration = .prominentInsetGroupedHeader()
+            #else
+            var content: UIListContentConfiguration = .groupedHeader()
+            #endif
             
             switch section
             {
@@ -636,18 +700,39 @@ extension FeaturedViewController
         case ElementKind.button.rawValue where section.isFeaturedAppsSection:
             let buttonView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! ButtonCollectionReusableView
             
-            let indexPath = IndexPath(item: 0, section: indexPath.section)
-            let storeApp = self.dataSource.item(at: indexPath)
+            let source = shelves[indexPath.section - 3].source
             
-            buttonView.tintColor = storeApp.source?.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
+            buttonView.tintColor = source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
             
             buttonView.button.setTitle(NSLocalizedString("See All", comment: ""), for: .normal)
-            buttonView.button.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
-            buttonView.button.contentEdgeInsets.bottom = 8
+            let font = UIFont.preferredFont(forTextStyle: .body)
+            var config = UIButton.Configuration.plain()
+            config.cornerStyle = .fixed
+            config.background.cornerRadius = 0
+            config.contentInsets = .zero
+            config.baseForegroundColor = buttonView.tintColor
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = font
+                return outgoing
+            }
+            config.background.backgroundColor = .clear
+            config.background.visualEffect = nil
+            buttonView.button.configuration = config
+            // Keep the button transparent in every state; the highlighted/hovered state was drawing a grey square behind "See All".
+            buttonView.button.configurationUpdateHandler = { button in
+                guard var updated = button.configuration else { return }
+                updated.background.backgroundColor = .clear
+                updated.background.visualEffect = nil
+                button.configuration = updated
+            }
+            buttonView.button.backgroundColor = .clear
+            buttonView.button.isPointerInteractionEnabled = false
+            buttonView.backgroundColor = .clear
             
             buttonView.button.removeAction(identifiedBy: .showAllApps, for: .primaryActionTriggered)
             
-            if let source = storeApp.source
+            do
             {
                 let action = UIAction(identifier: .showAllApps) { [weak self] _ in
                     self?.showAllApps(for: source)
@@ -661,85 +746,29 @@ extension FeaturedViewController
         }
     }
     
-    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
-    {
-        let storeApp = self.dataSource.item(at: indexPath)
-        
-        let section = Section(rawValue: indexPath.section)
-        switch section
-        {
-        case _ where section.isFeaturedAppsSection: fallthrough
-        case .recentlyUpdated:
-            let appViewController = AppViewController.makeAppViewController(app: storeApp)
-            self.navigationController?.pushViewController(appViewController, animated: true)
-            
-        case .categories:
-            let category = storeApp.category ?? .other
-            self.performSegue(withIdentifier: "showBrowseViewController", sender: category)
-            
-        default: break
+    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if indexPath.section == 1, categories.indices.contains(indexPath.item) {
+            performSegue(withIdentifier: "showBrowseViewController", sender: categories[indexPath.item])
+        } else if let app = app(at: indexPath) {
+            navigationController?.pushViewController(AppViewController.makeAppViewController(app: app), animated: true)
+        } else if shelves.indices.contains(indexPath.section - 3) {
+            showAllApps(for: shelves[indexPath.section - 3].source)
         }
+    }
+
+}
+
+extension FeaturedViewController: UISearchResultsUpdating
+{
+    func updateSearchResults(for searchController: UISearchController)
+    {
+        let searchText = searchController.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let searchableKeyPaths: Set<String> = [#keyPath(StoreApp.name),
+                                               #keyPath(StoreApp.developerName),
+                                               #keyPath(StoreApp.subtitle),
+                                               #keyPath(StoreApp.bundleIdentifier)]
+        let searchPredicate = NSPredicate.forSearching(forText: searchText, inValuesForKeyPaths: searchableKeyPaths)
+        self.searchBrowseViewController?.searchPredicate = searchPredicate
     }
 }
 
-@available(iOS 17, *)
-#Preview(traits: .portrait) {
-    DatabaseManager.shared.startForPreview()
-    
-    let storyboard = UIStoryboard(name: "Main", bundle: nil)
-    let featuredViewController = storyboard.instantiateViewController(identifier: "featuredViewController")
-    
-    let navigationController = UINavigationController(rootViewController: featuredViewController)
-    navigationController.navigationBar.prefersLargeTitles = true
-    navigationController.modalPresentationStyle = .fullScreen
-    
-    let viewController = UIViewController()
-    
-    AppManager.shared.fetchSources() { (result) in
-        do
-        {
-            let (_, context) = try result.get()
-            try context.save()
-        }
-        catch let error as NSError
-        {
-            debugLog("Failed to fetch sources for preview. \(error.localizedDescription)")
-        }
-    }
-    
-    AppManager.shared.updateKnownSources { result in
-        Task {
-            do
-            {
-                let knownSources = try result.get()
-                
-                let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-                
-                await withThrowingTaskGroup(of: Void.self) { taskGroup in
-                    for source in knownSources.0
-                    {
-                        guard let sourceURL = source.sourceURL else { continue }
-                        
-                        taskGroup.addTask {
-                            _ = try await AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context)
-                        }
-                    }
-                }
-                
-                await context.performAsync {
-                    try! context.save()
-                }
-                
-                await MainActor.run {
-                    viewController.present(navigationController, animated: true)
-                }
-            }
-            catch
-            {
-                debugLog("Failed to fetch known sources for preview. \(error.localizedDescription)")
-            }
-        }
-    }
-    
-    return viewController
-}

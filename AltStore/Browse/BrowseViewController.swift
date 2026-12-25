@@ -6,14 +6,12 @@
 //  Copyright © 2019 Riley Testut. All rights reserved.
 //
 
-import UIKit
+@preconcurrency import UIKit
 import Combine
-import CoreData
-import AltStoreCore
+@preconcurrency import CoreData
+@preconcurrency import Nuke
 
-import Nuke
-
-class BrowseViewController: UICollectionViewController, PeekPopPreviewing
+class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
 {
     // Nil == Show apps from all sources.
     let source: Source?
@@ -21,23 +19,35 @@ class BrowseViewController: UICollectionViewController, PeekPopPreviewing
     private(set) var category: StoreCategory? {
         didSet {
             self.updateDataSource()
-            self.update()
         }
     }
     
     var searchPredicate: NSPredicate? {
         didSet {
-            self.updateDataSource()
+            // The Featured landing screen owns the global search controller.
+            self.loadCatalogPage(reset: true, debounce: true)
         }
     }
     
     private lazy var dataSource = self.makeDataSource()
-    private lazy var placeholderView = RSTPlaceholderView(frame: .zero)
+    private lazy var placeholderView = PlaceholderView(frame: .zero)
     
-    private let prototypeCell = AppCardCollectionViewCell(frame: .zero)
     private var sortButton: UIBarButtonItem?
+    private var previousPageButton: UIBarButtonItem?
+    private var nextPageButton: UIBarButtonItem?
+    private let pageSize = 48
+    private var pageIndex = 0
+    private var hasNextPage = false
+    private var catalogLoading = false
+    private var catalogError: Error?
+    private var catalogTask: Task<Void, Never>?
+    private var catalogGeneration = UUID()
+    private var inlineSearchText = ""
+    private var inlineSearchPredicate: NSPredicate?
+    private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+    private var hasLoadedCatalog = false
     
-    private var preferredAppSorting: AppSorting = UserDefaults.shared.preferredAppSorting
+    private var preferredAppSorting: AppSorting = UserDefaults.standard.preferredAppSorting
     
     private var cancellables = Set<AnyCancellable>()
     
@@ -70,7 +80,8 @@ class BrowseViewController: UICollectionViewController, PeekPopPreviewing
         super.init(coder: coder)
     }
     
-    private var cachedItemSizes = [String: CGSize]()
+    // Estimated sizes avoid configuring offscreen app cards during the initial layout.
+    private let estimatedCardHeight: CGFloat = 340
     
     @IBOutlet private var sourcesBarButtonItem: UIBarButtonItem!
     
@@ -81,30 +92,35 @@ class BrowseViewController: UICollectionViewController, PeekPopPreviewing
         self.collectionView.backgroundColor = .altBackground
         self.collectionView.alwaysBounceVertical = true
         
-        self.dataSource.searchController.searchableKeyPaths = [#keyPath(StoreApp.name),
-                                                               #keyPath(StoreApp.subtitle),
-                                                               #keyPath(StoreApp.developerName),
-                                                               #keyPath(StoreApp.bundleIdentifier)]
-        self.navigationItem.searchController = self.dataSource.searchController
-        
-        self.prototypeCell.contentView.translatesAutoresizingMaskIntoConstraints = false
-        
-        self.collectionView.register(AppCardCollectionViewCell.self, forCellWithReuseIdentifier: RSTCellContentGenericCellIdentifier)
+        #if !os(tvOS)
+        let searchController = UISearchController(searchResultsController: nil)
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchResultsUpdater = self
+        self.navigationItem.searchController = searchController
+        #endif
+
+        self.collectionView.register(AppCardCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
+        self.collectionView.register(BrowseCatalogPageFooter.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "BrowseCatalogPageFooter")
         
         self.collectionView.dataSource = self.dataSource
-        self.collectionView.prefetchDataSource = self.dataSource
+        // Visible cells load their icons; never prefetch an unbounded catalog.
+        self.collectionView.prefetchDataSource = nil
         self.dataSource.contentView = self.collectionView
         
         let collectionViewLayout = self.collectionViewLayout as! UICollectionViewFlowLayout
         collectionViewLayout.minimumLineSpacing = 30
+        self.updateEstimatedCardSize()
         
-        (self as PeekPopPreviewing).registerForPreviewing(with: self, sourceView: self.collectionView)
+        #if !os(tvOS)
+        self.registerForPreviewing(with: self, sourceView: self.collectionView)
         
         let refreshControl = UIRefreshControl(frame: .zero, primaryAction: UIAction { [weak self] _ in
             self?.updateSources()
         })
         self.collectionView.refreshControl = refreshControl
+        #endif
         
+        #if !os(tvOS)
         if self.category != nil, #available(iOS 16, *)
         {
             let categoriesMenu = UIMenu(children: [
@@ -116,6 +132,7 @@ class BrowseViewController: UICollectionViewController, PeekPopPreviewing
             
             self.navigationItem.titleMenuProvider = { _ in categoriesMenu }
         }
+        #endif
         
         self.titleSourceIconView = AppIconImageView(style: .circular)
         
@@ -129,17 +146,16 @@ class BrowseViewController: UICollectionViewController, PeekPopPreviewing
         self.titleStackView.spacing = 4
         self.titleStackView.translatesAutoresizingMaskIntoConstraints = false
         
+        #if !os(tvOS)
         self.navigationItem.largeTitleDisplayMode = .never
         
         if #available(iOS 16, *)
         {
             self.navigationItem.preferredSearchBarPlacement = .automatic
         }
+        #endif
         
-        if #available(iOS 15, *)
-        {
-            self.prepareAppSorting()
-        }
+        self.prepareAppSorting()
         
         self.preparePipeline()
         
@@ -153,14 +169,35 @@ class BrowseViewController: UICollectionViewController, PeekPopPreviewing
         ])
         
         self.updateDataSource()
-        self.update()
+    }
+
+    deinit {
+        catalogTask?.cancel()
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = searchController.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard text != inlineSearchText else { return }
+        inlineSearchText = text
+        inlineSearchPredicate = NSPredicate.forSearching(forText: text, inValuesForKeyPaths: [
+            #keyPath(StoreApp.name), #keyPath(StoreApp.subtitle),
+            #keyPath(StoreApp.developerName), #keyPath(StoreApp.bundleIdentifier)
+        ])
+        self.loadCatalogPage(reset: true, debounce: true)
+    }
+
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        self.updateEstimatedCardSize()
     }
     
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
-        
-        self.update()
+        // Refresh after returning from an app detail or source-management screen.
+        if hasLoadedCatalog && !catalogLoading { self.loadCatalogPage(reset: false) }
+        else { self.update() }
     }
     
     override func viewDidDisappear(_ animated: Bool) 
@@ -176,38 +213,53 @@ private extension BrowseViewController
     func preparePipeline()
     {
         AppManager.shared.$updateSourcesResult
+            .dropFirst()
             .receive(on: RunLoop.main) // Delay to next run loop so we receive _current_ value (not previous value).
             .sink { [weak self] result in
-                self?.update()
+                guard let self else { return }
+                if case .some(.success) = result { self.loadCatalogPage(reset: false) }
+                else { self.update() }
             }
             .store(in: &self.cancellables)
     }
     
-    func makeFetchRequest() -> NSFetchRequest<StoreApp>
+    // Only update the estimate when the available width changes (e.g. rotation).
+    func updateEstimatedCardSize()
     {
-        let fetchRequest = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
-        fetchRequest.returnsObjectsAsFaults = false
-        
-        let predicate = StoreApp.visibleAppsPredicate
-        
-        if let source = self.source
-        {
-            let filterPredicate = NSPredicate(format: "%K == %@", #keyPath(StoreApp._source), source)
-            fetchRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [filterPredicate, predicate])
+        guard let layout = self.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        let insets = self.view.layoutMargins.left + self.view.layoutMargins.right
+        let width = floor(self.collectionView.bounds.width - insets)
+        guard width > 0 else { return }
+        let estimate = CGSize(width: width, height: self.estimatedCardHeight)
+        if layout.estimatedItemSize != estimate {
+            layout.estimatedItemSize = estimate
+            layout.invalidateLayout()
         }
-        else if let category = self.category
-        {
+    }
+
+    // Build a single bounded SQL query. Only object IDs cross queues.
+    func makeFetchRequest() -> NSFetchRequest<NSManagedObjectID>
+    {
+        let fetchRequest = NSFetchRequest<NSManagedObjectID>(entityName: "StoreApp")
+        fetchRequest.resultType = .managedObjectIDResultType
+        fetchRequest.includesPendingChanges = false
+        fetchRequest.fetchLimit = self.pageSize + 1
+        fetchRequest.fetchOffset = self.pageIndex * self.pageSize
+
+        var predicates = [StoreApp.visibleAppsPredicate]
+        if let source = self.source {
+            predicates.append(NSPredicate(format: "%K == %@", #keyPath(StoreApp._source), source.objectID))
+        } else if let category = self.category {
             let categoryPredicate = switch category {
             case .other: StoreApp.otherCategoryPredicate
             default: NSPredicate(format: "%K == %@", #keyPath(StoreApp._category), category.rawValue)
             }
-            fetchRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [categoryPredicate, predicate])
+            predicates.append(categoryPredicate)
         }
-        else
-        {
-            fetchRequest.predicate = predicate
-        }
-        
+        if let predicate = self.searchPredicate { predicates.append(predicate) }
+        if let predicate = self.inlineSearchPredicate { predicates.append(predicate) }
+        fetchRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
+
         var sortDescriptors = [NSSortDescriptor(keyPath: \StoreApp.name, ascending: true),
                                NSSortDescriptor(keyPath: \StoreApp.bundleIdentifier, ascending: true),
                                NSSortDescriptor(keyPath: \StoreApp.sourceIdentifier, ascending: true)]
@@ -236,78 +288,149 @@ private extension BrowseViewController
         return fetchRequest
     }
     
-    func makeDataSource() -> RSTFetchedResultsCollectionViewPrefetchingDataSource<StoreApp, UIImage>
+    func makeDataSource() -> ArrayCollectionViewDataSource<StoreApp>
     {
-        let fetchRequest = self.makeFetchRequest()
-        
-        let context = self.source?.managedObjectContext ?? DatabaseManager.shared.viewContext
-        let dataSource = RSTFetchedResultsCollectionViewPrefetchingDataSource<StoreApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: context)
+        let dataSource = ArrayCollectionViewDataSource<StoreApp>(items: [])
+        dataSource.proxy = self
         dataSource.placeholderView = self.placeholderView
         dataSource.cellConfigurationHandler = { [weak self] (cell, app, indexPath) in
-            guard let self else { return }
-            
-            let cell = cell as! AppCardCollectionViewCell
-            cell.layoutMargins.left = self.view.layoutMargins.left
-            cell.layoutMargins.right = self.view.layoutMargins.right
-            
-            let showSourceIcon = (self.source == nil) // Hide source icon if redundant
-            cell.configure(for: app, showSourceIcon: showSourceIcon)
-            
+            guard let self, let cell = cell as? AppCardCollectionViewCell else { return }
+            cell.usesBrowseSelfSizing = true
+            cell.applyHorizontalMargins(from: self.view)
+            cell.configure(for: app, showSourceIcon: self.source == nil)
             cell.bannerView.iconImageView.image = nil
             cell.bannerView.iconImageView.isIndicatingActivity = true
-            
             cell.bannerView.button.addTarget(self, action: #selector(BrowseViewController.performAppAction(_:)), for: .primaryActionTriggered)
             cell.bannerView.button.activityIndicatorView.style = .medium
             cell.bannerView.button.activityIndicatorView.color = .white
-            
-            let tintColor = app.tintColor ?? .altPrimary
-            cell.tintColor = tintColor
-        }
-        dataSource.prefetchHandler = { (storeApp, indexPath, completionHandler) -> Foundation.Operation? in
-            let iconURL = storeApp.iconURL
-            
-            return RSTAsyncBlockOperation() { (operation) in
-                ImagePipeline.shared.loadImage(with: iconURL, progress: nil) { result in
-                    guard !operation.isCancelled else { return operation.finish() }
-                    
-                    switch result
-                    {
-                    case .success(let response): completionHandler(response.image, nil)
-                    case .failure(let error): completionHandler(nil, error)
-                    }
-                }
+            cell.tintColor = app.tintColor ?? .altPrimary
+            cell.browseIconTask?.cancel()
+            let objectID = app.objectID
+            let iconURL = app.iconURL
+            cell.browseIconTask = Task { @MainActor [weak self, weak cell] in
+                let image = try? await ImagePipeline.shared.image(for: iconURL)
+                guard !Task.isCancelled, let self, let cell,
+                      let current = self.collectionView.indexPath(for: cell),
+                      self.dataSource.isValidIndexPath(current),
+                      self.dataSource.item(at: current).objectID == objectID else { return }
+                cell.bannerView.iconImageView.isIndicatingActivity = false
+                cell.bannerView.iconImageView.image = image
             }
         }
-        dataSource.prefetchCompletionHandler = { [weak dataSource] (cell, image, indexPath, error) in
-            let cell = cell as! AppCardCollectionViewCell
-            cell.bannerView.iconImageView.isIndicatingActivity = false
-            cell.bannerView.iconImageView.image = image
-            
-            if let error = error, let dataSource
-            {
-                let app = dataSource.item(at: indexPath)
-                debugLog("Failed to load app icon from \(app.iconURL). \(error.localizedDescription)")
-            }
-        }
-        
         return dataSource
     }
-    
+
     func updateDataSource()
     {
-        let fetchRequest = self.makeFetchRequest()
-        
-        let context = self.source?.managedObjectContext ?? DatabaseManager.shared.viewContext
-        let fetchedResultsController = NSFetchedResultsController(fetchRequest: fetchRequest, managedObjectContext: context, sectionNameKeyPath: nil, cacheName: nil)
-        self.dataSource.fetchedResultsController = fetchedResultsController
-        
-        self.dataSource.predicate = self.searchPredicate
+        self.loadCatalogPage(reset: true)
     }
-    
+
+    func loadCatalogPage(reset: Bool, debounce: Bool = false, scrollToTop: Bool = false)
+    {
+        guard isViewLoaded else { return }
+        catalogTask?.cancel()
+        if reset { pageIndex = 0 }
+        let generation = UUID()
+        catalogGeneration = generation
+        catalogLoading = true
+        catalogError = nil
+        hasNextPage = false
+        if reset || scrollToTop { self.dataSource.items = [] }
+        updatePageControls()
+        update()
+
+        let request = makeFetchRequest()
+        let context = catalogContext
+        let pageSize = self.pageSize
+        let began = CFAbsoluteTimeGetCurrent()
+        catalogTask = Task { [weak self] in
+            do {
+                if debounce { try await Task.sleep(nanoseconds: 250_000_000) }
+                try Task.checkCancellation()
+                let ids = try await context.perform {
+                    // Fetch at most one page plus a sentinel from the persistent store.
+                    try context.fetch(request)
+                }
+                try Task.checkCancellation()
+                guard let self, self.catalogGeneration == generation else { return }
+                self.catalogLoading = false
+                self.hasLoadedCatalog = true
+                if ids.isEmpty && self.pageIndex > 0 {
+                    self.pageIndex = 0
+                    self.loadCatalogPage(reset: false, scrollToTop: true)
+                    return
+                }
+
+                let viewContext = DatabaseManager.shared.viewContext
+                self.hasNextPage = ids.count > pageSize
+                let apps = ids.prefix(pageSize).compactMap { id in
+                    try? viewContext.existingObject(with: id) as? StoreApp
+                }
+                self.dataSource.items = apps
+                self.updatePageControls()
+                self.update()
+                if reset || scrollToTop {
+                    self.collectionView.setContentOffset(
+                        CGPoint(x: self.collectionView.contentOffset.x, y: -self.collectionView.adjustedContentInset.top),
+                        animated: false)
+                }
+                debugLog("Browse page fetched: \(apps.count) apps in \(CFAbsoluteTimeGetCurrent() - began) seconds")
+            } catch is CancellationError {
+                // A newer query owns the UI. No stale results.
+            } catch {
+                guard let self, self.catalogGeneration == generation else { return }
+                self.catalogLoading = false
+                self.catalogError = error
+                self.updatePageControls()
+                self.update()
+                if !self.dataSource.items.isEmpty { ToastView(error: error).show(in: self) }
+                debugLog("Browse page fetch failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func updatePageControls()
+    {
+        previousPageButton?.isEnabled = !catalogLoading && pageIndex > 0
+        nextPageButton?.isEnabled = !catalogLoading && hasNextPage
+        if isViewLoaded {
+            for case let footer as BrowseCatalogPageFooter in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
+                configureFooter(footer)
+            }
+        }
+        #if !os(tvOS)
+        navigationItem.prompt = catalogLoading ? "Loading page \(pageIndex + 1)…" : "Page \(pageIndex + 1)"
+        #endif
+    }
+
+    func configureFooter(_ footer: BrowseCatalogPageFooter) {
+        footer.pageLabel.text = "Page \(pageIndex + 1)"
+        footer.previousButton.isEnabled = !catalogLoading && pageIndex > 0
+        footer.nextButton.isEnabled = !catalogLoading && hasNextPage
+        footer.onPrevious = { [weak self] in self?.previousCatalogPage() }
+        footer.onNext = { [weak self] in self?.nextCatalogPage() }
+    }
+
+    @objc func previousCatalogPage()
+    {
+        guard !catalogLoading, pageIndex > 0 else { return }
+        pageIndex -= 1
+        loadCatalogPage(reset: false, scrollToTop: true)
+    }
+
+    @objc func nextCatalogPage()
+    {
+        guard !catalogLoading, hasNextPage else { return }
+        pageIndex += 1
+        loadCatalogPage(reset: false, scrollToTop: true)
+    }
+
     func updateSources()
     {
         AppManager.shared.updateAllSources { result in
+            #if !os(tvOS)
             self.collectionView.refreshControl?.endRefreshing()
+            #endif
             
             guard case .failure(let error) = result else { return }
             
@@ -322,46 +445,26 @@ private extension BrowseViewController
     
     func update()
     {
-        if self.searchPredicate != nil
-        {
+        if catalogLoading {
+            self.placeholderView.textLabel.isHidden = true
+            self.placeholderView.detailTextLabel.isHidden = false
+            self.placeholderView.detailTextLabel.text = NSLocalizedString("Loading…", comment: "")
+            self.placeholderView.activityIndicatorView.startAnimating()
+        } else if let error = catalogError {
+            self.placeholderView.textLabel.isHidden = false
+            self.placeholderView.detailTextLabel.isHidden = false
+            self.placeholderView.textLabel.text = NSLocalizedString("Unable to Fetch Apps", comment: "")
+            self.placeholderView.detailTextLabel.text = error.localizedDescription
+            self.placeholderView.activityIndicatorView.stopAnimating()
+        } else {
             self.placeholderView.textLabel.text = NSLocalizedString("No Apps", comment: "")
             self.placeholderView.textLabel.isHidden = false
-            
+            let isSearching = self.searchPredicate != nil || self.inlineSearchPredicate != nil
+            self.placeholderView.detailTextLabel.isHidden = !isSearching
             self.placeholderView.detailTextLabel.text = NSLocalizedString("Please make sure your spelling is correct, or try searching for another app.", comment: "")
-            self.placeholderView.detailTextLabel.isHidden = false
-            
             self.placeholderView.activityIndicatorView.stopAnimating()
         }
-        else
-        {
-            switch AppManager.shared.updateSourcesResult
-            {
-            case nil:
-                self.placeholderView.textLabel.isHidden = true
-                self.placeholderView.detailTextLabel.isHidden = false
-                
-                self.placeholderView.detailTextLabel.text = NSLocalizedString("Loading...", comment: "")
-                
-                self.placeholderView.activityIndicatorView.startAnimating()
-                
-            case .failure(let error):
-                self.placeholderView.textLabel.isHidden = false
-                self.placeholderView.detailTextLabel.isHidden = false
-                
-                self.placeholderView.textLabel.text = NSLocalizedString("Unable to Fetch Apps", comment: "")
-                self.placeholderView.detailTextLabel.text = error.localizedDescription
-                
-                self.placeholderView.activityIndicatorView.stopAnimating()
-                
-            case .success:
-                self.placeholderView.textLabel.text = NSLocalizedString("No Apps", comment: "")
-                self.placeholderView.textLabel.isHidden = false
-                self.placeholderView.detailTextLabel.isHidden = true
-                
-                self.placeholderView.activityIndicatorView.stopAnimating()
-            }
-        }
-        
+
         let tintColor: UIColor
         
         if let source = self.source
@@ -377,11 +480,17 @@ private extension BrowseViewController
             
             if let iconURL = source.effectiveIconURL
             {
-                Nuke.loadImage(with: iconURL, into: self.titleSourceIconView) { result in
-                    switch result
+                Task { [weak self] in
+                    do
                     {
-                    case .failure(let error): debugLog("Failed to fetch source icon at \(iconURL). \(error.localizedDescription)")
-                    case .success: self.titleSourceIconView.backgroundColor = .white
+                        let image = try await ImagePipeline.shared.image(for: iconURL)
+                        guard let self else { return }
+                        self.titleSourceIconView.image = image
+                        self.titleSourceIconView.backgroundColor = .white
+                    }
+                    catch
+                    {
+                        debugLog("Failed to fetch source icon at \(iconURL). \(error.localizedDescription)")
                     }
                 }
             }
@@ -414,6 +523,7 @@ private extension BrowseViewController
         
         self.view.tintColor = tintColor
         
+        #if !os(tvOS)
         let appearance = NavigationBarAppearance()
         appearance.configureWithTintColor(tintColor)
         appearance.configureWithDefaultBackground()
@@ -423,6 +533,7 @@ private extension BrowseViewController
         
         self.navigationItem.standardAppearance = appearance
         self.navigationItem.scrollEdgeAppearance = edgeAppearance
+        #endif
         
         // Necessary to tint UISearchController's inline bar button.
         self.navigationController?.navigationBar.tintColor = tintColor
@@ -480,7 +591,6 @@ private extension BrowseViewController
         }
     }
     
-    @available(iOS 15, *)
     func prepareAppSorting()
     {
         if self.preferredAppSorting == .default && self.source == nil
@@ -490,7 +600,7 @@ private extension BrowseViewController
             self.preferredAppSorting = .lastUpdated
             
             // Don't update UserDefaults unless explicitly changed by user.
-            // UserDefaults.shared.preferredAppSorting = .lastUpdated
+            // UserDefaults.standard.preferredAppSorting = .lastUpdated
         }
         
         let children = UIDeferredMenuElement.uncached { [weak self] completion in
@@ -507,7 +617,7 @@ private extension BrowseViewController
                 let state: UIMenuElement.State = (sorting == self.preferredAppSorting) ? .on : .off
                 let action = UIAction(title: sorting.localizedName, image: nil, state: state) { action in
                     self.preferredAppSorting = sorting
-                    UserDefaults.shared.preferredAppSorting = sorting // Update separately to save change.
+                    UserDefaults.standard.preferredAppSorting = sorting // Update separately to save change.
                     
                     self.updateDataSource()
                 }
@@ -524,7 +634,14 @@ private extension BrowseViewController
         let sortButton = UIBarButtonItem(title: NSLocalizedString("Sort by…", comment: ""), image: sortIcon, primaryAction: nil, menu: sortMenu)
         self.sortButton = sortButton
         
-        self.navigationItem.rightBarButtonItems = [sortButton]
+        let previous = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(previousCatalogPage))
+        let next = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(nextCatalogPage))
+        previous.accessibilityLabel = "Previous catalog page"
+        next.accessibilityLabel = "Next catalog page"
+        self.previousPageButton = previous
+        self.nextPageButton = next
+        self.navigationItem.rightBarButtonItems = [sortButton, next, previous]
+        self.updatePageControls()
     }
 }
 
@@ -552,16 +669,11 @@ private extension BrowseViewController
     
     func install(_ app: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
-        let previousProgress = AppManager.shared.installationProgress(for: app)
-        guard previousProgress == nil else {
-            previousProgress?.cancel()
-            return
-        }
-        
-        Task(priority: .userInitiated) { @MainActor in
-            if let error = await minimuxerStatus.operationError {
-                let toastView = ToastView(error: error)
-                toastView.show(in: self)
+        InstallAppDialog.present(storeApp: app, from: self) { [weak self] in
+            guard let self else { return }
+            let previousProgress = AppManager.shared.installationProgress(for: app)
+            guard previousProgress == nil else {
+                previousProgress?.cancel()
                 return
             }
             
@@ -573,33 +685,36 @@ private extension BrowseViewController
             }
             else
             {
-                let group = await AppManager.shared.installAsync(app, presentingViewController: self, completionHandler: finish(_:))
+                let group = AppManager.shared.install(.app(app), presentingViewController: self, completionHandler: finish(_:))
                 progressUpdateHandler(group.progress)
             }
-        }
-        
-        @MainActor
-        func finish(_ result: Result<InstalledApp, Error>)
-        {
-            DispatchQueue.main.async {
-                switch result
-                {
-                case .failure(OperationError.cancelled): break // Ignore
-                case .failure(let error):
-                    let toastView = ToastView(error: error, opensLog: true)
-                    toastView.show(in: self)
-                    
-                case .success: debugLog("Installed app: \(app.bundleIdentifier)")
-                }
-                
-                UIView.performWithoutAnimation {
-                    if let indexPath = self.dataSource.fetchedResultsController.indexPath(forObject: app)
+            
+            func finish(_ result: Result<InstalledApp, Error>)
+            {
+                debugLog("BrowseViewController.finish invoked with result: \(result) for \(app.bundleIdentifier)")
+                DispatchQueue.main.async {
+                    switch result
                     {
-                        self.collectionView.reloadItems(at: [indexPath])
+                    case .failure(let error) where error is CancellationError: break // Ignore
+                    case .failure(let error):
+                        let toastView = ToastView(error: error, opensLog: true)
+                        toastView.show(in: self)
+                        
+                    case .success: debugLog("Installed app: \(app.bundleIdentifier)")
                     }
-                    else
-                    {
-                        self.collectionView.reloadSections(IndexSet(integer: indexPath.section))
+                    
+                    UIView.performWithoutAnimation {
+                        if let index = self.dataSource.items.firstIndex(where: { $0.objectID == app.objectID })
+                        {
+                            let indexPath = IndexPath(item: index, section: 0)
+                            debugLog("BrowseViewController.finish: reloading item at \(indexPath)")
+                            self.collectionView.reloadItems(at: [indexPath])
+                        }
+                        else
+                        {
+                            debugLog("BrowseViewController.finish: reloading section")
+                            self.collectionView.reloadData()
+                        }
                     }
                 }
             }
@@ -614,33 +729,17 @@ private extension BrowseViewController
 
 extension BrowseViewController: UICollectionViewDelegateFlowLayout
 {
-    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize
-    {
-        let item = self.dataSource.item(at: indexPath)
-        let itemID = item.globallyUniqueID ?? item.bundleIdentifier
-
-        if let previousSize = self.cachedItemSizes[itemID]
-        {
-            return previousSize
-        }
-        
-        self.dataSource.cellConfigurationHandler(self.prototypeCell, item, indexPath)
-        
-        let insets = (self.view.layoutMargins.left + self.view.layoutMargins.right)
-
-        let widthConstraint = self.prototypeCell.contentView.widthAnchor.constraint(equalToConstant: collectionView.bounds.width - insets)
-        widthConstraint.isActive = true
-        defer { widthConstraint.isActive = false }
-
-        // Manually update cell width & layout so we can accurately calculate screenshot sizes.
-        self.prototypeCell.frame.size.width = widthConstraint.constant
-        self.prototypeCell.layoutIfNeeded()
-        
-        let itemSize = self.prototypeCell.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        self.cachedItemSizes[itemID] = itemSize
-        return itemSize
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, referenceSizeForFooterInSection section: Int) -> CGSize {
+        guard !dataSource.items.isEmpty, pageIndex > 0 || hasNextPage else { return .zero }
+        return CGSize(width: collectionView.bounds.width, height: 70)
     }
-    
+
+    override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
+        let footer = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "BrowseCatalogPageFooter", for: indexPath) as! BrowseCatalogPageFooter
+        configureFooter(footer)
+        return footer
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
         let app = self.dataSource.item(at: indexPath)
@@ -677,15 +776,37 @@ extension BrowseViewController: UIViewControllerPreviewingDelegate
     }
 }
 
-@available(iOS 17, *)
-#Preview(traits: .portrait) {
-    DatabaseManager.shared.startForPreview()
-   
-    let storyboard = UIStoryboard(name: "Main", bundle: .main)
-    let browseViewController = storyboard.instantiateViewController(identifier: "browseViewController") { coder in
-        BrowseViewController(source: nil, coder: coder)
+
+private final class BrowseCatalogPageFooter: UICollectionReusableView {
+    let previousButton = UIButton(type: .system)
+    let nextButton = UIButton(type: .system)
+    let pageLabel = UILabel()
+    var onPrevious: (() -> Void)?
+    var onNext: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        previousButton.setTitle(NSLocalizedString("Previous", comment: ""), for: .normal)
+        nextButton.setTitle(NSLocalizedString("Next", comment: ""), for: .normal)
+        previousButton.addTarget(self, action: #selector(goPrevious), for: .primaryActionTriggered)
+        nextButton.addTarget(self, action: #selector(goNext), for: .primaryActionTriggered)
+        pageLabel.textAlignment = .center
+        pageLabel.font = .preferredFont(forTextStyle: .subheadline)
+        pageLabel.adjustsFontForContentSizeCategory = true
+        let stack = UIStackView(arrangedSubviews: [previousButton, pageLabel, nextButton])
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
     }
-    
-    let navigationController = UINavigationController(rootViewController: browseViewController)
-    return navigationController
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func goPrevious() { onPrevious?() }
+    @objc private func goNext() { onNext?() }
 }

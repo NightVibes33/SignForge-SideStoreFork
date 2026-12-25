@@ -6,16 +6,18 @@
 //  Copyright © 2019 Riley Testut. All rights reserved.
 //
 
-import UIKit
+@preconcurrency import UIKit
 import SwiftUI
-import SafariServices
+#if !os(tvOS)
 import MessageUI
+#endif
 import Intents
+#if !os(tvOS)
 import IntentsUI
+#endif
 
 import SemanticVersion
-import AltStoreCore
-import AltSign
+import SideSign
 import UniformTypeIdentifiers
 
 extension SettingsViewController
@@ -32,7 +34,6 @@ extension SettingsViewController
         case credits
         case betaTesting
         case advancedSettings
-        case signing
         case diagnostics    // diagnostics section, will be enabled on release builds only on swipe down with 3 fingers 3 times
         // case macDirtyCow
     }
@@ -68,6 +69,7 @@ extension SettingsViewController
     {
         case healthCheck
         case errorLog
+        case storageExplorer
         case clearCache
     }
     private enum AdvancedSettingsRow: Int, CaseIterable
@@ -75,23 +77,32 @@ extension SettingsViewController
         case sendFeedback           // row 0 - Send Feedback
         case refreshAttempts        // row 1 - View Refresh Attempts
         case refreshSideJITServer   // row 2 - SideJITServer
-        case resetPairingFile       // row 3 - Reset Pairing File
+        case pairingFileManagement  // row 3 - Pairing File Management
         case anisetteServers        // row 4 - Anisette Servers
-        case cacheManagement        // row 5 - Cache Management
-        case certificateManagement  // row 6 - Certificate Management
-        case wirelessPair           // row 8 - Wireless Pairing (only iOS 26+)
-        case networkDiscovery       // row 9 - Network Discovery (Bonjour browser)
-        case exportResignedApp      // row 10 - Export Resigned Apps (moved here from diagnostics)
-        case enableEMPForWiregaurd  // row 11 - Enable EMP for wireguard
-        case customizeAppId         // row 12 - Enable AppId Customization
-        case customizeAppExtensions // row 13 - Enable AppExtns Customization
-    }
-    
-    private enum SigningSettingsRow: Int, CaseIterable {
-        case importAccount
-        case exportAccount
-        case importCert
-        case exportCert
+        case connectionConfig       // row 5 - Connection Configuration
+        case networkDiscovery       // row 6 - Network Discovery
+        case developerServices      // row 7 - Developer Portal Services
+        case profileManagement      // row 8 - Profile Management
+        case certificateManagement  // row 9 - Certificate Management
+        case backupAndRestore       // row 10 - Backup & Restore
+        case userCustomizations     // row 11 - User Customizations
+
+        static var allCases: [AdvancedSettingsRow] {
+            var rows: [AdvancedSettingsRow] = [.sendFeedback, .refreshAttempts, .refreshSideJITServer, .pairingFileManagement]
+            if !UserDefaults.standard.useOnDeviceAnisette {
+                rows.append(.anisetteServers)
+            }
+            rows.append(contentsOf: [
+                .connectionConfig,
+                .networkDiscovery,
+                .developerServices,
+                .profileManagement,
+                .certificateManagement,
+                .backupAndRestore,
+                .userCustomizations
+            ])
+            return rows
+        }
     }
 
     private enum BetaTestingRow: Int, CaseIterable {
@@ -101,22 +112,21 @@ extension SettingsViewController
 
     private enum DiagnosticsRow: Int, CaseIterable
     {
-        case responseCaching            // row 0 - Disable Response Caching
-        case verboseOperationsLogging   // row 1 - Enable Verbose Ops Logging
-        case exportDatabase             // row 2 - Export Database
-        case deleteDatabase             // row 3 - Delete Database
-        case operationsLoggingControl   // row 4 - Operations Logging Control
-        case recreateDatabase           // row 5 - Recreate Database on Next Start
-        case minimuxerConsoleLogging    // row 6 - Minimuxer Console Logging
-        case minimuxerStatusCheck       // row 7 - Minimuxer Status Check
+        case developerOptions            // row 0 - Developer Options
+        case experimentalFeatures        // row 1 - Experimental Features
     }
 }
 
 final class SettingsViewController: UITableViewController
 {
-    private var activeTeam: Team?
+    private var activeTeam: ALTTeam?
+    private var accountStatus: AccountVerificationRow.Status = .completed
+    private var accountVerificationTask: Task<Void, Never>?
     
     private var prototypeHeaderFooterView: SettingsHeaderFooterView!
+    private var appliedHorizontalMargins = [CGFloat]()
+    private var pendingPositionSnapshot: ViewPositionSnapshot?
+    private var lastSnapshotLeftInset: CGFloat = 0
     
     // Add outlet
     @IBOutlet private var betaTrackLabel: UILabel!
@@ -130,15 +140,13 @@ final class SettingsViewController: UITableViewController
     @IBOutlet private var accountTypeLabel: UILabel!
     
     @IBOutlet private var backgroundRefreshSwitch: UISwitch!
-    @IBOutlet private var enableEMPforWireguard: UISwitch!
     @IBOutlet private var noIdleTimeoutSwitch: UISwitch!
     @IBOutlet private var disableAppLimitSwitch: UISwitch!
     @IBOutlet private var betaUpdatesSwitch: UISwitch!
-    @IBOutlet private var customizeAppIdSwitch: UISwitch!
-    @IBOutlet private var customizeAppExtensionsSwitch: UISwitch!
-    @IBOutlet private var exportResignedAppsSwitch: UISwitch!
     @IBOutlet private var verboseOperationsLoggingSwitch: UISwitch!
-    @IBOutlet private var minimuxerConsoleLoggingSwitch: UISwitch!
+    @IBOutlet private var altSignVerboseLoggingSwitch: UISwitch!
+    @IBOutlet private var minimuxerVerboseLoggingSwitch: UISwitch!
+    @IBOutlet private var rotateLogsOnStartupSwitch: UISwitch!
     
 //    @IBOutlet private var refreshSideJITServer: UILabel!
     @IBOutlet private var disableResponseCachingSwitch: UISwitch!
@@ -152,9 +160,11 @@ final class SettingsViewController: UITableViewController
     
     @IBOutlet private var recreateDatabaseSwitch: UISwitch!
     
+    #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
         return .lightContent
     }
+    #endif
     
     private static var exportDBInProgress = false
     private static var deleteDBInProgress = false
@@ -165,7 +175,6 @@ final class SettingsViewController: UITableViewController
         
         NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openPatreonSettings(_:)), name: AppDelegate.openPatreonSettingsDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openErrorLog(_:)), name: ToastView.openErrorLogNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openExportCertificateConfirm(_:)), name: AppDelegate.exportCertificateNotification, object: nil)
     }
     
     
@@ -173,6 +182,7 @@ final class SettingsViewController: UITableViewController
         // Update your model/preferences
         UserDefaults.standard.betaUdpatesTrack = channel
         updateReleaseChannelButtonTitle()
+        StoreApp.reapplyReleaseTrackSelectionForAllApps()
     }
     
     private func updateReleaseChannelButtonTitle() {
@@ -184,7 +194,7 @@ final class SettingsViewController: UITableViewController
         let currentTrack = UserDefaults.standard.betaUdpatesTrack
         
         // get all tracks as string available except .stable and .unknown
-        var trackOptions: [String] = ReleaseTracks.betaTracks.map {$0.rawValue}
+        var trackOptions: [String] = ReleaseTrackType.betaTracks.map {$0.rawValue}
 
         if let currentTrack{
             // prepend currently selected beta track from the user defaults
@@ -203,17 +213,101 @@ final class SettingsViewController: UITableViewController
                          options: [.singleSelection, .displayInline], // Add displayInline
                          children: items
         )
+        #if !os(tvOS)
         betaTrackPopupButton.menu = menu
+        #else
+        if #available(tvOS 17.0, *) {
+            betaTrackPopupButton.menu = menu
+        }
+        #endif
 
         // Set initial state
         updateReleaseChannelButtonTitle()
     }
 
 
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        self.applyPhoneTitleMargin()
+        
+        // Sidebar show/hide and rotation change the margins without recreating headers and footers.
+        let margins = [self.tableView.layoutMargins.left, self.tableView.layoutMargins.right, self.tableView.safeAreaInsets.left, self.tableView.safeAreaInsets.right]
+        guard margins != self.appliedHorizontalMargins else { return }
+        
+        let isInitialPass = self.appliedHorizontalMargins.isEmpty
+        let previousMargins = self.appliedHorizontalMargins
+        self.appliedHorizontalMargins = margins
+        guard !isInitialPass else { return }
+        
+        // Apply the new layout instantly, then slide every row, header and footer from where it was.
+        let snapshot = self.pendingPositionSnapshot ?? ViewPositionSnapshot(roots: self.tableView.visibleLayoutRoots)
+        self.pendingPositionSnapshot = nil
+        
+        UIView.performWithoutAnimation {
+            for section in 0 ..< self.tableView.numberOfSections
+            {
+                if let header = self.tableView.headerView(forSection: section) as? SettingsHeaderFooterView
+                {
+                    self.applyHorizontalMargins(to: header)
+                    header.layoutIfNeeded()
+                }
+                
+                if let footer = self.tableView.footerView(forSection: section) as? SettingsHeaderFooterView
+                {
+                    self.applyHorizontalMargins(to: footer)
+                    footer.layoutIfNeeded()
+                }
+            }
+            
+            self.tableView.layoutIfNeeded()
+            
+            for cell in self.tableView.visibleCells
+            {
+                cell.setNeedsLayout()
+                cell.layoutIfNeeded()
+                cell.contentView.layoutIfNeeded()
+            }
+        }
+        snapshot.animateToCurrent(label: "Settings", additive: true)
+        
+        let delta = margins[2] - (previousMargins.count > 2 ? previousMargins[2] : margins[2])
+        if abs(delta) > 0.5, !ViewPositionSnapshot.isSuspended
+        {
+            for section in 0 ..< self.tableView.numberOfSections
+            {
+                for view in [self.tableView.headerView(forSection: section), self.tableView.footerView(forSection: section)]
+                {
+                    guard let view, view.window != nil else { continue }
+                    let animation = CABasicAnimation(keyPath: "position")
+                    animation.isAdditive = true
+                    animation.fromValue = NSValue(cgPoint: CGPoint(x: -delta, y: 0))
+                    animation.toValue = NSValue(cgPoint: .zero)
+                    animation.duration = 0.4
+                    animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    view.layer.add(animation, forKey: "sidebarGlide.headerFooter")
+                }
+            }
+        }
+    }
+    
+    override func viewSafeAreaInsetsDidChange()
+    {
+        super.viewSafeAreaInsetsDidChange()
+        
+        debugLog("[SidebarAnimation] Settings: safe area changed, left inset \(self.view.safeAreaInsets.left)")
+        guard self.viewIfLoaded?.window != nil, !self.appliedHorizontalMargins.isEmpty else { return }
+        let left = self.view.safeAreaInsets.left
+        guard abs(left - self.lastSnapshotLeftInset) > 0.5 else { return }
+        self.lastSnapshotLeftInset = left
+        self.pendingPositionSnapshot = ViewPositionSnapshot(roots: self.tableView.visibleLayoutRoots)
+    }
+    
     override func viewDidLoad()
     {
         super.viewDidLoad()
         
+        #if !os(tvOS)
         // --- iOS 26 fix ---
         if #available(iOS 26.0, *) {
             let appearance = UINavigationBarAppearance()
@@ -221,7 +315,8 @@ final class SettingsViewController: UITableViewController
             appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
             navigationController?.navigationBar.standardAppearance = appearance
             navigationController?.navigationBar.scrollEdgeAppearance = appearance       // required for iOS 26, maybe enforce it in storyboard?
-        } 
+        }
+        #endif 
         let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
         self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
         
@@ -230,11 +325,13 @@ final class SettingsViewController: UITableViewController
         let debugModeGestureRecognizer = UISwipeGestureRecognizer(target: self, action: #selector(SettingsViewController.handleDebugModeGesture(_:)))
         debugModeGestureRecognizer.delegate = self
         debugModeGestureRecognizer.direction = .up
+        #if !os(tvOS)
         debugModeGestureRecognizer.numberOfTouchesRequired = 3
+        #endif
         self.tableView.addGestureRecognizer(debugModeGestureRecognizer)
         
         // set the version label to show in settings screen
-        self.versionLabel.text = getVersionLabel()
+        self.versionLabel.attributedText = getVersionAttributedString()
         self.versionLabel.isUserInteractionEnabled = true
         self.versionLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(copyVersionLabelTapped)))
         
@@ -246,142 +343,28 @@ final class SettingsViewController: UITableViewController
         
         self.update()
         
-        if #available(iOS 15, *)
+        #if !os(tvOS)
+        if let appearance = self.tabBarController?.tabBar.standardAppearance
         {
-            if let appearance = self.tabBarController?.tabBar.standardAppearance
-            {
-                appearance.stackedLayoutAppearance.normal.badgeBackgroundColor = .altPrimary
-                self.navigationController?.tabBarItem.scrollEdgeAppearance = appearance
-            }
+            appearance.stackedLayoutAppearance.normal.badgeBackgroundColor = .altPrimary
+            self.navigationController?.tabBarItem.scrollEdgeAppearance = appearance
+        }
+        #endif
+        
+        // We can only configure the contentMode for a button's background image from Interface Builder.
+        // This works, but it means buttons don't visually highlight because there's no foreground image.
+        // As a workaround, we manually set the foreground image + contentMode here.
+        for button in [self.mastodonButton!, self.threadsButton!, self.twitterButton!, self.githubButton!]
+        {
+            // Get the assigned image from Interface Builder.
+            let image = button.configuration?.background.image
             
-            // We can only configure the contentMode for a button's background image from Interface Builder.
-            // This works, but it means buttons don't visually highlight because there's no foreground image.
-            // As a workaround, we manually set the foreground image + contentMode here.
-            for button in [self.mastodonButton!, self.threadsButton!, self.twitterButton!, self.githubButton!]
-            {
-                // Get the assigned image from Interface Builder.
-                let image = button.configuration?.background.image
-                
-                button.configuration = nil
-                button.setImage(image, for: .normal)
-                button.imageView?.contentMode = .scaleAspectFit
-            }
+            button.configuration = nil
+            button.setImage(image, for: .normal)
+            button.imageView?.contentMode = .scaleAspectFit
         }
         
         configureReleaseChannelButton()
-        #if !targetEnvironment(simulator)
-        detectAndImportAccountFile()
-        #endif
-    }
-    
-    func importAccountAtFile(_ file: URL, remove: Bool = false) {
-        _ = file.startAccessingSecurityScopedResource()
-        defer { file.stopAccessingSecurityScopedResource() }
-        guard let accountD = try? Data(contentsOf: file) else {
-            return debugLog("Could not parse data from file \(file)")
-        }
-        guard let account = try? Foundation.JSONDecoder().decode(ImportedAccount.self, from: accountD) else {
-            return debugLog("Could not parse data from file \(file)")
-        }
-        debugLog("We want to import this account probably: \(account)")
-        if remove {
-            try? FileManager.default.removeItem(at: file)
-        }
-        Keychain.shared.appleIDEmailAddress = account.email
-        Keychain.shared.appleIDPassword = account.password
-        Keychain.shared.adiPb = account.adiPB
-        Keychain.shared.identifier = account.local_user
-        signIn()
-        update()
-        do {
-            let altCert = try ALTCertificate(p12Data: account.cert, password: account.certpass)
-            Keychain.shared.signingCertificate = altCert.encryptedP12Data(withPassword: "")!
-            Keychain.shared.signingCertificatePassword = account.certpass
-            let toastView = ToastView(text: NSLocalizedString("Successfully imported '\(account.email)'!", comment: ""), detailText: "SideStore should be fully operational!")
-            return toastView.show(in: self)
-        } catch {
-            let toastView = ToastView(text: NSLocalizedString("Failed to import account certificate!", comment: ""), detailText: "Error: \(error.localizedDescription). Still imported account/adi.pb details!")
-            return toastView.show(in: self)
-        }
-    }
-    
-    func detectAndImportAccountFile() {
-        let accountFileURL = FileManager.default.documentsDirectory.appendingPathComponent("Account.sideconf")
-        #if !DEBUG
-        importAccountAtFile(accountFileURL, remove: true)
-        #else
-        importAccountAtFile(accountFileURL)
-        #endif
-    }
-    
-    func exportAccount(_ certpass: String) -> ImportedAccount? {
-        guard let email = Keychain.shared.appleIDEmailAddress,
-              let password = Keychain.shared.appleIDPassword,
-              let cert = Keychain.shared.signingCertificate,
-              let identifier = Keychain.shared.identifier,
-              let adiPB = Keychain.shared.adiPb else {
-            #if DEBUG
-            debugLog("\(Keychain.shared.appleIDEmailAddress ?? "Empty email")")
-            debugLog("\(Keychain.shared.appleIDPassword ?? "Empty password")")
-            debugLog("\(Keychain.shared.signingCertificate?.description ?? "Empty cert")")
-            debugLog("\(Keychain.shared.identifier ?? "Empty identifier")")
-            debugLog("\(Keychain.shared.adiPb ?? "Empty adiPb")")
-            #endif
-            return nil
-        }
-        return ImportedAccount(email: email, password: password, cert: cert, certpass: certpass, local_user: identifier, adiPB: adiPB)
-    }
-    
-    func showExportAccount() {
-        
-        Task {
-            guard let password = await withUnsafeContinuation({ (c: UnsafeContinuation<String?,Never>) in
-                let alertController = UIAlertController(title: NSLocalizedString("Please enter the password for the certificate.", comment: ""), message: nil, preferredStyle: .alert)
-                
-                alertController.addTextField { (textField) in
-                    textField.autocorrectionType = .no
-                    textField.autocapitalizationType = .none
-                }
-                
-                let submitAction = UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default) { (action) in
-                    let textField = alertController.textFields?.first
-                    
-                    let code = textField?.text ?? ""
-                    c.resume(returning: code)
-                }
-                alertController.addAction(submitAction)
-                alertController.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel) { (action) in
-                    c.resume(returning: nil)
-                })
-                
-                self.present(alertController, animated: true)
-            }) else {
-                return
-            }
-            
-            guard let account = exportAccount(password) else {
-                let toastView = ToastView(text: NSLocalizedString("Failed to export account!", comment: ""), detailText: "Account not found.")
-                return toastView.show(in: self)
-            }
-            
-            guard let accountData = try? Foundation.JSONEncoder().encode(account) else {
-                let toastView = ToastView(text: NSLocalizedString("Failed to export account data!", comment: ""), detailText: "Account malformed.")
-                toastView.show(in: self)
-                return
-
-            }
-            
-            let accountTmpPath = FileManager.default.temporaryDirectory.appendingPathComponent("\(account.email).sideconf")
-            do {
-                try accountData.write(to: accountTmpPath)
-            } catch {
-                let toastView = ToastView(text: NSLocalizedString("Failed to export account!", comment: ""), detailText: error.localizedDescription)
-                toastView.show(in: self)
-                return
-            }
-            let exportVC = UIDocumentPickerViewController(forExporting: [accountTmpPath], asCopy: false)
-            self.present(exportVC, animated: true)
-        }
     }
     
     override func viewWillAppear(_ animated: Bool)
@@ -394,18 +377,32 @@ final class SettingsViewController: UITableViewController
         self.update()
     }
     
+    override func viewWillDisappear(_ animated: Bool)
+    {
+        super.viewWillDisappear(animated)
+        self.accountVerificationTask?.cancel()
+    }
+    
     override func prepare(for segue: UIStoryboardSegue, sender: Any?) {
-        if segue.identifier == "anisetteServers" || segue.identifier == "certificateManagement" || segue.identifier == "wirelessPairing" || segue.identifier == "networkDiscovery" {
+        if segue.identifier == "anisetteServers" || segue.identifier == "developerServices" || segue.identifier == "profileManagement" || segue.identifier == "certificateManagement" || segue.identifier == "diagnostics" {
             let controller = segue.destination
             
-            if segue.identifier == "certificateManagement" || segue.identifier == "wirelessPairing" || segue.identifier == "networkDiscovery" {
+        #if !os(tvOS)
+            if segue.identifier == "anisetteServers"        || 
+                segue.identifier == "developerServices"      ||
+                segue.identifier == "profileManagement"      ||
+                segue.identifier == "certificateManagement" || 
+                segue.identifier == "diagnostics"
+            {
                 let appearance = UINavigationBarAppearance()
                 appearance.configureWithDefaultBackground()
-                appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
-                appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.label]
+                appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+                appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+                controller.navigationItem.largeTitleDisplayMode = .always
                 controller.navigationItem.standardAppearance = appearance
                 controller.navigationItem.scrollEdgeAppearance = appearance
             }
+        #endif
             
             // disable bottom tab bar since 'back' button is already available
 //            controller.hidesBottomBarWhenPushed = true
@@ -422,111 +419,165 @@ final class SettingsViewController: UITableViewController
 private extension SettingsViewController
 {
     
-    private func getVersionLabel() -> String {
-        let buildInfo = BuildInfo()
+    private func getVersionAttributedString() -> NSAttributedString {
+        let appVersion = Bundle.Info.activeBundleVersion
+        let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(ProcessInfo.processInfo.operatingSystemBuild))"
         
-        func getXcodeVersion() -> String {
-            var xcodeVersion =  buildInfo.xcode.map { version in
-                "Xcode \(version)" + (buildInfo.xcode_revision.map { revision in " - \(revision)" } ?? "")       // Ex: "0.6.0 - Xcode 16.2 - 21ac1ef"
-            } ?? ""
-
-            if let pairing = Bundle.main.object(forInfoDictionaryKey: "ALTPairingFile") as? String,
-                pairing != "<insert pairing file here>"{
-                xcodeVersion += " - true"
-            }
-            return xcodeVersion
-        }
-
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .center
+        paragraphStyle.lineSpacing = 4
         
-        var versionLabel: String = ""
-        let installedApp = InstalledApp.fetchAltStore(in: DatabaseManager.shared.viewContext)
-        // first check if there is installed app entity, if so, get version info from that
-        if let installedApp
-        {
-            var localizedVersion = installedApp.version
-            // Only show build version for non stable builds.
-            localizedVersion += buildInfo.project_version.map{ version in
-                version.isEmpty  ? "" : " (\(version))"
-            } ?? installedApp.localizedVersion
+        let fullString = NSMutableAttributedString()
         
-            versionLabel = NSLocalizedString(String(format: "Version %@", localizedVersion), comment: "SideStore Version")
-        }
-        else if let version = buildInfo.marketing_version
-        {
-            versionLabel = NSLocalizedString(String(format: "Version %@", version), comment: "SideStore Version")
-        }
-        else
-        {
-            var version = "SideStore\t"
-            version += "\n\(Bundle.Info.appbundleIdentifier)"
-            versionLabel = NSLocalizedString(version, comment: "SideStore Version")
-        }
+        let appVersionAttr = NSAttributedString(
+            string: appVersion,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 14),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .paragraphStyle: paragraphStyle
+            ]
+        )
         
-        // add xcode build version for local builds
-        if let installedApp,
-           SemanticVersion(installedApp.version)?.preRelease == "local"
-        {
-            versionLabel += "\n\(getXcodeVersion())"
-        }
+        let iosVersionAttr = NSAttributedString(
+            string: "\n" + iosVersion,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 12),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.5),
+                .paragraphStyle: paragraphStyle
+            ]
+        )
         
-        return versionLabel
+        fullString.append(appVersionAttr)
+        fullString.append(iosVersionAttr)
+        return fullString
     }
     
     @objc private func copyVersionLabelTapped() {
-        let text = self.versionLabel.text ?? ""
-        UIPasteboard.general.string = text.hasPrefix("Version ") ? String(text.dropFirst("Version ".count)) : text
-        let original = self.versionLabel.text
-        let attributed = NSMutableAttributedString(string: "Copied! ")
-        attributed.append(NSAttributedString(string: "✓", attributes: [.foregroundColor: UIColor.systemGreen]))
+        let appVersion = Bundle.Info.activeBundleVersion
+        let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(ProcessInfo.processInfo.operatingSystemBuild))"
+        let fullText = "\(appVersion)\n\(iosVersion)"
+        #if !os(tvOS)
+        UIPasteboard.general.string = fullText.hasPrefix("Version ") ? String(fullText.dropFirst("Version ".count)) : fullText
+        #endif
+        
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .center
+        let attributed = NSMutableAttributedString(
+            string: "Copied! ",
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 14),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .paragraphStyle: paragraphStyle
+            ]
+        )
+        attributed.append(NSAttributedString(string: "✓", attributes: [
+            .font: UIFont.systemFont(ofSize: 14),
+            .foregroundColor: UIColor.systemGreen
+        ]))
         self.versionLabel.attributedText = attributed
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.versionLabel.attributedText = nil
-            self?.versionLabel.text = original
+            self?.versionLabel.attributedText = self?.getVersionAttributedString()
         }
     }
     
     
     func update()
     {
-        if let team = DatabaseManager.shared.activeTeam()
-        {
-            self.accountNameLabel.text = team.name
-            self.accountEmailLabel.text = team.account.appleID
-            self.accountTypeLabel.text = team.type.localizedDescription
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let currentActiveTeam = try? await AuthManager.shared.getAuthenticatedTeam()
+            let appleID = AuthManager.shared.currentAppleID
+            verboseLog("[SettingsVC] update() called. activeTeam: \(currentActiveTeam?.identifier ?? "nil"), account: \(appleID ?? "nil")")
             
-            self.activeTeam = team
-        }
-        else
-        {
-            self.activeTeam = nil
+            if let team = currentActiveTeam, AuthManager.shared.isAuthenticated
+            {
+                self.accountNameLabel.text = team.name
+                self.accountEmailLabel.text = appleID
+                self.accountTypeLabel.text = team.type.localizedDescription
+                
+                self.activeTeam = team
+                self.startAccountVerification(for: team)
+            }
+            else
+            {
+                self.activeTeam = nil
+                self.accountVerificationTask?.cancel()
+                self.accountVerificationTask = nil
+                self.accountStatus = .completed
+                self.updateAccountCardRowStyles()
+            }
+            self.tableView.reloadData()
         }
         
         // AppRefreshRow
         self.backgroundRefreshSwitch.isOn = UserDefaults.standard.isBackgroundRefreshEnabled
-        self.enableEMPforWireguard.isOn = UserDefaults.standard.enableEMPforWireguard
         self.noIdleTimeoutSwitch.isOn = UserDefaults.standard.isIdleTimeoutDisableEnabled
         self.disableAppLimitSwitch.isOn = UserDefaults.standard.isAppLimitDisabled
 
-        // AdvancedSettingsRow
-        self.customizeAppIdSwitch.isOn = UserDefaults.standard.customizeAppId
-        self.customizeAppExtensionsSwitch.isOn = UserDefaults.standard.customizeAppExtensions
-        
         // BetaTestingRow
         self.betaUpdatesSwitch.isOn = UserDefaults.standard.isBetaUpdatesEnabled
         self.betaTrackPopupButton.isEnabled = UserDefaults.standard.isBetaUpdatesEnabled
 
         // DiagnosticsRow
-        self.disableResponseCachingSwitch.isOn = UserDefaults.standard.responseCachingDisabled
-        self.exportResignedAppsSwitch.isOn = UserDefaults.standard.isExportResignedAppEnabled
-        self.verboseOperationsLoggingSwitch.isOn = UserDefaults.standard.isVerboseOperationsLoggingEnabled
-        self.minimuxerConsoleLoggingSwitch.isOn = UserDefaults.standard.isMinimuxerConsoleLoggingEnabled
-
-        self.recreateDatabaseSwitch.isOn = UserDefaults.standard.recreateDatabaseOnNextStart
+        // DiagnosticsRow (managed via DeveloperOptionsView)
+        self.disableResponseCachingSwitch?.isOn = UserDefaults.standard.responseCachingDisabled
+        self.verboseOperationsLoggingSwitch?.isOn = UserDefaults.standard.isVerboseOperationsLoggingEnabled
+        self.altSignVerboseLoggingSwitch?.isOn = UserDefaults.standard.isAltSignVerboseLoggingEnabled
+        self.minimuxerVerboseLoggingSwitch?.isOn = UserDefaults.standard.isMinimuxerVerboseLoggingEnabled
+        self.rotateLogsOnStartupSwitch?.isOn = UserDefaults.standard.isRotateLogsOnStartupEnabled
+        self.recreateDatabaseSwitch?.isOn = UserDefaults.standard.recreateDatabaseOnNextStart
 
         if self.isViewLoaded
         {
             self.tableView.reloadData()
         }
+    }
+    
+    private func startAccountVerification(for team: ALTTeam)
+    {
+        self.accountVerificationTask?.cancel()
+        self.accountVerificationTask = Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            if !UserDefaults.standard.isDeviceRegistered {
+                self.accountStatus = .checking
+                self.tableView.reloadData()
+                self.updateAccountCardRowStyles()
+            }
+            let status = await AccountVerificationRow.verifyStatus(for: team)
+            if !Task.isCancelled {
+                self.accountStatus = status
+                self.tableView.reloadData()
+                self.updateAccountCardRowStyles()
+            }
+        }
+    }
+    
+    private func updateAccountCardRowStyles()
+    {
+        guard self.isViewLoaded else { return }
+        let typeIndexPath = IndexPath(row: 2, section: Section.account.rawValue)
+        if let typeCell = self.tableView.cellForRow(at: typeIndexPath) as? InsetGroupTableViewCell {
+            typeCell.style = (self.accountStatus == .completed) ? .bottom : .middle
+        }
+    }
+    
+    private func resolvePendingAccountActions()
+    {
+        guard let team = self.activeTeam else { return }
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            await AccountVerificationRow.resolvePendingActions(for: self.accountStatus, team: team, presentingViewController: self)
+            self.startAccountVerification(for: team)
+        }
+    }
+    
+    /// Count the safe area (iPad sidebar) once. The content view preserves these margins, so it must not inset itself again.
+    private func applyHorizontalMargins(to settingsHeaderFooterView: SettingsHeaderFooterView)
+    {
+        settingsHeaderFooterView.insetsLayoutMarginsFromSafeArea = false
+        settingsHeaderFooterView.contentView.insetsLayoutMarginsFromSafeArea = false
+        settingsHeaderFooterView.layoutMargins.left = max(self.tableView.layoutMargins.left, self.tableView.safeAreaInsets.left + 30)
+        settingsHeaderFooterView.layoutMargins.right = max(self.tableView.layoutMargins.right, self.tableView.safeAreaInsets.right + 30)
     }
     
     private func prepare(_ settingsHeaderFooterView: SettingsHeaderFooterView, for section: Section, isHeader: Bool)
@@ -536,6 +587,8 @@ private extension SettingsViewController
         settingsHeaderFooterView.button.isHidden = true
         
         settingsHeaderFooterView.layoutMargins.bottom = isHeader ? 0 : 8
+        
+        self.applyHorizontalMargins(to: settingsHeaderFooterView)
         
         switch section
         {
@@ -605,17 +658,7 @@ private extension SettingsViewController
             
         case .advancedSettings:
             settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("ADVANCED SETTINGS", comment: "")
-            
-        case .signing:
-            if isHeader
-            {
-                settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("SIGNING", comment: "")
-            }
-            else
-            {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("", comment: "")
-            }
-        
+
         case .betaTesting:
             if isHeader
             {
@@ -679,28 +722,28 @@ private extension SettingsViewController
 {
     func signIn()
     {
-        AppManager.shared.authenticate(presentingViewController: self) { (result) in
-            DispatchQueue.main.async {
-                switch result
-                {
-                case .failure(OperationError.cancelled):
-                    // Ignore
-                    break
-                    
-                case .failure(let error):
-                    let toastView = ToastView(error: error)
-                    toastView.show(in: self)
-                    
-                case .success: break
-                }
-                
-                self.update()
+        debugLog("[SettingsVC] signIn() invoked by user action")
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            do {
+                let result = try await AuthManager.shared.signIn(presentingViewController: self)
+                debugLog("[SettingsVC] signIn() authentication succeeded for team: \(result.team.name) (\(result.team.identifier))")
+            } catch is CancellationError {
+                debugLog("[SettingsVC] signIn() authentication cancelled by user")
+            } catch {
+                debugLog("[SettingsVC] signIn() authentication failed with error: \(error)")
+                let toastView = ToastView(error: error)
+                toastView.show(in: self.view)
             }
+            
+            debugLog("[SettingsVC] signIn() calling update()...")
+            self.update()
         }
     }
     
     @objc func signOut(_ sender: UIBarButtonItem)
     {
+        debugLog("[SettingsVC] signOut() invoked by user action")
         let contentVC = SignOutAlertViewController()
         
         let alertController = UIAlertController(
@@ -713,17 +756,20 @@ private extension SettingsViewController
         
         let cancelAction = UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel, handler: nil)
         
-        let signOutAction = UIAlertAction(title: NSLocalizedString("Sign Out", comment: ""), style: .destructive) { _ in
+        let signOutAction = UIAlertAction(title: NSLocalizedString("Sign Out", comment: ""), style: .destructive) { [weak self] _ in
             let keepCert = contentVC.isChecked
-            DatabaseManager.shared.signOut(keepCertificate: keepCert) { (error) in
-                DispatchQueue.main.async {
-                    if let error = error
-                    {
-                        let toastView = ToastView(error: error)
-                        toastView.show(in: self)
-                    }
-                    
-                    self.update()
+            let keepAnisette = contentVC.isKeepAnisetteChecked
+            let keepAnisetteHeaders = contentVC.isKeepAnisetteHeadersChecked
+            let keepSideSignHeaders = contentVC.isKeepSideSignHeadersChecked
+            Task.detached { [weak self] in
+                await AuthManager.shared.signOut(
+                    keepCertificate: keepCert,
+                    keepAnisetteData: keepAnisette,
+                    keepAnisetteHeaders: keepAnisetteHeaders,
+                    keepSideSignHeaders: keepSideSignHeaders
+                )
+                await MainActor.run {
+                    self?.update()
                 }
             }
         }
@@ -748,25 +794,28 @@ private extension SettingsViewController
         }
     }
     
-    @IBAction func toggleResignedAppExport(_ sender: UISwitch) {
-        // update it in database
-        UserDefaults.standard.isExportResignedAppEnabled = sender.isOn
-    }
-
     @IBAction func toggleVerboseOperationsLogging(_ sender: UISwitch) {
         // update it in database
         UserDefaults.standard.isVerboseOperationsLoggingEnabled = sender.isOn
     }
 
-    @IBAction func toggleMinimuxerConsoleLogging(_ sender: UISwitch) {
+    @IBAction func toggleAltSignVerboseLogging(_ sender: UISwitch) {
         // update it in database
-        UserDefaults.standard.isMinimuxerConsoleLoggingEnabled = sender.isOn
+        UserDefaults.standard.isAltSignVerboseLoggingEnabled = sender.isOn
+        AltSign.setLogging(sender.isOn)
+    }
+
+    @IBAction func toggleMinimuxerVerboseLogging(_ sender: UISwitch) {
+        // update it in database
+        UserDefaults.standard.isMinimuxerVerboseLoggingEnabled = sender.isOn
         minimuxerSetLogging(sender.isOn)
     }
 
-    @IBAction func toggleMinimuxerStatusCheck(_ sender: UISwitch) {
-        // update it in database
-        UserDefaults.standard.isMinimuxerStatusCheckEnabled = sender.isOn
+    @IBAction func toggleRotateLogsOnStartup(_ sender: UISwitch) {
+        UserDefaults.standard.isRotateLogsOnStartupEnabled = sender.isOn
+        let suffixFormat: SuffixFormat = sender.isOn ? .timestamp : .none
+        let appDelegate = UIApplication.shared.delegate as! AppDelegate
+        appDelegate.consoleLog.updateConfiguration(baseName: "console", suffixFormat: suffixFormat, policy: .immediate)
     }
 
     @IBAction func toggleRecreateDatabaseSwitch(_ sender: UISwitch) {
@@ -804,25 +853,14 @@ private extension SettingsViewController
         betaTrackPopupButton.isEnabled = sender.isOn
         // update it in database
         UserDefaults.standard.isBetaUpdatesEnabled = sender.isOn
-    }
-    
-    @IBAction func toggleEnableAppIdCustomization(_ sender: UISwitch) {
-        // update it in database
-        UserDefaults.standard.customizeAppId = sender.isOn
-    }
-    
-    @IBAction func toggleEnableAppExtensionsCustomization(_ sender: UISwitch) {
-        UserDefaults.standard.customizeAppExtensions = sender.isOn
+        
+        // The selected version is stored per app, so re-select it or a previously offered nightly stays in My Apps.
+        StoreApp.reapplyReleaseTrackSelectionForAllApps()
     }
     
     @IBAction func toggleIsBackgroundRefreshEnabled(_ sender: UISwitch)
     {
         UserDefaults.standard.isBackgroundRefreshEnabled = sender.isOn
-    }
-    
-    @IBAction func toggleEnableEMPforWireguard(_ sender: UISwitch)
-    {
-        UserDefaults.standard.enableEMPforWireguard = sender.isOn
     }
     
     @IBAction func toggleNoIdleTimeoutEnabled(_ sender: UISwitch)
@@ -835,6 +873,7 @@ private extension SettingsViewController
         UserDefaults.standard.responseCachingDisabled = sender.isOn
     }
     
+    #if !os(tvOS)
     func addRefreshAppsShortcut()
     {
         guard let shortcut = INShortcut(intent: INInteraction.refreshAllApps().intent) else { return }
@@ -844,6 +883,7 @@ private extension SettingsViewController
         viewController.modalPresentationStyle = .formSheet
         self.present(viewController, animated: true, completion: nil)
     }
+    #endif
     
     func clearCache()
     {
@@ -922,10 +962,7 @@ private extension SettingsViewController
             else
             {
                 let safariURL = URL(string: "https://twitter.com/" + username)!
-                
-                let safariViewController = SFSafariViewController(url: safariURL)
-                safariViewController.preferredControlTintColor = .altPrimary
-                self.present(safariViewController, animated: true, completion: nil)
+                self.openWebURL(safariURL, preferredTintColor: .altPrimary)
             }
         }
     }
@@ -971,8 +1008,7 @@ private extension SettingsViewController
     
     @IBAction func followAltStoreGitHub()
     {
-        let safariURL = URL(string: "https://github.com/SideStore")!
-        UIApplication.shared.open(safariURL, options: [:])
+        UIApplication.shared.open(AppConstants.URLs.sideStoreGitHub, options: [:])
     }
 }
 
@@ -996,48 +1032,6 @@ private extension SettingsViewController
             self.performSegue(withIdentifier: "showErrorLog", sender: nil)
         }
     }
-    
-    @objc func openExportCertificateConfirm(_ notification: Notification)
-    {
-        func export()
-        {
-            guard let template = notification.userInfo?[AppDelegate.exportCertificateCallbackTemplateKey] as? String,
-                  template.contains("$(BASE64_CERT)") else {
-                let toastView = ToastView(text: NSLocalizedString("No $(BASE64_CERT) placeholder found", comment: ""), detailText: nil)
-                toastView.show(in: self)
-                return
-            }
-            guard let data = Keychain.shared.signingCertificate,
-            let password = Keychain.shared.signingCertificatePassword else {
-                let toastView = ToastView(text: NSLocalizedString("Failed to find certificate or password", comment: ""), detailText: nil)
-                toastView.show(in: self)
-                return
-            }
-            let base64encodedCert = data.base64EncodedString()
-            var allowedQueryParamAndKey = NSCharacterSet.urlQueryAllowed
-            allowedQueryParamAndKey.remove(charactersIn: ";/?:@&=+$, ")
-            guard let encodedCert = base64encodedCert.addingPercentEncoding(withAllowedCharacters: allowedQueryParamAndKey) else {
-                let toastView = ToastView(text: NSLocalizedString("Failed to encode certificate!", comment: ""), detailText: nil)
-                toastView.show(in: self)
-                return
-            }
-            var urlStr = template.replacingOccurrences(of: "$(BASE64_CERT)", with: encodedCert, options: .literal, range: nil)
-            urlStr = urlStr.replacingOccurrences(of: "$(PASSWORD)", with: password, options: .literal, range: nil)
-            
-            debugLog(urlStr)
-            guard let callbackUrl = URL(string: urlStr) else {
-                let toastView = ToastView(text: NSLocalizedString("Failed to initialize callback URL!", comment: ""), detailText: nil)
-                toastView.show(in: self)
-                return
-            }
-            UIApplication.shared.open(callbackUrl)
-        }
-        
-        let alertController = UIAlertController(title: NSLocalizedString("Export Certificate", comment: ""), message: NSLocalizedString("Do you want to export your certificate to an external app? That app will be able to sign apps using your certificate.", comment: ""), preferredStyle: .alert)
-        alertController.addAction(UIAlertAction(title: NSLocalizedString("Export", comment: ""), style: .default) { _ in export() })
-        alertController.addAction(.cancel)
-        self.present(alertController, animated: true, completion: nil)
-    }
 }
 
 extension SettingsViewController
@@ -1056,18 +1050,46 @@ extension SettingsViewController
     
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat
     {
-        let section = Section.allCases[indexPath.section]
-        if section == .advancedSettings {
+        if Section.allCases[indexPath.section] == .account && indexPath.row == 3 {
+            return AccountVerificationRow.preferredHeight
+        }
+        let effectiveIndexPath: IndexPath
+        if Section.allCases[indexPath.section] == .advancedSettings {
             let row = AdvancedSettingsRow.allCases[indexPath.row]
-            if row == .wirelessPair {
-                if #available(iOS 26.0, *) {
-                    return super.tableView(tableView, heightForRowAt: indexPath)
-                } else {
-                    return 0
-                }
+            effectiveIndexPath = IndexPath(row: row.rawValue, section: indexPath.section)
+        } else {
+            effectiveIndexPath = indexPath
+        }
+        return super.tableView(tableView, heightForRowAt: effectiveIndexPath)
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
+    {
+        if Section.allCases[indexPath.section] == .account {
+            if indexPath.row == 2, let insetCell = cell as? InsetGroupTableViewCell {
+                insetCell.style = (self.accountStatus == .completed) ? .bottom : .middle
+            } else if indexPath.row == 3, let actionCell = cell as? AccountVerificationRow {
+                actionCell.style = .bottom
+                actionCell.backgroundColor = .clear
+                actionCell.contentView.backgroundColor = .clear
+                actionCell.backgroundConfiguration = .clear()
             }
         }
-        return super.tableView(tableView, heightForRowAt: indexPath)
+    }
+
+    override func tableView(_ tableView: UITableView, indentationLevelForRowAt indexPath: IndexPath) -> Int
+    {
+        if Section.allCases[indexPath.section] == .account && indexPath.row == 3 {
+            return 0
+        }
+        let effectiveIndexPath: IndexPath
+        if Section.allCases[indexPath.section] == .advancedSettings {
+            let row = AdvancedSettingsRow.allCases[indexPath.row]
+            effectiveIndexPath = IndexPath(row: row.rawValue, section: indexPath.section)
+        } else {
+            effectiveIndexPath = indexPath
+        }
+        return super.tableView(tableView, indentationLevelForRowAt: effectiveIndexPath)
     }
     
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
@@ -1077,7 +1099,7 @@ extension SettingsViewController
         {
         case _ where isSectionHidden(section): return 0
         case .signIn: return (self.activeTeam == nil) ? 1 : 0
-        case .account: return (self.activeTeam == nil) ? 0 : 3
+        case .account: return (self.activeTeam == nil) ? 0 : (self.accountStatus == .completed ? 3 : 4)
         case .appRefresh: return AppRefreshRow.allCases.count
         case .advancedSettings: return AdvancedSettingsRow.allCases.count
         default: return super.tableView(tableView, numberOfRowsInSection: section.rawValue)
@@ -1086,29 +1108,32 @@ extension SettingsViewController
     
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
     {
-        let section = Section.allCases[indexPath.section]
-        let cell = super.tableView(tableView, cellForRowAt: indexPath)
+        if Section.allCases[indexPath.section] == .account && indexPath.row == 3 {
+            let cell = tableView.dequeueReusableCell(withIdentifier: AccountVerificationRow.reuseIdentifier) as? AccountVerificationRow
+                ?? AccountVerificationRow()
+            cell.configure(with: self.accountStatus)
+            cell.style = .bottom
+            return cell
+        }
         
-        if section == .advancedSettings {
+        let effectiveIndexPath: IndexPath
+        if Section.allCases[indexPath.section] == .advancedSettings {
             let row = AdvancedSettingsRow.allCases[indexPath.row]
-            if row == .wirelessPair {
-                if #available(iOS 26.0, *) {
-                    // Custom styles or details for Wireless Pairing if needed
-                } else {
-                    cell.isHidden = true
+            effectiveIndexPath = IndexPath(row: row.rawValue, section: indexPath.section)
+        } else {
+            effectiveIndexPath = indexPath
+        }
+        let cell = super.tableView(tableView, cellForRowAt: effectiveIndexPath)
+        
+        if Section.allCases[indexPath.section] == .account {
+            if indexPath.row == 2 {
+                if let insetCell = cell as? InsetGroupTableViewCell {
+                    insetCell.style = (self.accountStatus == .completed) ? .bottom : .middle
                 }
             }
         }
         
-        if #available(iOS 14, *) {}
-        else if let cell = cell as? InsetGroupTableViewCell,
-                indexPath.section == Section.appRefresh.rawValue,
-                indexPath.row == AppRefreshRow.backgroundRefresh.rawValue
-        {
-            // Only one row is visible pre-iOS 14.
-            cell.style = .single
-        }
-        
+
         if AppRefreshRow.AllCases().count == 1
         {
             if let cell = cell as? InsetGroupTableViewCell,
@@ -1138,7 +1163,7 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return nil
         case .signIn where self.activeTeam != nil: return nil
         case .account where self.activeTeam == nil: return nil
-        case .signIn, .account, .patreon, .display, .appRefresh, .techyThings, .credits, .advancedSettings, .signing, .betaTesting, .diagnostics /* ,.macDirtyCow */:
+        case .signIn, .account, .patreon, .display, .appRefresh, .techyThings, .credits, .advancedSettings, .betaTesting, .diagnostics /* ,.macDirtyCow */:
             let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
             self.prepare(headerView, for: section, isHeader: true)
             return headerView
@@ -1155,7 +1180,7 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return nil
         case .signIn where self.activeTeam != nil: return nil
         // case .signIn, .patreon, .display, .appRefresh, .techyThings, .macDirtyCow:
-        case .signIn, .patreon, .display, .appRefresh, .techyThings, .signing, .betaTesting:
+        case .signIn, .patreon, .display, .appRefresh, .techyThings, .betaTesting:
             let footerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
             self.prepare(footerView, for: section, isHeader: false)
             return footerView
@@ -1172,7 +1197,7 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return 1.0
         case .signIn where self.activeTeam != nil: return 1.0
         case .account where self.activeTeam == nil: return 1.0
-        case .signIn, .account, .patreon, .display, .appRefresh, .techyThings, .credits, .advancedSettings, .signing, .betaTesting, .diagnostics:
+        case .signIn, .account, .patreon, .display, .appRefresh, .techyThings, .credits, .advancedSettings, .betaTesting, .diagnostics:
             let height = self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: true)
             return height
             
@@ -1189,11 +1214,11 @@ extension SettingsViewController
         case .signIn where self.activeTeam != nil: return 1.0
         case .account where self.activeTeam == nil: return 1.0            
         // case .signIn, .patreon, .display, .appRefresh, .techyThings, .macDirtyCow:
-        case .signIn, .patreon, .display, .appRefresh, .techyThings, .signing, .diagnostics, .betaTesting:
+        case .signIn, .patreon, .display, .appRefresh, .techyThings, .betaTesting:
             let height = self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: false)
             return height
             
-        case .account, .credits, .advancedSettings, .instructions: return 0.0
+        case .account, .credits, .advancedSettings, .instructions, .diagnostics: return 0.0
         }
     }
 }
@@ -1203,9 +1228,15 @@ extension SettingsViewController
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
         let section = Section.allCases[indexPath.section]
+        verboseLog("[SettingsVC] didSelectRowAt: section \(section) (index \(indexPath.section)), row \(indexPath.row)")
         switch section
         {
         case .signIn: self.signIn()
+        case .account:
+            if indexPath.row == 3 {
+                tableView.deselectRow(at: indexPath, animated: true)
+                self.resolvePendingAccountActions()
+            }
         case .appRefresh:
             let row = AppRefreshRow.allCases[indexPath.row]
             switch row
@@ -1215,7 +1246,9 @@ extension SettingsViewController
             case .disableAppLimit: break
             case .addToSiri:
 //                guard #available(iOS 14, *) else { return }   // our min deployment is iOS 15 now :) so commented out
+                #if !os(tvOS)
                 self.addRefreshAppsShortcut()
+                #endif
             }
             
         case .techyThings:
@@ -1226,14 +1259,40 @@ extension SettingsViewController
                 let healthCheckView = HealthCheckView()
                 let vc = UIHostingController(rootView: healthCheckView)
                 
+                #if !os(tvOS)
                 let appearance = UINavigationBarAppearance()
                 appearance.configureWithDefaultBackground()
                 vc.navigationItem.scrollEdgeAppearance = appearance
                 vc.navigationItem.standardAppearance = appearance
+                #endif
                 
                 navigationController?.pushViewController(vc, animated: true)
                 
             case .errorLog: break
+            case .storageExplorer:
+                verboseLog("[SettingsVC] Storage Explorer selected")
+                StorageExplorerView.clearCache()
+                func makeExplorerVC(url: URL? = nil) -> UIViewController {
+                    let onSelectFolder: (URL) -> Void = { [weak self] targetURL in
+                        guard let self = self else { return }
+                        verboseLog("[SettingsVC] Navigating to child folder: \(targetURL.path)")
+                        let childVC = makeExplorerVC(url: targetURL)
+                        self.navigationController?.pushViewController(childVC, animated: true)
+                    }
+                    if let url = url {
+                        verboseLog("[SettingsVC] Creating DirectoryExplorerView for: \(url.path)")
+                        let view = DirectoryExplorerView(url: url, onSelectFolder: onSelectFolder)
+                        return UIHostingController(rootView: view)
+                    } else {
+                        verboseLog("[SettingsVC] Creating root StorageExplorerView")
+                        let view = StorageExplorerView(onSelectFolder: onSelectFolder)
+                        return UIHostingController(rootView: view)
+                    }
+                }
+                let vc = makeExplorerVC()
+                verboseLog("[SettingsVC] Pushing root StorageExplorerView controller onto navigationController")
+                navigationController?.pushViewController(vc, animated: true)
+                
             case .clearCache: self.clearCache()
             }
             
@@ -1261,22 +1320,15 @@ extension SettingsViewController
                 
                 // Option 1: GitHub
                 alertController.addAction(UIAlertAction(title: "GitHub", style: .default) { _ in
-                    if let githubURL = URL(string: "https://github.com/SideStore/SideStore/issues") {
-                        let safariViewController = SFSafariViewController(url: githubURL)
-                        safariViewController.preferredControlTintColor = .altPrimary
-                        self.present(safariViewController, animated: true, completion: nil)
-                    }
+                    self.openWebURL(AppConstants.URLs.sideStoreIssues, preferredTintColor: .altPrimary)
                 })
                 
                 // Option 2: Discord
                 alertController.addAction(UIAlertAction(title: "Discord", style: .default) { _ in
-                    if let discordURL = URL(string: "https://discord.gg/sidestore-949183273383395328") {
-                        let safariViewController = SFSafariViewController(url: discordURL)
-                        safariViewController.preferredControlTintColor = .altPrimary
-                        self.present(safariViewController, animated: true, completion: nil)
-                    }
+                    self.openWebURL(AppConstants.URLs.sideStoreDiscord, preferredTintColor: .altPrimary)
                 })
                 
+                #if !os(tvOS)
                 // Option 3: Mail
                 alertController.addAction(UIAlertAction(title: "Send Email", style: .default) { _ in
                     if MFMailComposeViewController.canSendMail() {
@@ -1297,6 +1349,7 @@ extension SettingsViewController
                       toastView.show(in: self)
                     }
                 })
+                #endif
                 
                 // Cancel action
                 alertController.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
@@ -1311,428 +1364,114 @@ extension SettingsViewController
                 self.present(alertController, animated: true, completion: nil)
                 
             case .refreshSideJITServer:
-                if #available(iOS 17, *) {
+                let jitConfigView = SideJITServerConfigView()
+                let vc = UIHostingController(rootView: jitConfigView)
+                #if !os(tvOS)
+                let appearance = UINavigationBarAppearance()
+                appearance.configureWithDefaultBackground()
+                vc.navigationItem.scrollEdgeAppearance = appearance
+                vc.navigationItem.standardAppearance = appearance
+                #endif
+                self.navigationController?.pushViewController(vc, animated: true)
+                self.tableView.deselectRow(at: indexPath, animated: true)
                 
-                   let alertController = UIAlertController(
-                      title: NSLocalizedString("SideJITServer", comment: ""),
-                      message: NSLocalizedString("Settings for SideJITServer", comment: ""),
-                      preferredStyle: UIAlertController.Style.actionSheet)
-                    
-                    
-                    if UserDefaults.standard.sidejitenable {
-                        alertController.addAction(UIAlertAction(title: NSLocalizedString("Disable", comment: ""), style: .default){ _ in
-                            UserDefaults.standard.sidejitenable = false
-                        })
-                    } else {
-                        alertController.addAction(UIAlertAction(title: NSLocalizedString("Enable", comment: ""), style: .default){ _ in
-                            UserDefaults.standard.sidejitenable = true
-                        })
-                    }
-                    
-                    alertController.addAction(UIAlertAction(title: NSLocalizedString("Server Address", comment: ""), style: .default){ _ in
-                        let alertController1 = UIAlertController(title: "SideJITServer Address", message: "Please Enter the SideJITServer Address Below. (this is not needed if SideJITServer has already been detected)", preferredStyle: .alert)
-                        
-
-                        alertController1.addTextField { textField in
-                            textField.placeholder = "SideJITServer Address"
-                        }
-                        
-                        
-                        let cancelAction = UIAlertAction(title: "Cancel", style: .cancel, handler: nil)
-                        alertController1.addAction(cancelAction)
-                        
-
-                        let okAction = UIAlertAction(title: "OK", style: .default) { _ in
-                            if let text = alertController1.textFields?.first?.text {
-                                UserDefaults.standard.textInputSideJITServerurl = text
-                            }
-                        }
-                        
-                        alertController1.addAction(okAction)
-                        
-                        // Present the alert controller
-                        self.present(alertController1, animated: true)
-                    })
-                    
-
-                   alertController.addAction(UIAlertAction(title: NSLocalizedString("Refresh", comment: ""), style: .destructive){ _ in
-                      if UserDefaults.standard.sidejitenable {
-                         var SJSURL = ""
-                          if (UserDefaults.standard.textInputSideJITServerurl ?? "").isEmpty {
-                            SJSURL = "http://sidejitserver._http._tcp.local:8080"
-                         } else {
-                            SJSURL = UserDefaults.standard.textInputSideJITServerurl ?? ""
-                         }
-                        
-                          
-                         let url = URL(string: SJSURL + "/re/")!
-
-                         let task = URLSession.shared.dataTask(with: url) { (data, response, error) in
-                            if let error = error {
-                               debugLog("Error: \(error)")
-                            } else {
-                               // Do nothing with data or response
-                            }
-                         }
-
-                         task.resume()
-                      }
-                   })
-                    
-
-                   let cancelAction = UIAlertAction(title: "Cancel", style: .cancel, handler: nil)
-                   alertController.addAction(cancelAction)
-                   //Fix crash on iPad
-                   alertController.popoverPresentationController?.sourceView = self.tableView
-                   alertController.popoverPresentationController?.sourceRect = self.tableView.rectForRow(at: indexPath)
-                   self.present(alertController, animated: true)
-                   self.tableView.deselectRow(at: indexPath, animated: true)
-                } else {
-                   let alertController = UIAlertController(
-                      title: NSLocalizedString("You are not on iOS 17+ This will not work", comment: ""),
-                      message: NSLocalizedString("This is meant for 'SideJITServer' and it only works on iOS 17+ ", comment: ""),
-                      preferredStyle: UIAlertController.Style.actionSheet)
-
-                   alertController.addAction(.cancel)
-                   //Fix crash on iPad
-                   alertController.popoverPresentationController?.sourceView = self.tableView
-                   alertController.popoverPresentationController?.sourceRect = self.tableView.rectForRow(at: indexPath)
-                   self.present(alertController, animated: true)
-                   self.tableView.deselectRow(at: indexPath, animated: true)
-                }
-                
-            case .resetPairingFile:
-                
-                let filename = "ALTPairingFile.mobiledevicepairing"
-                
-                let fm = FileManager.default
-                
-                let documentsPath = fm.documentsDirectory.appendingPathComponent("/\(filename)")
-                let alertController = UIAlertController(
-                    title: NSLocalizedString("Are you sure to reset the pairing file?", comment: ""),
-                    message: NSLocalizedString("You can reset the pairing file when you cannot sideload apps or enable JIT. You need to restart SideStore.", comment: ""),
-                    preferredStyle: UIAlertController.Style.actionSheet)
-                
-                alertController.addAction(UIAlertAction(title: NSLocalizedString("Delete and Reset", comment: ""), style: .destructive){ _ in
-                    if fm.fileExists(atPath: documentsPath.path), let contents = try? String(contentsOf: documentsPath), !contents.isEmpty {
-                        UserDefaults.standard.isPairingReset = true
-                        try? fm.removeItem(atPath: documentsPath.path)
-                        NSLog("Pairing File Reseted")
-                    }
-                    self.tableView.deselectRow(at: indexPath, animated: true)
-                    let dialogMessage = UIAlertController(title: NSLocalizedString("Pairing File Reset", comment: ""), message: NSLocalizedString("Please restart SideStore", comment: ""), preferredStyle: .alert)
-                    self.present(dialogMessage, animated: true, completion: nil)
-                })
-                alertController.addAction(.cancel)
-                //Fix crash on iPad
-                alertController.popoverPresentationController?.sourceView = self.tableView
-                alertController.popoverPresentationController?.sourceRect = self.tableView.rectForRow(at: indexPath)
-                self.present(alertController, animated: true)
+            case .pairingFileManagement:
+                let pairingView = PairingFileManagementView()
+                let vc = UIHostingController(rootView: pairingView)
+                #if !os(tvOS)
+                let appearance = UINavigationBarAppearance()
+                appearance.configureWithDefaultBackground()
+                vc.navigationItem.scrollEdgeAppearance = appearance
+                vc.navigationItem.standardAppearance = appearance
+                #endif
+                self.navigationController?.pushViewController(vc, animated: true)
                 self.tableView.deselectRow(at: indexPath, animated: true)
                 
             case .anisetteServers:
-                
-                func handleRefreshResult(_ result: Result<Void, any Error>) {
-                    var message = "Servers list refreshed"
-                    var details: String? = nil
-                    var duration: TimeInterval = 2.0
-                                        
-                    switch result {
-                        case .success:
-                            // No additional action needed, default message is sufficient
-                            break
-                        case .failure(let error):
-                            message  = "Failed to refresh servers list"
-                            details  = String(describing: error)
-                            duration = 4.0
+                let anisetteServersView = AnisetteServersView(
+                    selected: UserDefaults.standard.menuAnisetteURL,
+                    onResetAdiPb: { [weak self] in
+                        guard let self = self else { return }
+                        ToastView(text: "Cleared adi.pb!", detailText: "You will need to log back into Apple ID in SideStore.")
+                            .show(in: self)
                     }
-                    
-                    let toast = ToastView(text: message, detailText: details)
-                    toast.preferredDuration = duration
-                    toast.show(in: self)
-                }
-                
-                // Instantiate SwiftUI View inside UIHostingController
-                let anisetteServersView = AnisetteServersView(selected: UserDefaults.standard.menuAnisetteURL, errorCallback: {
-                    ToastView(text: "Cleared adi.pb!", detailText: "You will need to log back into Apple ID in SideStore.")
-                        .show(in: self)
-                }, refreshCallback: {result in
-                    handleRefreshResult(result)
-                })
+                )
                 
                 let vc = UIHostingController(rootView: anisetteServersView)
                 self.prepare(for: UIStoryboardSegue(identifier: "anisetteServers", source: self, destination: vc), sender: nil)
+
+            case .connectionConfig:
+                let connectionConfigView = ConnectionConfigView()
+                let vc = UIHostingController(rootView: connectionConfigView)
+
+                #if !os(tvOS)
+                let appearance = UINavigationBarAppearance()
+                appearance.configureWithDefaultBackground()   // gives solid background
+                vc.navigationItem.scrollEdgeAppearance = appearance
+                vc.navigationItem.standardAppearance = appearance
+                #endif
+
+                navigationController?.pushViewController(vc, animated: true)
+
+            case .networkDiscovery:
+                let discoveryView = BonjourDiscoveryView()
+                let vc = UIHostingController(rootView: discoveryView)
+                vc.view.backgroundColor = .settingsBackground
+                vc.title = NSLocalizedString("Network Discovery", comment: "")
+                self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
+
+            case .developerServices:
+                let developerServicesView = DeveloperServicesView(presentingViewController: self)
+                let vc = UIHostingController(rootView: developerServicesView)
+                self.prepare(for: UIStoryboardSegue(identifier: "developerServices", source: self, destination: vc), sender: nil)
+
+            case .profileManagement:
+                let profileManagementView = ProfileManagementView(presentingViewController: self)
+                let vc = UIHostingController(rootView: profileManagementView)
+                self.prepare(for: UIStoryboardSegue(identifier: "profileManagement", source: self, destination: vc), sender: nil)
 
             case .certificateManagement:
                 let certificateManagementView = CertificatesView(presentingViewController: self)
                 let vc = UIHostingController(rootView: certificateManagementView)
                 self.prepare(for: UIStoryboardSegue(identifier: "certificateManagement", source: self, destination: vc), sender: nil)
                 
-            case .wirelessPair:
-                if #available(iOS 26.0, *) {
-                    let wirelessPairView = WirelessPairView()
-                    let vc = UIHostingController(rootView: wirelessPairView)
-                    self.prepare(for: UIStoryboardSegue(identifier: "wirelessPairing", source: self, destination: vc), sender: nil)
-                } else {
-                    break
-                }
+            case .backupAndRestore:
+                let backupView = BackupAndRestoreView()
+                let vc = UIHostingController(rootView: backupView)
+                vc.view.backgroundColor = .settingsBackground
+                vc.title = NSLocalizedString("Backup & Restore", comment: "")
+                self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
                 
-            case .networkDiscovery:
-                // Preflight Local Network Permission Check
-                /*
-                Task {
-                    let hasPermission = await LocalNetworkPermissionChecker.shared.checkPermission()
-                    if hasPermission {
-                        let discoveryView = BonjourDiscoveryView()
-//                        let discoveryView = BonjourDiscoveryViewV2()
-                        let vc = UIHostingController(rootView: discoveryView)
-                        self.prepare(for: UIStoryboardSegue(identifier: "networkDiscovery", source: self, destination: vc), sender: nil)
-                    } else {
-                        let alert = UIAlertController(
-                            title: "Local Network Access Required",
-                            message: "SideStore needs local network access to search for AltServer. Please enable it in Settings.",
-                            preferredStyle: .alert
-                        )
-                        alert.addAction(UIAlertAction(title: "Settings", style: .default) { _ in
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                            }
-                        })
-                        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
-                        self.present(alert, animated: true, completion: nil)
-                    }
-                }
-                */
-//                let discoveryView = BonjourDiscoveryView()
-                let discoveryView = BonjourDiscoveryViewV2()
-                let vc = UIHostingController(rootView: discoveryView)
-                self.prepare(for: UIStoryboardSegue(identifier: "networkDiscovery", source: self, destination: vc), sender: nil)
+            case .userCustomizations:
+                let userCustomizationsView = UserCustomizationsView()
+                let vc = UIHostingController(rootView: userCustomizationsView)
+                vc.view.backgroundColor = .settingsBackground
+                vc.title = NSLocalizedString("User Customizations", comment: "")
+                self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
                 
-            case .cacheManagement:
-                let cacheManagementView = CacheManagementView()
-                let vc = UIHostingController(rootView: cacheManagementView)
-                
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()
-                vc.navigationItem.scrollEdgeAppearance = appearance
-                vc.navigationItem.standardAppearance = appearance
-                
-                navigationController?.pushViewController(vc, animated: true)
-                
-            case .refreshAttempts, .exportResignedApp, .enableEMPForWiregaurd, .customizeAppId, .customizeAppExtensions: break
-            }
-        case .signing:
-            let row = SigningSettingsRow.allCases[indexPath.row]
-            switch row {
-            case .exportAccount: showExportAccount()
-            case .importAccount:
-                Task {
-                    let confUrl = await withUnsafeContinuation { c in
-                        let importVc = UIDocumentPickerViewController(forOpeningContentTypes: [UTType(filenameExtension: "sideconf")!], asCopy: false)
-                        ImportExport.documentPickerHandler = DocumentPickerHandler { url in
-                            c.resume(returning: url)
-                        }
-                        importVc.delegate = ImportExport.documentPickerHandler
-                        
-                        self.present(importVc, animated: true)
-                        
-                    }
-                    guard let confUrl else {
-                        return
-                    }
-                    importAccountAtFile(confUrl)
-                }
-            case .importCert:
-                let importVc = UIDocumentPickerViewController(forOpeningContentTypes: [UTType(filenameExtension: "p12")!], asCopy: false)
-                ImportExport.documentPickerHandler = DocumentPickerHandler { url in
-                    guard let url else {
-                        return
-                    }
-                    _ = url.startAccessingSecurityScopedResource()
-                    defer { url.stopAccessingSecurityScopedResource() }
-
-                    importVc.delegate = ImportExport.documentPickerHandler
-                    self.present(importVc, animated: true)
-                }
-                Task {
-                    let certUrl = await withUnsafeContinuation { c in
-                        let importVc = UIDocumentPickerViewController(forOpeningContentTypes: [UTType(filenameExtension: "p12")!], asCopy: false)
-                        ImportExport.documentPickerHandler = DocumentPickerHandler { url in
-                            _ = url?.startAccessingSecurityScopedResource()
-                            defer { url?.stopAccessingSecurityScopedResource() }
-                            c.resume(returning: url)
-                        }
-                        importVc.delegate = ImportExport.documentPickerHandler
-
-                        self.present(importVc, animated: true)
-                        
-                    }
-                    guard let certUrl else {
-                        return
-                    }
-                    
-                    let password = await withUnsafeContinuation { (c: UnsafeContinuation<String?,Never>) in
-                        let alertController = UIAlertController(title: NSLocalizedString("Please enter the password for the certificate.", comment: ""), message: nil, preferredStyle: .alert)
-                        
-                        alertController.addTextField { (textField) in
-                            textField.autocorrectionType = .no
-                            textField.autocapitalizationType = .none
-                        }
-                        
-                        let submitAction = UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default) { (action) in
-                            let textField = alertController.textFields?.first
-                            
-                            let code = textField?.text ?? ""
-                            c.resume(returning: code)
-                        }
-                        alertController.addAction(submitAction)
-                        alertController.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel) { (action) in
-                            c.resume(returning: nil)
-                        })
-                        
-                        self.present(alertController, animated: true)
-                    }
-                    
-                    guard let password else {
-                        return
-                    }
-                    _ = certUrl.startAccessingSecurityScopedResource()
-                    defer {
-                        certUrl.stopAccessingSecurityScopedResource()
-                    }
-                    let certData : Data
-                    do {
-                        certData = try Data(contentsOf: certUrl)
-                    } catch {
-                        let toastView = ToastView(text: NSLocalizedString("Failed to import certificate!", comment: ""), detailText: error.localizedDescription)
-                        toastView.show(in: self)
-                        return
-                    }
-                    
-                    let altCert: ALTCertificate
-                    do {
-                        altCert = try ALTCertificate(p12Data: certData, password: password)
-                    } catch {
-                        let toastView = ToastView(text: NSLocalizedString("Failed to import certificate!", comment: ""), detailText: error.localizedDescription)
-                        toastView.show(in: self)
-                        return
-                    }
-                    
-                    Keychain.shared.signingCertificate = altCert.encryptedP12Data(withPassword: "")!
-                    let toastView = ToastView(text: NSLocalizedString("Certificate imported successfully!", comment: ""), detailText: nil)
-                    toastView.show(in: self)
-                }
-            case .exportCert:
-                Task {
-                    guard let certData = Keychain.shared.signingCertificate else {
-                        let toastView = ToastView(text: NSLocalizedString("Failed to export certificate!", comment: ""), detailText: "Certificate not found.")
-                        toastView.show(in: self)
-                        return
-                    }
-                    
-                    let password = await withUnsafeContinuation { (c: UnsafeContinuation<String?,Never>) in
-                        let alertController = UIAlertController(title: NSLocalizedString("Please enter the password for the certificate.", comment: ""), message: nil, preferredStyle: .alert)
-                        
-                        alertController.addTextField { (textField) in
-                            textField.autocorrectionType = .no
-                            textField.autocapitalizationType = .none
-                        }
-                        
-                        let submitAction = UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default) { (action) in
-                            let textField = alertController.textFields?.first
-                            
-                            let code = textField?.text ?? ""
-                            c.resume(returning: code)
-                        }
-                        alertController.addAction(submitAction)
-                        alertController.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel) { (action) in
-                            c.resume(returning: nil)
-                        })
-                        
-                        self.present(alertController, animated: true)
-                    }
-                    
-                    guard let password else {
-                        return
-                    }
-                    
-                    guard let altCert = try? ALTCertificate(p12Data: certData, password: nil) else {
-                        let toastView = ToastView(text: NSLocalizedString("Failed to export certificate!", comment: ""), detailText: "Failed to create ALTCertificate. Check if the password is correct.")
-                        toastView.show(in: self)
-                        return
-                    }
-                    
-                    guard let newCertData = altCert.encryptedP12Data(withPassword: password) else {
-                        let toastView = ToastView(text: NSLocalizedString("Failed to export certificate!", comment: ""), detailText: "Failed to encrypt  ALTCertificate.")
-                        toastView.show(in: self)
-                        return
-                    }
-                    
-                    let newCertTmpPath = FileManager.default.temporaryDirectory.appendingPathComponent("SideStoreSigningCertificate.p12")
-                    do {
-                        try newCertData.write(to: newCertTmpPath)
-                    } catch {
-                        let toastView = ToastView(text: NSLocalizedString("Failed to export certificate!", comment: ""), detailText: error.localizedDescription)
-                        toastView.show(in: self)
-                        return
-                    }
-                    let exportVC = UIDocumentPickerViewController(forExporting: [newCertTmpPath], asCopy: false)
-                    self.present(exportVC, animated: true)
-                }
+            case .refreshAttempts: break
             }
         
         case .diagnostics:
             let row = DiagnosticsRow.allCases[indexPath.row]
             switch row {
-                
-            case .deleteDatabase:
-                if !Self.deleteDBInProgress {
-                    Self.deleteDBInProgress = true
-                    
-                    _ = DatabaseManager.deleteDatabase()
-                    
-                    exit(0) // exit app immediately to prevent db usage and crashes
-                }
-                
-            case .exportDatabase:
-                // do not accept simulatenous export requests
-                if !Self.exportDBInProgress {
-                    Self.exportDBInProgress = true
-                    Task{
-                        var toastView: ToastView?
-                        do{
-                            let exportedURL = try await CoreDataHelper.exportCoreDataStore()
-                            debugLog("exportSqliteDB: ExportedURL: \(exportedURL)")
-                            toastView = ToastView(text: "Export Successful", detailText: nil)
-                        }catch{
-                            debugLog("exportSqliteDB: \(error)")
-                            toastView = ToastView(error: error)
-                        }
-                        
-                        // show toast to user about the result
-                        DispatchQueue.main.async {
-                            toastView?.show(in: self)
-                        }
-                        
-                        // update that work has finished
-                        Self.exportDBInProgress = false
-                    }
-                }
-                
-            case .operationsLoggingControl:
-                
-                // Instantiate SwiftUI View inside UIHostingController
-                let operationsLoggingControlView = OperationsLoggingControlView()
-                let operationsLoggingController = UIHostingController(rootView: operationsLoggingControlView)
-                let segue = UIStoryboardSegue(identifier: "operationsLoggingControl", source: self, destination: operationsLoggingController)
-                self.present(segue.destination, animated: true, completion: nil)
-                
-            case .responseCaching, .verboseOperationsLogging, .minimuxerConsoleLogging, .minimuxerStatusCheck, .recreateDatabase : break
+            case .developerOptions:
+                let developerOptionsView = DeveloperOptionsView()
+                let hostingController = UIHostingController(rootView: developerOptionsView)
+                hostingController.view.backgroundColor = .settingsBackground
+                hostingController.title = NSLocalizedString("Developer Options", comment: "")
+                self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: hostingController), sender: nil)
+            case .experimentalFeatures:
+                let experimentalFeaturesView = ExperimentalFeaturesView()
+                let hostingController = UIHostingController(rootView: experimentalFeaturesView)
+                hostingController.view.backgroundColor = .settingsBackground
+                hostingController.title = NSLocalizedString("Experimental Features", comment: "")
+                self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: hostingController), sender: nil)
             }
             
             
         // case .account, .patreon, .display, .instructions, .macDirtyCow: break
-        case .account, .patreon, .display, .instructions, .betaTesting: break
+        case .patreon, .display, .instructions, .betaTesting: break
         }
         
         
@@ -1741,6 +1480,7 @@ extension SettingsViewController
     }
 }
 
+#if !os(tvOS)
 extension SettingsViewController: MFMailComposeViewControllerDelegate
 {
     func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?)
@@ -1754,6 +1494,7 @@ extension SettingsViewController: MFMailComposeViewControllerDelegate
         controller.dismiss(animated: true, completion: nil)
     }
 }
+#endif
 
 extension SettingsViewController: UIGestureRecognizerDelegate
 {
@@ -1763,6 +1504,7 @@ extension SettingsViewController: UIGestureRecognizerDelegate
     }
 }
 
+#if !os(tvOS)
 extension SettingsViewController: INUIAddVoiceShortcutViewControllerDelegate
 {
     func addVoiceShortcutViewController(_ controller: INUIAddVoiceShortcutViewController, didFinishWith voiceShortcut: INVoiceShortcut?, error: Error?)
@@ -1790,3 +1532,4 @@ extension SettingsViewController: INUIAddVoiceShortcutViewControllerDelegate
         controller.dismiss(animated: true, completion: nil)
     }
 }
+#endif
