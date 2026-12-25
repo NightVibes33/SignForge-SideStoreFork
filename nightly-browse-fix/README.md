@@ -1,6 +1,6 @@
 # SideStore Nightly reliability audit, revision 3
 
-This isolated branch builds the official SideStore develop revision `452e5f97796e8feae1725e7b15f4b1b0923c8a08` (Dec 16) and preserves the original `com.SideStore.SideStore` Release bundle identifier and signing configuration. The tested patches are now applied to the actual source tree on the maintained branch. No app-source schema changes. Normal user signing is required.
+This maintained branch is based on the official SideStore develop revision `452e5f97796e8feae1725e7b15f4b1b0923c8a08` (Dec 16) and preserves the original `com.SideStore.SideStore` Release bundle identifier and signing configuration. The tested patches are now applied to the actual source tree on the maintained branch. No app-source schema changes. Normal user signing is required.
 
 ## Evidence and fixes
 

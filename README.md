@@ -8,8 +8,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://makeapullrequest.com)
-[![Nightly SideStore build](https://github.com/SideStore/SideStore/actions/workflows/nightly.yml/badge.svg)](https://github.com/SideStore/SideStore/actions/workflows/nightly.yml)
-[![.github/workflows/beta.yml](https://github.com/SideStore/SideStore/actions/workflows/beta.yml/badge.svg)](https://github.com/SideStore/SideStore/actions/workflows/beta.yml)
+[![Nightly SideStore build](https://github.com/NightVibes33/SignForge-SideStoreFork/actions/workflows/nightly.yml/badge.svg)](https://github.com/NightVibes33/SignForge-SideStoreFork/actions/workflows/nightly.yml)
 [![Discord](https://img.shields.io/discord/949183273383395328?label=Discord)](https://dis.sidestore.io)
 
 ![Alt](https://repobeats.axiom.co/api/embed/3a329ce95955690b9a9366f8d5598626a847d96c.svg "Repobeats analytics image")
@@ -21,11 +20,11 @@ SideStore's goal is to provide an untethered sideloading experience. It's a comm
 (Contributions are welcome! 🙂)
 
 ## Requirements
-- Xcode 15
-- iOS 14+
-- Rustup (`brew install rustup`)
+- macOS with Xcode (the verified nightly was built on the `macos-26` runner)
+- Git with recursive submodules
+- `ldid` and `xcbeautify` for the unsigned IPA build
 
-Why iOS 14? Targeting such a recent version of iOS allows us to accelerate development, especially since not many developers have older devices to test on. This is corrobated by the fact that SwiftUI support is much better, allowing us to transistion to a more modern UI codebase.
+The iOS deployment targets and native dependencies follow the pinned official SideStore source.
 ## Project Overview
 
 ### SideStore
@@ -41,6 +40,12 @@ SideStore is a just regular, sandboxed iOS application. The AltStore app target 
 [Roxas](https://github.com/rileytestut/roxas) is Riley Testut's internal framework from AltStore used across many of their iOS projects, developed to simplify a variety of common tasks used in iOS development.
 
 We're hoping to eventually eliminate our dependency on it, as it increases the amount of unnecessary Objective-C in the project.
+
+## Nightly Browse fix
+
+The verified nightly preserves the original `com.SideStore.SideStore` archive bundle identifier. Browse was confirmed fixed by the maintainer on an iPhone after installing over the existing app. To update, use the same signing account; do not uninstall SideStore or delete your sources.
+
+Main contains the actual upstream source tree with the 12 changes applied, rather than relying on a build-time patch. The GitHub Actions workflow compiles this tree and runs the catalog, reliability and artwork regression suites. [Download the exact tested IPA](https://github.com/NightVibes33/SignForge-SideStoreFork/releases/download/nightly-20261225-browse-fix/SideStore.ipa).
 
 ## Contributing/Compilation Instructions
 
