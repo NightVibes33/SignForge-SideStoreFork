@@ -31,5 +31,5 @@ jobs:
       - name: Observe Core Data constraint callback grouping (investigational)
         run: |
           set -euo pipefail
-          swiftc -swift-version 5 scripts/tests/database-model/ConstraintCallbackProbe.swift -o "$RUNNER_TEMP/constraint-probe"
+          swiftc -parse-as-library -swift-version 5 scripts/tests/database-model/ConstraintCallbackProbe.swift -o "$RUNNER_TEMP/constraint-probe"
           "$RUNNER_TEMP/constraint-probe"
