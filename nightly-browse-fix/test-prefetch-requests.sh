@@ -44,8 +44,10 @@ import Foundation
             newDone.fire()
         }
         await replaced.wait()
-        speculative.start(1) { _ in fatalError("cancelled warmup should not start") }
+        let cancelledWarmup = speculative.start(1) { _ in fatalError("cancelled warmup should not start") }
         speculative.cancel(1)
+        await cancelledWarmup.value
+        precondition(!speculative.contains(1))
         allowOld.fire()
         await oldDone.wait()
         await oldTask.value
@@ -63,5 +65,11 @@ import Foundation
     }
 }
 SWIFT
-swiftc -swift-version 5 -parse-as-library "$tmp/Requests.swift" "$tmp/Regression.swift" -o "$tmp/regression"
-"$tmp/regression"
+python3 - "$tmp/Requests.swift" "$tmp/Regression.swift" "$tmp/regression" <<'PY'
+import subprocess, sys
+sources = sys.argv[1:3]
+executable = sys.argv[3]
+subprocess.run(["swiftc", "-swift-version", "5", "-parse-as-library", *sources, "-o", executable],
+               check=True, timeout=180)
+subprocess.run([executable], check=True, timeout=90)
+PY

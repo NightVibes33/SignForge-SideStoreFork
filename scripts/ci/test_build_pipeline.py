@@ -49,13 +49,16 @@ class BuildPipelineTests(unittest.TestCase):
                 bindir = root / "bin"
                 bindir.mkdir()
                 fakezip = bindir / "zip"
-                fakezip.write_text("#!/bin/sh\\nexit 23\\n")
+                marker = root / "zip-invoked"
+                fakezip.write_text('#!/bin/sh\n: > "$ZIP_MARKER"\nexit 23\n')
+                env["ZIP_MARKER"] = str(marker)
                 fakezip.chmod(0o755)
                 env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
             proc = subprocess.run(["make", "-f", str(workflow.ROOT / "Makefile"), "ipa"],
-                                  cwd=root, env=env, capture_output=True, text=True)
+                                  cwd=root, env=env, capture_output=True, text=True, timeout=60)
             self.assertTrue(stale.exists() and unrelated.exists())
             if fail:
+                self.assertTrue(marker.is_file(), "make never reached the failing zip command")
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertEqual(out.read_bytes(), b"previous archive")
             else:

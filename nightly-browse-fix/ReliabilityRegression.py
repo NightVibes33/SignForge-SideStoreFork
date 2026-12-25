@@ -25,7 +25,13 @@ if "source.sourceURL" in rules or "context." in rules:
     raise RuntimeError("Unexpected production export loop; update test input adapter")
 line = next(x.strip() for x in view.splitlines() if "self.text = urls.joined" in x)
 assert "document = SourceURLDocument(urls: urls.filter { selected.contains($0) })" in view
-assert "completionHandler(.failure(.init(error)))" in manager
+save_start = manager.index("                do {\n                    if managedObjectContext.hasChanges {",
+                           manager.index("            await managedObjectContext.perform {", manager.index("            await withTaskGroup(")))
+save_end = manager.index("                if !errors.isEmpty {", save_start)
+save_body = dedent(manager[save_start:save_end])
+if "try managedObjectContext.save()" not in save_body or "managedObjectContext.rollback()" not in save_body:
+    raise RuntimeError("Source refresh save/recovery boundary changed; update fixture adapter")
+assert manager.index("NotificationCenter.default.post(name: AppManager.didFetchSourceNotification", save_end) > save_end
 source = (base / "AltStore/Core/Model/Source.swift").read_text()
 row = (base / "AltStore/Sources/SourcesViewController.swift").read_text()
 assert "source.apps.filter" not in row and "source.lastUpdatedDate" not in row
@@ -42,27 +48,34 @@ import Foundation
 actor Counter {
     var active = 0
     var peak = 0
-    let firstWave: Int
-    var opened = false
+    let total: Int
+    let limit: Int
+    var started = 0
     var waiters = [CheckedContinuation<Void, Never>]()
-    init(firstWave: Int) { self.firstWave = firstWave }
+    init(total: Int, limit: Int) { self.total = total; self.limit = limit }
     func begin() async {
+        started += 1
         active += 1
         peak = max(active, peak)
-        if !opened && active == firstWave {
-            opened = true
-            let pending = waiters
-            waiters.removeAll()
-            for continuation in pending { continuation.resume() }
-        }
-        if !opened {
-            await withCheckedContinuation { waiters.append($0) }
+        precondition(active <= limit, "Too many concurrent requests")
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+            if started == total {
+                // All requests have started; finish the outstanding tail.
+                let remaining = waiters
+                waiters.removeAll()
+                for waiter in remaining { waiter.resume() }
+            } else if active == limit {
+                // Release exactly one and refill its slot on the next group result.
+                // Unlike a first-wave barrier, every refill must honor the limit.
+                waiters.removeFirst().resume()
+            }
         }
     }
     func end() { active -= 1 }
 }
 func schedule(_ count: Int) async {
-    let meter = Counter(firstWave: min(count, 4)), sourceData = Array(0..<count)
+    let meter = Counter(total: count, limit: min(count, 4)), sourceData = Array(0..<count)
     var taskResults = [(Int, Result<Int, Error>)]()
     @Sendable func fetchOne(_ data: Int) async -> (Int, Result<Int, Error>) {
         await meter.begin()
@@ -74,6 +87,53 @@ __SCHEDULER__
     precondition(peak == min(count, 4) && active == 0)
     precondition(taskResults.count == count && Set(taskResults.map { $0.0 }) == Set(sourceData))
     precondition(taskResults.filter { (try? $0.1.get()) == nil }.count == sourceData.filter { $0 % 7 == 0 }.count)
+}
+enum SaveFixtureError: Error { case failed }
+struct SaveFixtureResultError: Error {
+    let underlying: Error
+    init(_ error: Error) { underlying = error }
+}
+final class SaveFixtureContext {
+    let hasChanges: Bool
+    let fails: Bool
+    var saves = 0
+    var rollbacks = 0
+    init(hasChanges: Bool, fails: Bool) {
+        self.hasChanges = hasChanges
+        self.fails = fails
+    }
+    func save() throws {
+        saves += 1
+        if fails { throw SaveFixtureError.failed }
+    }
+    func rollback() { rollbacks += 1 }
+}
+func verifySave(hasChanges: Bool, fails: Bool) {
+    let managedObjectContext = SaveFixtureContext(hasChanges: hasChanges, fails: fails)
+    var results = [Bool]()
+    var reachedCompletion = false
+    func completionHandler(_ result: Result<Void, SaveFixtureResultError>) {
+        switch result {
+        case .success: results.append(true)
+        case .failure(let error):
+            precondition(error.underlying is SaveFixtureError)
+            results.append(false)
+        }
+    }
+    func transaction() {
+__SAVE_BODY__
+        reachedCompletion = true
+        completionHandler(.success(()))
+    }
+    transaction()
+    let failed = hasChanges && fails
+    precondition(results == [!failed])
+    precondition(reachedCompletion == !failed, "Failed write reached success/notification path")
+    precondition(managedObjectContext.saves == (hasChanges ? 1 : 0))
+    precondition(managedObjectContext.rollbacks == (failed ? 1 : 0))
+}
+for hasChanges in [false, true] {
+    for fails in [false, true] { verifySave(hasChanges: hasChanges, fails: fails) }
 }
 func sourceURLs(_ fixture: [URL]) -> ([String], Int) {
 __RULES__
@@ -127,10 +187,10 @@ precondition(Catalog(_apps: apps, _newsItems: [NewsItem(date: one)]).mostRecentC
 precondition(Catalog(_apps: [], _newsItems: []).mostRecentCatalogDate(unlessCancelled: {false}) == nil)
 precondition(Catalog(_apps: apps, _newsItems: []).mostRecentCatalogDate(unlessCancelled: {true}) == nil)
 for count in [0, 1, 2, 4, 5, 120] { await schedule(count) }
-print("Passed: six source-count scenarios, mixed failures, scheduling ceiling, URL omissions, order, deduplication, selected-only UTF-8 lines.")
+print("Passed: six source-count scenarios, mixed failures, rolling scheduling ceiling, all four save/error cases, URL omissions, order, deduplication, selected-only UTF-8 lines.")
 '''
-script = harness.replace("__SCHEDULER__", scheduler).replace("__RULES__", rules).replace("__TEXT__", line).replace("__DATES__", dates).replace("__SORT__", sort)
+script = harness.replace("__SAVE_BODY__", save_body).replace("__SCHEDULER__", scheduler).replace("__RULES__", rules).replace("__TEXT__", line).replace("__DATES__", dates).replace("__SORT__", sort)
 if sys.argv[1:] == ["--generate"]:
     print(script)
 else:
-    subprocess.run(["swift", "-"], input=script, text=True, check=True, timeout=60)
+    subprocess.run(["swift", "-"], input=script, text=True, check=True, timeout=120)
