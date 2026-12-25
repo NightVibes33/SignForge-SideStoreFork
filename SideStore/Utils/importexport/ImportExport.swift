@@ -19,6 +19,19 @@ import ObjectiveC
 
 // MARK: - Backup import transaction (Foundation and Darwin only)
 enum BackupImportTransaction {
+    // These are the two required roots validated by SideBackup on restore.
+    // Each may legitimately be empty. An unrelated, empty or truncated input
+    // must not rotate away a good backup simply because it unpacked cleanly.
+    static func validateAppLayout(at candidate: URL) throws {
+        let app = candidate.appendingPathComponent("App")
+        for root in [app, app.appendingPathComponent("Documents"), app.appendingPathComponent("Library")] {
+            let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else {
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: root.path])
+            }
+        }
+    }
+
     // An injected exchange supports failure-path tests; production uses the
     // same-volume atomic directory exchange, never deleting an original first.
     static func exchange(_ lhs: URL, _ rhs: URL) throws {
@@ -275,6 +288,7 @@ class ImportExport {
                 do {
                     try BackupImportTransaction.replace(current: backupURL, previous: Self.getPreviousBackupURL(backupURL)) { candidate in
                         try Self.importBackupContents(from: selectedURL, to: candidate)
+                        try BackupImportTransaction.validateAppLayout(at: candidate)
                     }
                     debugLog("Backup imported successfully to: \(backupURL.path)")
                     result = .success(())
