@@ -3,6 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run, TimeoutExpired
+import re
 import shutil
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -49,9 +50,13 @@ let package = Package(name: "OrderedMaps", targets: [
             print(output, flush=True)
             result.check_returncode()
             # No matching tests is otherwise a zero exit on some SwiftPM versions.
-            if not any(line.startswith("Test Case ") and suite + "." in line.replace(" ", ".") and " passed " in line
-                       for line in output.splitlines()):
-                raise SystemExit(f"FAIL: SwiftPM did not report a passing XCTest from {suite}")
+            expected = set(re.findall(r"^\s*func\s+(test\w+)\s*\(", (TESTS / (suite + ".swift")).read_text(), re.M))
+            passed_lines = "\n".join(line for line in output.splitlines()
+                                     if line.startswith("Test Case ") and " passed " in line and suite in line)
+            missing = [name for name in sorted(expected) if not re.search(r"\b" + re.escape(name) + r"\b", passed_lines)]
+            if not expected or missing:
+                raise SystemExit(f"FAIL: missing passing XCTest cases for {suite}: {missing}")
+            print(f"PASS: all {len(expected)} repository cases in {suite}")
 
 if __name__ == "__main__":
     main()
