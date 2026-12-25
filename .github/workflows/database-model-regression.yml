@@ -1,7 +1,7 @@
 name: Database model regression
 on:
   push:
-    branches: [audit/database-model-xhigh, audit/v4-model-postmerge]
+    branches: [audit/database-model-xhigh, audit/v4-model-postmerge, audit/v6-db-review]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,3 +33,8 @@ jobs:
           set -euo pipefail
           swiftc -parse-as-library -swift-version 5 scripts/tests/database-model/ConstraintCallbackProbe.swift -o "$RUNNER_TEMP/constraint-probe"
           "$RUNNER_TEMP/constraint-probe"
+      - name: Export consistent copies of a live WAL store
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 SideStore/Utils/dignostics/database/CoreDataHelper.swift scripts/tests/database-model/StoreExportRegression.swift -o "$RUNNER_TEMP/export-regression"
+          "$RUNNER_TEMP/export-regression"
