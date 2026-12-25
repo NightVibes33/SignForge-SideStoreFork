@@ -33,6 +33,10 @@ assert "pageCursor" not in load_page.split("} catch is CancellationError", 1)[1]
 featured = (root / "AltStore/Browse/FeaturedViewController.swift").read_text()
 assert featured.index("let resolvedShelves:") < featured.index("if resolvedShelves.isEmpty") < featured.index("self.shelves = resolvedShelves")
 
+normalizer = method(browse, "    static func normalizedText(")
+assert "guard let text else { return nil }" in method(browse, "    static func predicate(for text:")
+assert "guard text != globalSearchText" in featured and "guard text != inlineSearchText" in browse
+
 fixture = r'''
 import Foundation
 
@@ -53,6 +57,11 @@ final class Source: NSObject {
 enum StoreCategory: String { case games, utilities, other }
 @MainActor final class Menu { // INSERT NORMALIZE
 }
+enum Search { // INSERT TEXT
+}
+precondition(Search.normalizedText(nil) == nil && Search.normalizedText("  \n\t") == nil)
+precondition(Search.normalizedText("  Café  \t Tools \n") == "Café Tools")
+precondition(Search.normalizedText("com.tool-7") == "com.tool-7")
 struct Cursor { // INSERT CURSOR
 }
 var cursor = Cursor()
@@ -90,7 +99,7 @@ precondition(keys.count == 3 && Set(keys) == Set(["games","utilities","other"]))
 precondition(Menu.normalizedCategoryKeys([], key: "c").isEmpty)
 print("PASS: actual source membership body, \(count) apps, \(reads) identifier reads; order, duplicate identities, stale inverse clearing, nil vs empty; actual category normalizer for missing/unknown/duplicate keys.")
 '''
-fixture = fixture.replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor)
+fixture = fixture.replace("// INSERT INDEX", index).replace("// INSERT NORMALIZE", normalize).replace("// INSERT CURSOR", cursor).replace("// INSERT TEXT", normalizer)
 with tempfile.TemporaryDirectory() as directory:
     file = pathlib.Path(directory) / "main.swift"
     file.write_text(fixture)

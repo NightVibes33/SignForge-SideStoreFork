@@ -83,6 +83,7 @@ class FeaturedViewController: UICollectionViewController
     private var lastSnapshotLeftInset: CGFloat = 0
     private var appliedHorizontalMargins: [CGFloat] = []
     
+    private var globalSearchText: String?
     private var searchController: UISearchController!
     private var searchBrowseViewController: BrowseViewController!
     
@@ -777,13 +778,10 @@ extension FeaturedViewController: UISearchResultsUpdating
 {
     func updateSearchResults(for searchController: UISearchController)
     {
-        let searchText = searchController.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let searchableKeyPaths: Set<String> = [#keyPath(StoreApp.name),
-                                               #keyPath(StoreApp.developerName),
-                                               #keyPath(StoreApp.subtitle),
-                                               #keyPath(StoreApp.bundleIdentifier)]
-        let searchPredicate = NSPredicate.forSearching(forText: searchText, inValuesForKeyPaths: searchableKeyPaths)
-        self.searchBrowseViewController?.searchPredicate = searchPredicate
+        let text = BrowseCatalogSearch.normalizedText(searchController.searchBar.text)
+        guard text != globalSearchText else { return }
+        globalSearchText = text
+        self.searchBrowseViewController?.searchPredicate = BrowseCatalogSearch.predicate(for: text)
     }
 }
 

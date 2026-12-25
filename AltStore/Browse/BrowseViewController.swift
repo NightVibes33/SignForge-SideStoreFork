@@ -43,7 +43,7 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     private var catalogError: Error?
     private var catalogTask: Task<Void, Never>?
     private var catalogGeneration = UUID()
-    private var inlineSearchText = ""
+    private var inlineSearchText: String?
     private var inlineSearchPredicate: NSPredicate?
     private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
     
@@ -180,13 +180,10 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     }
 
     func updateSearchResults(for searchController: UISearchController) {
-        let text = searchController.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = BrowseCatalogSearch.normalizedText(searchController.searchBar.text)
         guard text != inlineSearchText else { return }
         inlineSearchText = text
-        inlineSearchPredicate = NSPredicate.forSearching(forText: text, inValuesForKeyPaths: [
-            #keyPath(StoreApp.name), #keyPath(StoreApp.subtitle),
-            #keyPath(StoreApp.developerName), #keyPath(StoreApp.bundleIdentifier)
-        ])
+        inlineSearchPredicate = BrowseCatalogSearch.predicate(for: text)
         self.loadCatalogPage(reset: true, debounce: true)
     }
 
@@ -802,6 +799,21 @@ extension BrowseViewController: UIViewControllerPreviewingDelegate
     }
 }
 
+
+enum BrowseCatalogSearch {
+    static func normalizedText(_ input: String?) -> String? {
+        let words = (input ?? "").split(whereSeparator: { $0.isWhitespace })
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    static func predicate(for text: String?) -> NSPredicate? {
+        guard let text else { return nil }
+        return NSPredicate.forSearching(forText: text, inValuesForKeyPaths: [
+            #keyPath(StoreApp.name), #keyPath(StoreApp.subtitle),
+            #keyPath(StoreApp.developerName), #keyPath(StoreApp.bundleIdentifier)
+        ])
+    }
+}
 
 // Only commit after the ID fetch AND main-context resolution succeed. A cancelled or
 // failed request must leave the rows, footer, page number and retry direction intact.
