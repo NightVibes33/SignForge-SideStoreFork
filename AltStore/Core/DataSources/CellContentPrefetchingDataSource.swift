@@ -18,6 +18,14 @@ public protocol CellContentPrefetchingDataSource: AnyObject {
     var prefetchCompletionHandler: ((CellType, PrefetchContentType?, IndexPath, Error?) -> Void)? { get set }
 }
 
+// MARK: - Displayed prefetch outcome (Foundation only)
+@MainActor
+func visiblePrefetchResult<Value>(_ load: @MainActor () async throws -> Value?) async -> Result<Value?, Error> {
+    do { return .success(try await load()) }
+    catch { return .failure(error) }
+}
+// MARK: - End displayed prefetch outcome
+
 // Request ownership is changed only by UIKit callbacks or main-actor continuations.
 // Distinct dictionaries keep UIKit's cancellation of speculative work from
 // cancelling the load attached to an actual reusable cell.

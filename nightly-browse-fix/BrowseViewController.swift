@@ -36,16 +36,16 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     private var previousPageButton: UIBarButtonItem?
     private var nextPageButton: UIBarButtonItem?
     private let pageSize = 48
-    private var pageIndex = 0
-    private var hasNextPage = false
+    private var pageCursor = BrowseCatalogPageCursor()
+    private var pageIndex: Int { pageCursor.index }
+    private var hasNextPage: Bool { pageCursor.hasNext }
     private var catalogLoading = false
     private var catalogError: Error?
     private var catalogTask: Task<Void, Never>?
     private var catalogGeneration = UUID()
-    private var inlineSearchText = ""
+    private var inlineSearchText: String?
     private var inlineSearchPredicate: NSPredicate?
     private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-    private var hasLoadedCatalog = false
     
     private var preferredAppSorting: AppSorting = UserDefaults.standard.preferredAppSorting
     
@@ -125,8 +125,12 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
         {
             let categoriesMenu = UIMenu(children: [
                 UIDeferredMenuElement.uncached { [weak self] completion in
-                    let actions = self?.makeCategoryActions() ?? []
-                    completion(actions)
+                    guard let self else { completion([]); return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { completion([]); return }
+                        let actions = await self.makeCategoryActions()
+                        completion(actions)
+                    }
                 }
             ])
             
@@ -176,13 +180,10 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     }
 
     func updateSearchResults(for searchController: UISearchController) {
-        let text = searchController.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = BrowseCatalogSearch.normalizedText(searchController.searchBar.text)
         guard text != inlineSearchText else { return }
         inlineSearchText = text
-        inlineSearchPredicate = NSPredicate.forSearching(forText: text, inValuesForKeyPaths: [
-            #keyPath(StoreApp.name), #keyPath(StoreApp.subtitle),
-            #keyPath(StoreApp.developerName), #keyPath(StoreApp.bundleIdentifier)
-        ])
+        inlineSearchPredicate = BrowseCatalogSearch.predicate(for: text)
         self.loadCatalogPage(reset: true, debounce: true)
     }
 
@@ -196,7 +197,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     {
         super.viewWillAppear(animated)
         // Refresh after returning from an app detail or source-management screen.
-        if hasLoadedCatalog && !catalogLoading { self.loadCatalogPage(reset: false) }
+        // Retry even when the very first local read failed. No network refresh is needed.
+        if !catalogLoading { self.loadCatalogPage(reset: false) }
         else { self.update() }
     }
     
@@ -238,13 +240,13 @@ private extension BrowseViewController
     }
 
     // Build a single bounded SQL query. Only object IDs cross queues.
-    func makeFetchRequest() -> NSFetchRequest<NSManagedObjectID>
+    func makeFetchRequest(page: Int) -> NSFetchRequest<NSManagedObjectID>
     {
         let fetchRequest = NSFetchRequest<NSManagedObjectID>(entityName: "StoreApp")
         fetchRequest.resultType = .managedObjectIDResultType
         fetchRequest.includesPendingChanges = false
         fetchRequest.fetchLimit = self.pageSize + 1
-        fetchRequest.fetchOffset = self.pageIndex * self.pageSize
+        fetchRequest.fetchOffset = page * self.pageSize
 
         var predicates = [StoreApp.visibleAppsPredicate]
         if let source = self.source {
@@ -325,21 +327,22 @@ private extension BrowseViewController
         self.loadCatalogPage(reset: true)
     }
 
-    func loadCatalogPage(reset: Bool, debounce: Bool = false, scrollToTop: Bool = false)
+    func loadCatalogPage(reset: Bool, debounce: Bool = false, scrollToTop: Bool = false, targetPage: Int? = nil)
     {
         guard isViewLoaded else { return }
         catalogTask?.cancel()
-        if reset { pageIndex = 0 }
+        // The cursor describes the rows on screen, not an uncommitted request.
+        if reset { pageCursor = BrowseCatalogPageCursor() }
+        let requested = targetPage ?? pageIndex
         let generation = UUID()
         catalogGeneration = generation
         catalogLoading = true
         catalogError = nil
-        hasNextPage = false
-        if reset || scrollToTop { self.dataSource.items = [] }
+        if reset { self.dataSource.items = [] }
         updatePageControls()
         update()
 
-        let request = makeFetchRequest()
+        let request = makeFetchRequest(page: requested)
         let context = catalogContext
         let pageSize = self.pageSize
         let began = CFAbsoluteTimeGetCurrent()
@@ -354,17 +357,16 @@ private extension BrowseViewController
                 try Task.checkCancellation()
                 guard let self, self.catalogGeneration == generation else { return }
                 self.catalogLoading = false
-                self.hasLoadedCatalog = true
-                if ids.isEmpty && self.pageIndex > 0 {
-                    self.pageIndex = 0
-                    self.loadCatalogPage(reset: false, scrollToTop: true)
-                    return
-                }
-
                 let viewContext = DatabaseManager.shared.viewContext
-                self.hasNextPage = ids.count > pageSize
-                let apps = ids.prefix(pageSize).compactMap { id in
-                    try? viewContext.existingObject(with: id) as? StoreApp
+                let apps: [StoreApp] = ids.prefix(pageSize).compactMap { id in
+                    guard let object = try? viewContext.existingObject(with: id),
+                          let app = object as? StoreApp, !app.isDeleted, app.managedObjectContext != nil else { return nil }
+                    return app
+                }
+                if !self.pageCursor.commit(requested: requested, rowCount: apps.count, hasNext: ids.count > pageSize) {
+                    // The final page disappeared, including a deletion between the two reads.
+                    self.loadCatalogPage(reset: true, scrollToTop: true)
+                    return
                 }
                 self.dataSource.items = apps
                 self.updatePageControls()
@@ -399,7 +401,7 @@ private extension BrowseViewController
             }
         }
         #if !os(tvOS)
-        navigationItem.prompt = catalogLoading ? "Loading page \(pageIndex + 1)…" : "Page \(pageIndex + 1)"
+        navigationItem.prompt = catalogLoading ? NSLocalizedString("Loading…", comment: "") : "Page \(pageIndex + 1)"
         #endif
     }
 
@@ -414,15 +416,13 @@ private extension BrowseViewController
     @objc func previousCatalogPage()
     {
         guard !catalogLoading, pageIndex > 0 else { return }
-        pageIndex -= 1
-        loadCatalogPage(reset: false, scrollToTop: true)
+        loadCatalogPage(reset: false, scrollToTop: true, targetPage: pageIndex - 1)
     }
 
     @objc func nextCatalogPage()
     {
         guard !catalogLoading, hasNextPage else { return }
-        pageIndex += 1
-        loadCatalogPage(reset: false, scrollToTop: true)
+        loadCatalogPage(reset: false, scrollToTop: true, targetPage: pageIndex + 1)
     }
 
     func updateSources()
@@ -434,12 +434,11 @@ private extension BrowseViewController
             
             guard case .failure(let error) = result else { return }
             
-            if self.dataSource.itemCount > 0
-            {
-                let toastView = ToastView(error: error)
-                toastView.addTarget(nil, action: #selector(TabBarController.presentSources), for: .touchUpInside)
-                toastView.show(in: self)
-            }
+            // An empty catalog is often exactly why the user pulled to refresh.
+            // Report this explicit action's failure instead of silently leaving “No Apps”.
+            let toastView = ToastView(error: error)
+            toastView.addTarget(nil, action: #selector(TabBarController.presentSources), for: .touchUpInside)
+            toastView.show(in: self)
         }
     }
     
@@ -467,7 +466,13 @@ private extension BrowseViewController
 
         let tintColor: UIColor
         
-        if let source = self.source
+        if let source = self.source, source.isDeleted || source.managedObjectContext == nil {
+            tintColor = .altPrimary
+            self.title = NSLocalizedString("Source unavailable", comment: "")
+            self.titleSourceIconView.isHidden = true
+            self.titleCategoryIconView.isHidden = true
+        }
+        else if let source = self.source
         {
             tintColor = source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
             
@@ -544,28 +549,30 @@ private extension BrowseViewController
         }
     }
     
-    func makeCategoryActions() -> [UIAction]
+    func makeCategoryActions() async -> [UIAction]
     {
         let handler = { [weak self] (category: StoreCategory) in
             self?.category = category
         }
-        
-        let fetchRequest = NSFetchRequest(entityName: StoreApp.entity().name!) as NSFetchRequest<NSDictionary>
-        fetchRequest.resultType = .dictionaryResultType
-        fetchRequest.returnsDistinctResults = true
-        fetchRequest.propertiesToFetch = [#keyPath(StoreApp._category)]
-        fetchRequest.predicate = StoreApp.visibleAppsPredicate
-        
+
         do
         {
-            let dictionaries = try DatabaseManager.shared.viewContext.fetch(fetchRequest)
-            
-            // Keep nil values
-            let categories = dictionaries.map { $0[#keyPath(StoreApp._category)] as? String? ?? nil }.map { rawCategory -> StoreCategory in
-                guard let rawCategory else { return .other }
-                return StoreCategory(rawValue: rawCategory) ?? .other
+            let context = self.catalogContext
+            // Execute the DISTINCT and collapse unknown raw values on the private queue.
+            // Only recognized keys cross to UIKit, never a managed object or NSDictionary.
+            let rawCategories: [String] = try await context.perform {
+                let key = #keyPath(StoreApp._category)
+                let fetchRequest = NSFetchRequest<NSDictionary>(entityName: "StoreApp")
+                fetchRequest.resultType = .dictionaryResultType
+                fetchRequest.includesPendingChanges = false
+                fetchRequest.returnsDistinctResults = true
+                fetchRequest.propertiesToFetch = [key]
+                fetchRequest.predicate = StoreApp.visibleAppsPredicate
+                let rows = try context.fetch(fetchRequest)
+                return Self.normalizedCategoryKeys(rows, key: key)
             }
-            
+            let categories = rawCategories.compactMap(StoreCategory.init(rawValue:))
+
             var sortedCategories = Set(categories).sorted(by: { $0.localizedName.localizedStandardCompare($1.localizedName) == .orderedAscending })
             if let otherIndex = sortedCategories.firstIndex(of: .other)
             {
@@ -591,6 +598,16 @@ private extension BrowseViewController
         }
     }
     
+    // SQL NULL, missing fields and unknown category keys all belong to Other.
+    nonisolated static func normalizedCategoryKeys(_ rows: [NSDictionary], key: String) -> [String] {
+        var keys = Set<String>()
+        for row in rows {
+            let category = (row[key] as? String).flatMap(StoreCategory.init(rawValue:)) ?? .other
+            keys.insert(category.rawValue)
+        }
+        return Array(keys)
+    }
+
     func prepareAppSorting()
     {
         if self.preferredAppSorting == .default && self.source == nil
@@ -647,12 +664,18 @@ private extension BrowseViewController
 
 private extension BrowseViewController
 {
+    func availableApp(at path: IndexPath) -> StoreApp? {
+        guard dataSource.isValidIndexPath(path) else { return nil }
+        let app = dataSource.item(at: path)
+        return !app.isDeleted && app.managedObjectContext != nil ? app : nil
+    }
+
     @IBAction func performAppAction(_ sender: PillButton)
     {
         let point = self.collectionView.convert(sender.center, from: sender.superview)
         guard let indexPath = self.collectionView.indexPathForItem(at: point) else { return }
         
-        let app = self.dataSource.item(at: indexPath)
+        guard let app = self.availableApp(at: indexPath) else { return }
         
         // if let installedApp = app.installedApp, !installedApp.isUpdateAvailable
         if let installedApp = app.installedApp, !installedApp.hasUpdate
@@ -670,7 +693,7 @@ private extension BrowseViewController
     func install(_ app: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
         InstallAppDialog.present(storeApp: app, from: self) { [weak self] in
-            guard let self else { return }
+            guard let self, !app.isDeleted, app.managedObjectContext != nil else { return }
             let previousProgress = AppManager.shared.installationProgress(for: app)
             guard previousProgress == nil else {
                 previousProgress?.cancel()
@@ -742,7 +765,7 @@ extension BrowseViewController: UICollectionViewDelegateFlowLayout
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
-        let app = self.dataSource.item(at: indexPath)
+        guard let app = self.availableApp(at: indexPath) else { return }
         let appViewController = AppViewController.makeAppViewController(app: app)
         
         // Fall back to presentingViewController.navigationController in case we're being used for search results.
@@ -763,7 +786,7 @@ extension BrowseViewController: UIViewControllerPreviewingDelegate
         
         previewingContext.sourceRect = cell.frame
         
-        let app = self.dataSource.item(at: indexPath)
+        guard let app = self.availableApp(at: indexPath) else { return nil }
         
         let appViewController = AppViewController.makeAppViewController(app: app)
         return appViewController
@@ -776,6 +799,35 @@ extension BrowseViewController: UIViewControllerPreviewingDelegate
     }
 }
 
+
+enum BrowseCatalogSearch {
+    static func normalizedText(_ input: String?) -> String? {
+        let words = (input ?? "").split(whereSeparator: { $0.isWhitespace })
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    static func predicate(for text: String?) -> NSPredicate? {
+        guard let text else { return nil }
+        return NSPredicate.forSearching(forText: text, inValuesForKeyPaths: [
+            #keyPath(StoreApp.name), #keyPath(StoreApp.subtitle),
+            #keyPath(StoreApp.developerName), #keyPath(StoreApp.bundleIdentifier)
+        ])
+    }
+}
+
+// Only commit after the ID fetch AND main-context resolution succeed. A cancelled or
+// failed request must leave the rows, footer, page number and retry direction intact.
+private struct BrowseCatalogPageCursor {
+    private(set) var index = 0
+    private(set) var hasNext = false
+
+    mutating func commit(requested: Int, rowCount: Int, hasNext: Bool) -> Bool {
+        guard requested == 0 || rowCount > 0 else { return false }
+        self.index = requested
+        self.hasNext = hasNext
+        return true
+    }
+}
 
 private final class BrowseCatalogPageFooter: UICollectionReusableView {
     let previousButton = UIButton(type: .system)

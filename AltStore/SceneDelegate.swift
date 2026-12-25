@@ -21,10 +21,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         guard let _ = (scene as? UIWindowScene) else { return }
         
-        if let context = connectionOptions.urlContexts.first
-        {
-            URLHandler.shared.handle(context.url)
-        }
+        handleIncomingContexts(connectionOptions.urlContexts)
     }
 
     func sceneWillEnterForeground(_ scene: UIScene)
@@ -87,9 +84,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
     
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>)
     {
-        guard let context = URLContexts.first else { return }
-        debugLog("[SceneDelegate] scene(_:openURLContexts:) called with URL: \(context.url)")
-        URLHandler.shared.handle(context.url)
+        handleIncomingContexts(URLContexts)
+    }
+
+    private func handleIncomingContexts(_ contexts: Set<UIOpenURLContext>) {
+        if !contexts.isEmpty, contexts.allSatisfy({ $0.url.isFileURL && $0.url.pathExtension.lowercased() == "ipa" }) {
+            // UIKit supplies an unordered set; give a multi-file handoff a stable order.
+            for item in contexts.sorted(by: { $0.url.absoluteString < $1.url.absoluteString }) {
+                URLHandler.shared.handle(item.url)
+            }
+        } else if let item = contexts.first {
+            URLHandler.shared.handle(item.url)
+        }
     }
 }
 

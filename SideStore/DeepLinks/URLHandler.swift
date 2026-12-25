@@ -15,19 +15,18 @@ class URLHandler {
     
     @discardableResult
     func handle(_ url: URL) -> Bool {
-        debugLog("[URLHandler] handle(_:) called with URL: \(url.absoluteString)")
         if url.isFileURL {
             return FileImportHandler.shared.handle(fileURL: url)
         }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            debugLog("[URLHandler] Failed to parse URLComponents for \(url)")
+            debugLog("[URLHandler] Failed to parse link components")
             return false
         }
         guard let host = components.host?.lowercased() else {
-            debugLog("[URLHandler] Host is nil for \(url)")
+            debugLog("[URLHandler] Link has no host")
             return false
         }
-        debugLog("[URLHandler] Matched host: \(host), path: \(url.path.lowercased())")
+        debugLog("[URLHandler] Routing link")
         
         switch host {
         case "appbackupresponse":

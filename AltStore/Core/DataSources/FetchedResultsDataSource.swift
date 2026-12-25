@@ -355,15 +355,9 @@ open class FetchedResultsCollectionViewPrefetchingDataSource<ContentType: NSMana
         guard let prefetchHandler else { return }
         
         cellRequests.start(key) { [weak self, weak cell] id in
-            let result: Result<PrefetchContentType, Error>
-            do {
-                guard let content = try await prefetchHandler(item, indexPath) else { return }
-                result = .success(content)
-            } catch {
-                result = .failure(error)
-            }
+            let result = await visiblePrefetchResult { try await prefetchHandler(item, indexPath) }
             guard let self, !Task.isCancelled, self.cellRequests.owns(id, for: key) else { return }
-            if case .success(let value) = result {
+            if case .success(let value?) = result {
                 self.prefetchItemCache.setObject(value as AnyObject, forKey: item as AnyObject)
             }
             guard let cell, let global = self.contentView?.indexPath(for: cell),
@@ -423,15 +417,9 @@ open class FetchedResultsTableViewPrefetchingDataSource<ContentType: NSManagedOb
         guard let prefetchHandler else { return }
         
         cellRequests.start(key) { [weak self, weak cell] id in
-            let result: Result<PrefetchContentType, Error>
-            do {
-                guard let content = try await prefetchHandler(item, indexPath) else { return }
-                result = .success(content)
-            } catch {
-                result = .failure(error)
-            }
+            let result = await visiblePrefetchResult { try await prefetchHandler(item, indexPath) }
             guard let self, !Task.isCancelled, self.cellRequests.owns(id, for: key) else { return }
-            if case .success(let value) = result {
+            if case .success(let value?) = result {
                 self.prefetchItemCache.setObject(value as AnyObject, forKey: item as AnyObject)
             }
             guard let cell, let global = self.contentView?.indexPath(for: cell),

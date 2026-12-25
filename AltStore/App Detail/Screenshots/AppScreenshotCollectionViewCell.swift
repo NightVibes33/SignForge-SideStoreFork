@@ -8,6 +8,28 @@
 
 @preconcurrency import UIKit
 
+// MARK: - Screenshot retry ownership (Foundation only)
+@MainActor
+final class ScreenshotRetryWorker {
+    private var task: Task<Void, Never>?
+    func cancel() { task?.cancel(); task = nil }
+    @discardableResult
+    func start<T>(load: @escaping @MainActor () async throws -> T,
+                  finish: @escaping @MainActor (Result<T, Error>) -> Void) -> Task<Void, Never> {
+        cancel()
+        let next = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let result: Result<T, Error>
+            do { result = .success(try await load()) } catch { result = .failure(error) }
+            guard !Task.isCancelled else { return }
+            finish(result)
+        }
+        task = next
+        return next
+    }
+}
+// MARK: - End screenshot retry ownership
+
 extension AppScreenshotCollectionViewCell
 {
     private class ImageView: UIImageView
@@ -26,7 +48,21 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
 {
     let imageView: UIImageView
     let reloadImageView: UIImageView
-    var onRetry: (() -> Void)?
+    private let retryWorker = ScreenshotRetryWorker()
+    private var retryLoad: (@MainActor () async throws -> UIImage)?
+
+    func configureRetry(load: @escaping @MainActor () async throws -> UIImage) {
+        retryWorker.cancel()
+        retryLoad = load
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        retryWorker.cancel()
+        retryLoad = nil
+        imageView.image = nil
+        reloadImageView.isHidden = true
+    }
     
     var aspectRatio: CGSize = AppScreenshot.defaultAspectRatio {
         didSet {
@@ -145,7 +181,20 @@ extension AppScreenshotCollectionViewCell
     
     @objc private func reloadButtonTapped()
     {
-        self.onRetry?()
+        guard let load = retryLoad else { return }
+        imageView.isIndicatingActivity = true
+        reloadImageView.isHidden = true
+        retryWorker.start(load: load) { [weak self] result in
+            guard let self = self else { return }
+            self.imageView.isIndicatingActivity = false
+            switch result {
+            case .success(let image):
+                self.setImage(image)
+            case .failure:
+                self.setImage(nil)
+                self.reloadImageView.isHidden = false
+            }
+        }
     }
 }
 

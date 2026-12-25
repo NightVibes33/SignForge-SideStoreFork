@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import CoreData
 
 public final class CacheManager {
     public static let shared = CacheManager()
@@ -89,14 +90,17 @@ public final class CacheManager {
            let fileURLs = try? fileManager.contentsOfDirectory(at: backupsDirectory, includingPropertiesForKeys: [.isDirectoryKey, .nameKey], options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles]) {
             
             // Get installed app bundle IDs
-            let context = DatabaseManager.shared.viewContext
-            let installedAppBundleIDs = Set(InstalledApp.all(in: context).map { $0.bundleIdentifier })
+            let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            guard let installedAppBundleIDs = try? context.performAndWait({
+                let apps = try context.fetch(InstalledApp.fetchRequest())
+                return Set(apps.flatMap { [$0.bundleIdentifier, $0.resignedBundleIdentifier] })
+            }) else { return totalSize }
             
             for backupDirectory in fileURLs {
                 if let resourceValues = try? backupDirectory.resourceValues(forKeys: [.isDirectoryKey, .nameKey]),
                    let isDirectory = resourceValues.isDirectory,
                    let bundleID = resourceValues.name {
-                    if isDirectory && !installedAppBundleIDs.contains(bundleID) && !AppManager.shared.isActivelyManagingApp(withBundleID: bundleID) {
+                    if isDirectory && BackupDirectoryPolicy.isOrphan(bundleID, installed: installedAppBundleIDs) && !AppManager.shared.isActivelyManagingApp(withBundleID: bundleID) {
                         totalSize += getDirectorySize(at: backupDirectory)
                     }
                 }

@@ -21,14 +21,7 @@ struct RefreshAllAppsWidgetIntent: AppIntent, ProgressReportingIntent
     func perform() async throws -> some IntentResult
     {
     #if !WIDGET_EXTENSION
-        do
-        {
-            _ = try await self.intent.perform()
-        }
-        catch
-        {
-            debugLog("Failed to refresh apps via widget. \(error)")
-        }
+        _ = try await self.intent.perform()
     #endif
         
         return .result()

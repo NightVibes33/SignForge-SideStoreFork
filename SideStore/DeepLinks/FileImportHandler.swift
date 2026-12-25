@@ -9,11 +9,48 @@
 import UIKit
 import MinimuxerCommon
 
+// MARK: - Local import staging (Foundation only)
+enum IPAImportStaging {
+    /// Never alter the incoming file. Own only the uniquely-created staging directory.
+    static func copy(_ input: URL, into parent: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let fm = FileManager.default
+        let dir = parent.appendingPathComponent("SideStore-import-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        do {
+            let output = dir.appendingPathComponent(input.lastPathComponent)
+            try fm.copyItem(at: input, to: output)
+            return output
+        } catch {
+            try? fm.removeItem(at: dir)
+            throw error
+        }
+    }
+}
+/// Owned URLs are distinct from ordinary remote/deep-link URLs.
+struct StagedIPAInbox {
+    private(set) var pending: [URL] = []
+    private var owned: Set<URL> = []
+    mutating func stage(_ url: URL) {
+        guard owned.insert(url).inserted else { return }
+        pending.append(url)
+    }
+    mutating func accept(_ url: URL) -> Bool {
+        guard owned.contains(url) else { return true }
+        guard let index = pending.firstIndex(of: url) else { return false }
+        pending.remove(at: index)
+        return true
+    }
+    mutating func finish(_ url: URL) -> Bool { owned.remove(url) != nil }
+}
+// MARK: - End local import staging
+
 @MainActor
 public final class FileImportHandler {
     public static let shared = FileImportHandler()
 
-    private var pendingImportIPAURL: URL?
+    private let copyQueue = DispatchQueue(label: "io.sidestore.file-import", qos: .userInitiated)
+    private var inbox = StagedIPAInbox()
+    private var isFlushing = false
 
     private init() {
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -21,65 +58,54 @@ public final class FileImportHandler {
         }
     }
 
-    private func flushPendingImport() {
-        guard let url = pendingImportIPAURL else { return }
-        pendingImportIPAURL = nil
-        NotificationCenter.default.post(
-            name: AppDelegate.importAppDeepLinkNotification,
-            object: nil,
-            userInfo: [AppDelegate.importAppDeepLinkURLKey: url]
-        )
+    func flushPendingImport() {
+        guard UIApplication.shared.applicationState == .active, !isFlushing else { return }
+        isFlushing = true
+        defer { isFlushing = false }
+        // Retain each URL until a My Apps controller actually accepts it.
+        for url in inbox.pending {
+            NotificationCenter.default.post(name: AppDelegate.importAppDeepLinkNotification, object: nil,
+                userInfo: [AppDelegate.importAppDeepLinkURLKey: url])
+        }
+    }
+
+    func acceptDelivery(of url: URL) -> Bool {
+        inbox.accept(url)
+    }
+
+    func finishDelivery(of url: URL) {
+        guard inbox.finish(url) else { return }
+        // Only a directory created by IPAImportStaging is registered in the inbox.
+        copyQueue.async { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     }
 
     @discardableResult
     public func handle(fileURL: URL) -> Bool {
-        debugLog("[FileImportHandler] handle(fileURL:) called with URL: \(fileURL)")
-
-        let isSecured = fileURL.startAccessingSecurityScopedResource()
-        defer {
-            if isSecured {
-                fileURL.stopAccessingSecurityScopedResource()
-            }
-        }
-
         let ext = fileURL.pathExtension.lowercased()
         if ext == "ipa" {
-            return handleIPAImport(fileURL: fileURL)
-        } else if AppConstants.Pairing.supportedExtensions.contains(ext) {
-            return handlePairingFileImport(fileURL: fileURL)
+            let accessed = fileURL.startAccessingSecurityScopedResource()
+            copyQueue.async {
+                defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+                let result = Result { try IPAImportStaging.copy(fileURL) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    switch result {
+                    case .success(let local):
+                        self.inbox.stage(local)
+                        self.flushPendingImport()
+                    case .failure(let error):
+                        if let vc = UIApplication.shared.topViewController() {
+                            ToastView(error: error, opensLog: false).show(in: vc)
+                        }
+                    }
+                }
+            }
+            return true  // Accepted for staging, not installed.
         }
-
-        debugLog("[FileImportHandler] Unsupported file extension: \(ext)")
-        return false
-    }
-
-    private func handleIPAImport(fileURL: URL) -> Bool {
-        let temporaryDirectory = FileManager.default.uniqueTemporaryURL()
-        do {
-            try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true, attributes: nil)
-        } catch {
-            debugLog("[FileImportHandler] Failed to create temp directory for imported IPA: \(error)")
-            return false
-        }
-
-        let ipa = temporaryDirectory.appendingPathComponent(fileURL.lastPathComponent)
-        do {
-            try FileManager.default.copyItem(at: fileURL, to: ipa)
-        } catch {
-            debugLog("[FileImportHandler] Failed to copy imported IPA: \(error)")
-            return false
-        }
-
-        if UIApplication.shared.applicationState == .active {
-            NotificationCenter.default.post(
-                name: AppDelegate.importAppDeepLinkNotification,
-                object: nil,
-                userInfo: [AppDelegate.importAppDeepLinkURLKey: ipa]
-            )
-        } else {
-            self.pendingImportIPAURL = ipa
-        }
-        return true
+        guard AppConstants.Pairing.supportedExtensions.contains(ext) else { return false }
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+        return handlePairingFileImport(fileURL: fileURL)
     }
 
     private func handlePairingFileImport(fileURL: URL) -> Bool {

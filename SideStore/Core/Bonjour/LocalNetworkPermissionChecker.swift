@@ -14,81 +14,74 @@ final class LocalNetworkPermissionChecker: NSObject {
     static let shared = LocalNetworkPermissionChecker()
     
     private var service: NetService?
-    private var continuation: CheckedContinuation<Bool, Never>?
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
     private var timer: Timer?
-    
+    private var activeTicks = 0
+    private var probeID: UUID?
+
     private override init() {
         super.init()
     }
-    
-    /// Checks if Local Network permission is granted by publishing a dummy NetService.
-    /// If not determined, this triggers the system permission alert.
+
+    /// All callers await the same live probe and receive the permission result from the OS.
     func checkPermission() async -> Bool {
-        debugLog("[LocalNetworkCheck] Checking local network permission via NetService publication...")
-        
-        // If there's an ongoing check, fail it first to avoid hanging
-        cleanup(returning: false)
-        
-        // We use '_altserver._tcp.' which is already defined in Info.plist
-        let netService = NetService(domain: "local.", type: "_altserver._tcp.", name: "LocalNetworkPrivacy", port: 1100)
-        self.service = netService
-        netService.delegate = self
-        
-        return await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            
-            debugLog("[LocalNetworkCheck] Publishing dummy NetService immediately...")
-            netService.publish()
-            
-            var ticks = 0
-            
-            // Set a timer to check state periodically as a fallback timeout
-            self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+            guard service == nil else { return }
+
+            let id = UUID()
+            probeID = id
+            activeTicks = 0
+            let probe = NetService(domain: "local.", type: "_altserver._tcp.", name: "LocalNetworkPrivacy", port: 1100)
+            service = probe
+            probe.delegate = self
+            timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self = self else { return }
-                    
-                    // Only evaluate while active to avoid timing out while the system permission alert is open
-                    guard UIApplication.shared.applicationState == .active else {
-                        return
-                    }
-                    
-                    ticks += 1
-                    if ticks >= 2 {
-                        debugLog("[LocalNetworkCheck] Publication timed out. Permission denied.")
-                        self.cleanup(returning: false)
+                    guard let self, self.probeID == id,
+                          UIApplication.shared.applicationState == .active else { return }
+                    self.activeTicks += 1
+                    if self.activeTicks >= 2 {
+                        self.finish(false)
                     }
                 }
             }
+            probe.publish()
         }
     }
-    
-    private func cleanup(returning result: Bool) {
+
+    private func finish(_ result: Bool) {
         timer?.invalidate()
         timer = nil
-        service?.stop()
+        probeID = nil
         service?.delegate = nil
+        service?.stop()
         service = nil
-        
-        if let continuation = self.continuation {
-            self.continuation = nil
-            continuation.resume(returning: result)
+        let pending = waiters
+        waiters.removeAll()
+        pending.forEach { $0.resume(returning: result) }
+    }
+
+    /// Keep the exact sender alive across the actor hop. It is only compared by identity
+    /// on the main actor, never inspected on the delegate's calling queue.
+    private struct CallbackSender: @unchecked Sendable {
+        let value: NetService
+    }
+
+    private nonisolated func complete(_ sender: NetService, with result: Bool) {
+        let source = CallbackSender(value: sender)
+        Task { @MainActor in
+            guard self.service === source.value else { return }
+            self.finish(result)
         }
     }
 }
 
 extension LocalNetworkPermissionChecker: NetServiceDelegate {
-    
     nonisolated func netServiceDidPublish(_ sender: NetService) {
-        Task { @MainActor in
-            debugLog("[LocalNetworkCheck] NetService published successfully. Permission granted.")
-            self.cleanup(returning: true)
-        }
+        complete(sender, with: true)
     }
-    
-    nonisolated func netService(_ sender: NetService, didNotPublish errorDict: [String : NSNumber]) {
-        Task { @MainActor in
-            debugLog("[LocalNetworkCheck] NetService failed to publish: \(errorDict). Permission denied.")
-            self.cleanup(returning: false)
-        }
+
+    nonisolated func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+        complete(sender, with: false)
     }
 }

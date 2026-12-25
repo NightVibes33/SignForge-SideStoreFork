@@ -61,6 +61,7 @@ public class BaseEntity: NSManagedObject, Fetchable
             debugLog("[BaseEntity] deserialize failed: unable to parse data to dictionary for \(self.entity().name ?? "Entity")")
             return nil
         }
+        guard self.validArchive(dict, entity: self.entity()) else { return nil }
         return self.restore(from: dict, context: context)
     }
     
@@ -79,11 +80,7 @@ public class BaseEntity: NSManagedObject, Fetchable
         for (name, attribute) in self.entity.attributesByName {
             guard !attribute.isTransient else { continue }
             if let value = self.value(forKey: name) {
-                if format == .json, let dateValue = value as? Date {
-                    dictionary[name] = ["$date": dateValue.timeIntervalSince1970]
-                } else {
-                    dictionary[name] = value
-                }
+                dictionary[name] = Self.encodeAttribute(value, attribute: attribute, format: format)
             }
         }
         
@@ -99,15 +96,16 @@ public class BaseEntity: NSManagedObject, Fetchable
             
             if let value = self.value(forKey: name) {
                 if relationship.isToMany {
-                    if let set = value as? Set<NSManagedObject> {
-                        if relationship.deleteRule == .cascadeDeleteRule {
-                            // Composition (Owned): Serialize recursively by value
-                            verboseLog("[BaseEntity] Serializing composition to-many relationship recursively: \(name)")
-                            dictionary[name] = set.compactMap { ($0 as? BaseEntity)?.serializeToDictionary(format: format) }
-                        } else {
-                            // Association (Referenced): Serialize only lookup keys
-                            verboseLog("[BaseEntity] Serializing association to-many relationship keys: \(name)")
-                            dictionary[name] = set.map { ($0 as! BaseEntity).referenceKeysRepresentation(format: format) }
+                    // An ordered Core Data relationship is NSOrderedSet, not Set.
+                    let children = relationship.isOrdered
+                        ? (value as? NSOrderedSet)?.array
+                        : (value as? NSSet)?.allObjects
+                    if let children {
+                        dictionary[name] = children.compactMap { child -> [String: Any]? in
+                            guard let child = child as? BaseEntity else { return nil }
+                            return relationship.deleteRule == .cascadeDeleteRule
+                                ? child.serializeToDictionary(format: format)
+                                : child.referenceKeysRepresentation(format: format)
                         }
                     }
                 } else {
@@ -119,7 +117,7 @@ public class BaseEntity: NSManagedObject, Fetchable
                         } else {
                             // Association (Referenced): Serialize only lookup keys
                             verboseLog("[BaseEntity] Serializing association to-one relationship keys: \(name)")
-                            dictionary[name] = (object as! BaseEntity).referenceKeysRepresentation(format: format)
+                            dictionary[name] = (object as? BaseEntity)?.referenceKeysRepresentation(format: format)
                         }
                     }
                 }
@@ -132,76 +130,146 @@ public class BaseEntity: NSManagedObject, Fetchable
     
     // Helper to generate the minimum lookup key(s) for a referenced entity
     private func referenceKeysRepresentation(format: SerializationFormat) -> [String: Any] {
-        var keys = [String: Any]()
-        let entity = self.entity
-        
-        // Use uniqueness constraints if defined
-        if let constraints = entity.uniquenessConstraints as? [[String]] {
-            for constraintGroup in constraints {
-                for keyName in constraintGroup {
-                    if let val = self.value(forKey: keyName) {
-                        if format == .json, let dateVal = val as? Date {
-                            keys[keyName] = ["$date": dateVal.timeIntervalSince1970]
-                        } else {
-                            keys[keyName] = val
-                        }
-                    }
-                }
+        for names in Self.identityGroups(in: self.entity) {
+            var keys = [String: Any]()
+            for name in names {
+                guard let attribute = self.entity.attributesByName[name],
+                      let value = self.value(forKey: name) else { continue }
+                keys[name] = Self.encodeAttribute(value, attribute: attribute, format: format)
+            }
+            if !keys.isEmpty, names.allSatisfy({ keys[$0] != nil || self.entity.attributesByName[$0]?.isOptional == true }) {
+                return keys
             }
         }
-        
-        // Fallback identifier keys
-        if keys.isEmpty {
-            for keyName in ["identifier", "bundleIdentifier"] {
-                if entity.attributesByName[keyName] != nil, let val = self.value(forKey: keyName) {
-                    if format == .json, let dateVal = val as? Date {
-                        keys[keyName] = ["$date": dateVal.timeIntervalSince1970]
-                    } else {
-                        keys[keyName] = val
-                    }
-                }
-            }
-        }
-        
-        return keys
+        return [:]
     }
-    
+
+    // Use a complete uniqueness constraint, never just one field of a composite key.
+    private static func identityGroups(in entity: NSEntityDescription) -> [[String]] {
+        let constraints = entity.uniquenessConstraints.compactMap { $0 as? [String] }.filter { !$0.isEmpty }
+        if !constraints.isEmpty { return constraints }
+        return ["identifier", "bundleIdentifier"].filter { entity.attributesByName[$0] != nil }.map { [$0] }
+    }
+
+    private static func encodeAttribute(_ value: Any, attribute: NSAttributeDescription, format: SerializationFormat) -> Any {
+        switch attribute.attributeType {
+        case .URIAttributeType:
+            if let url = value as? URL { return url.absoluteString }
+        case .dateAttributeType:
+            if format == .json, let date = value as? Date { return ["$date": date.timeIntervalSince1970] }
+        case .UUIDAttributeType:
+            if let uuid = value as? UUID { return uuid.uuidString }
+        case .binaryDataAttributeType:
+            if format == .json, let data = value as? Data { return ["$data": data.base64EncodedString()] }
+        default: break
+        }
+        return value
+    }
+
+    // Decode markers only for their declared attribute type (a transformable dictionary may
+    // legitimately contain "$date"), and reject invalid scalar values before calling KVC.
+    private static func attributeValue(_ raw: Any, for attribute: NSAttributeDescription) -> Any? {
+        switch attribute.attributeType {
+        case .dateAttributeType:
+            if let date = raw as? Date { return date }
+            guard let dict = raw as? [String: Any], dict.count == 1,
+                  let value = dict["$date"] as? NSNumber, value.doubleValue.isFinite else { return nil }
+            return Date(timeIntervalSince1970: value.doubleValue)
+        case .URIAttributeType:
+            if let url = raw as? URL { return url }
+            guard let string = raw as? String, !string.isEmpty else { return nil }
+            return URL(string: string)
+        case .UUIDAttributeType:
+            if let uuid = raw as? UUID { return uuid }
+            return (raw as? String).flatMap { UUID(uuidString: $0) }
+        case .binaryDataAttributeType:
+            if let data = raw as? Data { return data }
+            guard let dict = raw as? [String: String], dict.count == 1, let value = dict["$data"] else { return nil }
+            return Data(base64Encoded: value)
+        case .stringAttributeType: return raw as? String
+        case .integer16AttributeType, .integer32AttributeType, .integer64AttributeType:
+            guard let number = raw as? NSNumber else { return nil }
+            let integer = number.int64Value
+            guard number.compare(NSNumber(value: integer)) == .orderedSame else { return nil }
+            if attribute.attributeType == .integer16AttributeType && Int16(exactly: integer) == nil { return nil }
+            if attribute.attributeType == .integer32AttributeType && Int32(exactly: integer) == nil { return nil }
+            return NSNumber(value: integer)
+        case .booleanAttributeType:
+            guard let number = raw as? NSNumber, number == 0 || number == 1 else { return nil }
+            return NSNumber(value: number.boolValue)
+        case .floatAttributeType, .doubleAttributeType:
+            guard let number = raw as? NSNumber, number.doubleValue.isFinite,
+                  attribute.attributeType != .floatAttributeType || number.floatValue.isFinite else { return nil }
+            return number
+        case .decimalAttributeType:
+            guard let number = raw as? NSNumber, number.doubleValue.isFinite else { return nil }
+            return NSDecimalNumber(decimal: number.decimalValue)
+        case .transformableAttributeType: return raw is NSNull ? nil : raw
+        default: return nil
+        }
+    }
+
+    // Validate the full owned graph before touching the context. A malformed child must
+    // not erase or reorder the rest of an existing relationship during restoration.
+    private static func validArchive(_ dictionary: [String: Any], entity: NSEntityDescription) -> Bool {
+        for (name, attribute) in entity.attributesByName where !attribute.isTransient {
+            guard let raw = dictionary[name] else { continue }
+            if raw is NSNull {
+                if !attribute.isOptional { return false }
+            } else if attributeValue(raw, for: attribute) == nil { return false }
+        }
+        for (name, relationship) in entity.relationshipsByName where !relationship.isTransient {
+            guard relationship.inverseRelationship?.deleteRule != .cascadeDeleteRule,
+                  let raw = dictionary[name], let dest = relationship.destinationEntity else { continue }
+            let children: [[String: Any]]
+            if relationship.isToMany {
+                guard let array = raw as? [[String: Any]] else { return false }
+                children = array
+            } else {
+                guard let child = raw as? [String: Any] else { return false }
+                children = [child]
+            }
+            if relationship.deleteRule == .cascadeDeleteRule &&
+                !children.allSatisfy({ validArchive($0, entity: dest) }) { return false }
+        }
+        return true
+    }
+
     // Internal helper that restores from a raw dictionary
     internal class func restore(from dictionary: [String: Any], context: NSManagedObjectContext) -> BaseEntity? {
         let entityDesc = self.entity()
         guard let entityName = entityDesc.name else { return nil }
         verboseLog("[BaseEntity] restore(from:context:) started for \(entityName)")
         
-        var lookupKeys = [String: Any]()
-        if let constraints = entityDesc.uniquenessConstraints as? [[String]] {
-            for constraintGroup in constraints {
-                for keyName in constraintGroup {
-                    if let val = dictionary[keyName] {
-                        lookupKeys[keyName] = val
-                    }
-                }
-            }
+        var attributes = [String: Any]()
+        for (name, attribute) in entityDesc.attributesByName where !attribute.isTransient {
+            guard let raw = dictionary[name] else { continue }
+            if raw is NSNull, attribute.isOptional { attributes[name] = NSNull(); continue }
+            guard let value = self.attributeValue(raw, for: attribute) else { return nil }
+            attributes[name] = value
         }
-        
+
         let object: BaseEntity
-        if !lookupKeys.isEmpty, let existing = self.fetchExisting(matching: lookupKeys, context: context) {
-            debugLog("[BaseEntity] restore: found existing \(entityName) matching unique constraints \(lookupKeys). Reusing in-place.")
+        let hasSchemaConstraints = !entityDesc.uniquenessConstraints.isEmpty
+        if hasSchemaConstraints, let existing = self.fetchExisting(matching: dictionary, context: context) {
+            debugLog("[BaseEntity] restore: found existing \(entityName) by identity. Reusing in-place.")
             object = existing
         } else {
-            debugLog("[BaseEntity] restore: no existing \(entityName) found matching unique constraints \(lookupKeys). Inserting new object.")
+            debugLog("[BaseEntity] restore: no existing \(entityName) found by identity. Inserting new object.")
             object = NSEntityDescription.insertNewObject(forEntityName: entityName, into: context) as! BaseEntity
         }
         
         // Populate attributes
-        for (name, attribute) in entityDesc.attributesByName {
-            guard !attribute.isTransient else { continue }
-            if let value = dictionary[name] {
-                object.setValue(self.unwrapJsonValue(value), forKey: name)
-            }
+        for (name, value) in attributes {
+            object.setValue(value is NSNull ? nil : value, forKey: name)
         }
-        
-        // Reconstruct relationships
-        for (name, relationship) in entityDesc.relationshipsByName {
+
+        // Owned objects must exist before same-parent references (e.g. featuredApps) are resolved.
+        let relationships = entityDesc.relationshipsByName.sorted {
+            ($0.value.deleteRule == .cascadeDeleteRule ? 0 : 1, $0.key) <
+                ($1.value.deleteRule == .cascadeDeleteRule ? 0 : 1, $1.key)
+        }
+        for (name, relationship) in relationships {
             guard !relationship.isTransient else { continue }
             
             // Skip inverse relationship back to the parent to prevent loops
@@ -220,26 +288,28 @@ public class BaseEntity: NSManagedObject, Fetchable
             if relationship.isToMany {
                 if let array = relationData as? [[String: Any]] {
                     verboseLog("[BaseEntity] restore: processing to-many relationship \(name) for \(entityName) with \(array.count) items")
-                    var childObjects = Set<NSManagedObject>()
+                    var childObjects = [NSManagedObject]()
                     for childDict in array {
                         if relationship.deleteRule == .cascadeDeleteRule {
                             // Composition: Restore child recursively
                             if let child = destinationClass.restore(from: childDict, context: context) {
-                                if let inverseName = relationship.inverseRelationship?.name {
-                                    child.setValue(object, forKey: inverseName)
-                                }
-                                childObjects.insert(child)
+                                childObjects.append(child)
                             }
                         } else {
                             // Association: Match existing child by keys
                             if let child = destinationClass.fetchExisting(matching: childDict, context: context) {
-                                childObjects.insert(child)
+                                childObjects.append(child)
                             } else {
                                 verboseLog("[BaseEntity] restore: association child for to-many relationship \(name) not found matching \(childDict)")
                             }
                         }
                     }
-                    object.setValue(childObjects, forKey: name)
+                    // Core Data maintains inverse relationships when the forward value is assigned.
+                    if relationship.isOrdered {
+                        object.setValue(NSOrderedSet(array: childObjects), forKey: name)
+                    } else {
+                        object.setValue(NSSet(array: childObjects), forKey: name)
+                    }
                 }
             } else {
                 if let childDict = relationData as? [String: Any] {
@@ -247,9 +317,6 @@ public class BaseEntity: NSManagedObject, Fetchable
                     if relationship.deleteRule == .cascadeDeleteRule {
                         // Composition: Restore child recursively
                         if let child = destinationClass.restore(from: childDict, context: context) {
-                            if let inverseName = relationship.inverseRelationship?.name {
-                                child.setValue(object, forKey: inverseName)
-                            }
                             object.setValue(child, forKey: name)
                         }
                     } else {
@@ -269,29 +336,29 @@ public class BaseEntity: NSManagedObject, Fetchable
     }
     
     private class func fetchExisting(matching keys: [String: Any], context: NSManagedObjectContext) -> BaseEntity? {
-        let entityName = self.entity().name!
-        verboseLog("[BaseEntity] fetchExisting matching keys \(keys) started for \(entityName)")
-        var predicates = [NSPredicate]()
-        for (key, val) in keys {
-            let unwrapped = self.unwrapJsonValue(val)
-            predicates.append(NSPredicate(format: "%K == %@", key, unwrapped as! CVarArg))
+        let entity = self.entity()
+        guard let name = entity.name else { return nil }
+        for group in self.identityGroups(in: entity) {
+            var predicates = [NSPredicate]()
+            var hasNonNilValue = false
+            for key in group {
+                guard let attribute = entity.attributesByName[key] else { break }
+                if let raw = keys[key], !(raw is NSNull) {
+                    guard let value = self.attributeValue(raw, for: attribute) else { break }
+                    predicates.append(NSPredicate(format: "%K == %@", argumentArray: [key, value]))
+                    hasNonNilValue = true
+                } else if attribute.isOptional {
+                    // Omitted optional identity components represent nil, not a wildcard.
+                    predicates.append(NSPredicate(format: "%K == nil", key))
+                } else { break }
+            }
+            guard predicates.count == group.count, hasNonNilValue else { continue }
+            let request = NSFetchRequest<BaseEntity>(entityName: name)
+            request.fetchLimit = 2
+            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
+            guard let result = try? context.fetch(request), result.count == 1 else { continue }
+            return result[0]
         }
-        guard !predicates.isEmpty else {
-            verboseLog("[BaseEntity] fetchExisting for \(entityName): empty lookup keys, returning nil")
-            return nil
-        }
-        
-        let fetchRequest = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
-        fetchRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
-        let results = try? context.fetch(fetchRequest) as? [BaseEntity]
-        verboseLog("[BaseEntity] fetchExisting for \(entityName) matching \(keys) result: \(results?.first != nil ? "FOUND" : "NOT FOUND")")
-        return results?.first
-    }
-    
-    private class func unwrapJsonValue(_ value: Any) -> Any {
-        if let dict = value as? [String: Any], let timeInterval = dict["$date"] as? TimeInterval {
-            return Date(timeIntervalSince1970: timeInterval)
-        }
-        return value
+        return nil
     }
 }

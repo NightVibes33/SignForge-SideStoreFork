@@ -61,7 +61,7 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
                   let metadata = try? NSPersistentStoreCoordinator.metadataForPersistentStore(ofType: description.type, at: url, options: description.options) else {
                 continue
             }
-            if !self.managedObjectModel.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
+            if !self.managedObjectModel.isConfiguration(withName: description.configuration, compatibleWithStoreMetadata: metadata) {
                 return true
             }
         }
@@ -71,6 +71,7 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
     open var shouldAddStoresAsynchronously = false
     open var preferredMergePolicy: NSMergePolicy = RelationshipPreservingMergePolicy()
     
+    private let contextRegistryLock = NSLock()
     private let parentBackgroundContexts = NSHashTable<NSManagedObjectContext>.weakObjects()
     private let pendingSaveParentBackgroundContexts = NSHashTable<NSManagedObjectContext>.weakObjects()
     
@@ -124,25 +125,48 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
                 continue
             }
             
-            if !self.managedObjectModel.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
+            if !self.managedObjectModel.isConfiguration(withName: description.configuration, compatibleWithStoreMetadata: metadata) {
                 try self.validateMigrationCompatibility(metadata: metadata, configuration: description.configuration)
                 
                 if description.shouldMigrateStoreAutomatically {
-                    try await self.progressivelyMigratePersistentStore(to: self.managedObjectModel, configuration: description.configuration)
+                    try await self.progressivelyMigratePersistentStore(description, to: self.managedObjectModel)
                 }
             }
         }
         
+        let count = self.persistentStoreDescriptions.count
+        guard count > 0 else {
+            throw DatabaseError.migrationFailed(reason: NSLocalizedString("No persistent store was configured.", comment: ""))
+        }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            super.loadPersistentStores { [weak self] description, error in
-                guard let self = self else { return }
-                if let error = error {
-                    continuation.resume(throwing: error)
-                    return
+            // Core Data calls back once per description, including failed loads.
+            let completions = LoadCompletions(count: count)
+            super.loadPersistentStores { _, error in
+                if let result = completions.record(error) {
+                    continuation.resume(with: result)
                 }
-                self.configure(self.viewContext, parent: nil)
-                continuation.resume(returning: ())
             }
+        }
+        let context = self.viewContext
+        await context.perform { self.configure(context, parent: nil) }
+    }
+
+    private final class LoadCompletions: @unchecked Sendable {
+        private let lock = NSLock()
+        private var remaining: Int
+        private var firstError: Error?
+
+        init(count: Int) { remaining = count }
+
+        func record(_ error: Error?) -> Result<Void, Error>? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard remaining > 0 else { return nil }
+            if firstError == nil { firstError = error }
+            remaining -= 1
+            guard remaining == 0 else { return nil }
+            if let firstError { return .failure(firstError) }
+            return .success(())
         }
     }
 
@@ -169,7 +193,7 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
     
     open func newBackgroundSavingViewContext() -> NSManagedObjectContext {
         let parentBackgroundContext = self.newBackgroundContext()
-        self.parentBackgroundContexts.add(parentBackgroundContext)
+        self.contextRegistryLock.withLock { self.parentBackgroundContexts.add(parentBackgroundContext) }
         
         let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
         self.configure(context, parent: parentBackgroundContext)
@@ -201,21 +225,21 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
         context.mergePolicy = self.preferredMergePolicy
     }
     
-    private func progressivelyMigratePersistentStore(to model: NSManagedObjectModel, configuration: String?) async throws {
-        try await Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self = self else { return }
-            try self._progressivelyMigratePersistentStore(to: model, configuration: configuration)
+    private func progressivelyMigratePersistentStore(_ description: NSPersistentStoreDescription, to model: NSManagedObjectModel) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try self._progressivelyMigratePersistentStore(description, to: model)
         }.value
     }
     
-    private func _progressivelyMigratePersistentStore(to model: NSManagedObjectModel, configuration: String?) throws {
-        guard let description = self.persistentStoreDescriptions.first, let url = description.url else {
+    private func _progressivelyMigratePersistentStore(_ description: NSPersistentStoreDescription, to model: NSManagedObjectModel) throws {
+        let configuration = description.configuration
+        guard let url = description.url else {
             throw DatabaseError.migrationFailed(reason: "Unable to find a persistent store.")
         }
         
         let sourceMetadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(ofType: description.type, at: url, options: description.options)
         
-        if self.managedObjectModel.isConfiguration(withName: nil, compatibleWithStoreMetadata: sourceMetadata) {
+        if model.isConfiguration(withName: configuration, compatibleWithStoreMetadata: sourceMetadata) {
             return
         }
         
@@ -245,7 +269,7 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
             debugLog("Error destroying temporary store: \(error)")
         }
         
-        try self._progressivelyMigratePersistentStore(to: model, configuration: configuration)
+        try self._progressivelyMigratePersistentStore(description, to: model)
     }
     
     private func progressiveMigrationManager(forSourceModel sourceModel: NSManagedObjectModel, destinationModel: NSManagedObjectModel, configuration: String?, mappingModel: inout NSMappingModel?) -> NSMigrationManager? {
@@ -313,20 +337,57 @@ open class PersistentContainer: NSPersistentContainer, @unchecked Sendable {
     
     @objc private func managedObjectContextWillSave(_ notification: Notification) {
         guard let context = notification.object as? NSManagedObjectContext else { return }
-        if let parent = context.parent, self.parentBackgroundContexts.contains(parent) {
-            self.pendingSaveParentBackgroundContexts.add(parent)
+        guard let parent = context.parent else { return }
+        self.contextRegistryLock.withLock {
+            if self.parentBackgroundContexts.contains(parent) {
+                self.pendingSaveParentBackgroundContexts.add(parent)
+            }
         }
     }
     
     @objc private func managedObjectContextObjectsDidChange(_ notification: Notification) {
         guard let context = notification.object as? NSManagedObjectContext else { return }
-        if self.pendingSaveParentBackgroundContexts.contains(context) {
+        let pending = self.contextRegistryLock.withLock {
+            guard self.pendingSaveParentBackgroundContexts.contains(context) else { return false }
+            // Consume before saving; save can synchronously post nested notifications.
+            self.pendingSaveParentBackgroundContexts.remove(context)
+            return true
+        }
+        if pending {
             do {
                 try context.save()
             } catch {
                 debugLog("Context save error: \(error)")
             }
-            self.pendingSaveParentBackgroundContexts.remove(context)
         }
     }
+}
+
+/// All callers share one database start. Only the producer changes state, so a late
+/// waiter for a previously failed attempt cannot clear a newer in-flight retry.
+final class DatabaseStartupGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ready = false
+    private var current: Task<Void, Error>?
+    var isStarted: Bool { self.lock.withLock { self.ready } }
+
+    func start(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+        let task: Task<Void, Error>? = self.lock.withLock {
+            if self.ready { return nil }
+            if let current = self.current { return current }
+            let task = Task<Void, Error>.detached(priority: .userInitiated) {
+                do {
+                    try await operation()
+                    self.lock.withLock { self.ready = true; self.current = nil }
+                } catch {
+                    self.lock.withLock { self.current = nil }
+                    throw error
+                }
+            }
+            self.current = task
+            return task
+        }
+        if let task { try await task.value }
+    }
+
 }

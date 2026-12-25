@@ -289,34 +289,15 @@ private extension AppCardCollectionViewCell
             cell.imageView.isIndicatingActivity = true
             cell.reloadImageView.isHidden = true
             
-            cell.onRetry = { [weak cell] in
-                guard let cell = cell else { return }
-                cell.imageView.isIndicatingActivity = true
-                cell.reloadImageView.isHidden = true
-                
-                let imageURL = screenshot.imageURL
+            let imageURL = screenshot.imageURL
+            cell.configureRetry {
                 let request = ImageRequest(
                     url: imageURL,
                     processors: [ImageProcessors.Resize(size: CGSize(width: 250, height: 500))]
                 )
-                Task { [weak cell] in
-                    do
-                    {
-                        let image = try await ImagePipeline.shared.image(for: request)
-                        guard let cell else { return }
-                        cell.imageView.isIndicatingActivity = false
-                        cell.setImage(image)
-                    }
-                    catch
-                    {
-                        guard let cell else { return }
-                        cell.imageView.isIndicatingActivity = false
-                        cell.setImage(nil)
-                        cell.reloadImageView.isHidden = false
-                    }
-                }
+                return try await ImagePipeline.shared.image(for: request)
             }
-            
+
             var aspectRatio = screenshot.aspectRatio
             if aspectRatio.width > aspectRatio.height
             {

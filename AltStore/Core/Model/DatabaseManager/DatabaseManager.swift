@@ -25,14 +25,9 @@ public class DatabaseManager: @unchecked Sendable
     
     public let persistentContainer: PersistentContainer
     
-    private let lock = NSLock()
-    private var _isStarted = false
-    public var isStarted: Bool {
-        self.lock.withLock { self._isStarted }
-    }
-    
-    private var startTask: Task<Void, Error>?
-    
+    private let startupGate = DatabaseStartupGate()
+    public var isStarted: Bool { self.startupGate.isStarted }
+
     private let coordinator = NSFileCoordinator()
     private let coordinatorQueue = OperationQueue()
     
@@ -92,22 +87,7 @@ public class DatabaseManager: @unchecked Sendable
 
     public func start() async throws
     {
-        if self.isStarted { return }
-        
-        let task = self.lock.withLock {
-            if let startTask { return startTask }
-            let task = Task<Void, Error>.detached(priority: .userInitiated) { try await self.performStart() }
-            self.startTask = task
-            return task
-        }
-        
-        do {
-            try await task.value
-            self.lock.withLock { self._isStarted = true }
-        } catch {
-            self.lock.withLock { self.startTask = nil }
-            throw error
-        }
+        try await self.startupGate.start { try await self.performStart() }
     }
 
 
@@ -205,7 +185,7 @@ public class DatabaseManager: @unchecked Sendable
         
         let context = self.persistentContainer.newBackgroundContext()
         try await context.perform {
-            guard let localAppBundle = ALTApplication(fileURL: Bundle.Info.activeBundleURL) else { return }
+            guard let localAppBundle = ALTApplication(fileURL: Bundle.Info.activeBundleURL) else { throw ALTError(.invalidApp) }
             
             #if !targetEnvironment(simulator)
             guard localAppBundle.provisioningProfile != nil else {
@@ -225,11 +205,11 @@ public class DatabaseManager: @unchecked Sendable
             }
             
             // Make sure to always update source URL to be current.
-            try! altStoreSource.setSourceURL(Source.altStoreSourceURL)
+            try altStoreSource.setSourceURL(Source.altStoreSourceURL)
             
             let storeApp: StoreApp
             
-            if let app = StoreApp.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(StoreApp.bundleIdentifier), StoreApp.altstoreAppID), in: context)
+            if let app = StoreApp.first(satisfying: NSPredicate(format: "%K == %@ AND %K == %@", #keyPath(StoreApp.bundleIdentifier), StoreApp.altstoreAppID, #keyPath(StoreApp.sourceIdentifier), altStoreSource.identifier), in: context)
             {
                 storeApp = app
             }

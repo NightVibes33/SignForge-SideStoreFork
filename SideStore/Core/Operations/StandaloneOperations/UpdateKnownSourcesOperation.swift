@@ -62,6 +62,7 @@ class UpdateKnownSourcesOperation: OperationLogging
             throw URLError(.fileDoesNotExist, userInfo: [NSURLErrorKey: URL.sources])
         }
         
+        try SideStoreHTTPStatus.validate(response)
         let decoded = try Foundation.JSONDecoder().decode(Response.self, from: data)
         let sources = (defaultSources: decoded.defaultSources ?? [], blocked: decoded.blocked ?? [])
         

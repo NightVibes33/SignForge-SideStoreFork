@@ -311,6 +311,13 @@ private extension TabBarController
         #endif
     }
     
+    // MARK: - Saved tab preferences (Foundation only)
+    nonisolated static func savedTabRanks(_ saved: [String]) -> [String: Int] {
+        // Old, migrated, or manually restored preferences can repeat an identifier.
+        Dictionary(saved.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+    // MARK: - End saved tab preferences
+
     /// Puts tabs in the order saved from the sidebar group, so the flat tab bar and the group share one order.
     /// Tabs missing from the saved list keep their default position after the listed ones. Needs proper testing.
     @available(iOS 18.0, *)
@@ -320,7 +327,7 @@ private extension TabBarController
               let saved = UserDefaults.standard.stringArray(forKey: Self.tabOrderKey), !saved.isEmpty
         else { return tabs }
         
-        let rank = Dictionary(uniqueKeysWithValues: saved.enumerated().map { ($1, $0) })
+        let rank = savedTabRanks(saved)
         return tabs.enumerated().sorted { lhs, rhs in
             let l = rank[lhs.element.identifier] ?? (saved.count + lhs.offset)
             let r = rank[rhs.element.identifier] ?? (saved.count + rhs.offset)

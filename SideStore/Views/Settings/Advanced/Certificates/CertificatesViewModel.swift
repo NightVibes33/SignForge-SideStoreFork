@@ -9,6 +9,22 @@
 import SwiftUI
 import SideSign
 
+// MARK: - Selected file access (Foundation only)
+enum SelectedImportFile {
+    static func withAccess<T>(start: () -> Bool, stop: () -> Void, read: () throws -> T) rethrows -> T {
+        let acquired = start()
+        defer { if acquired { stop() } }
+        return try read()
+    }
+
+    static func data(at url: URL) throws -> Data {
+        try withAccess(start: { url.startAccessingSecurityScopedResource() },
+                       stop: { url.stopAccessingSecurityScopedResource() },
+                       read: { try Data(contentsOf: url) })
+    }
+}
+// MARK: - End selected file access
+
 struct PendingImport {
     let url: URL
     let filename: String
@@ -80,6 +96,8 @@ class CertificatesViewModel: ObservableObject {
         return pendingImports[currentImportIndex].filename
     }
     
+    private var batchID = UUID()
+    private var awaitingPasswordIndex: Int?
     var lastUsedPassword = ""
     var importedSerialsThisBatch = [String: (hasPrivateKey: Bool, filename: String)]()
     var session: ALTAppleAPISession?
@@ -205,6 +223,11 @@ class CertificatesViewModel: ObservableObject {
     }
     
     func startBulkImport(urls: [URL]) {
+        batchID = UUID()
+        awaitingPasswordIndex = nil
+        lastUsedPassword = ""
+        importPasswordInput = ""
+        showPasswordPromptForImport = false
         self.pendingImports     = urls.map { PendingImport(url: $0, filename: $0.lastPathComponent) }
         self.currentImportIndex = 0
         self.importSuccessCount = 0
@@ -217,20 +240,18 @@ class CertificatesViewModel: ObservableObject {
     func processNextImport() {
         guard currentImportIndex < pendingImports.count else {
             self.pendingImports = []
+            self.lastUsedPassword = ""
+            self.importPasswordInput = ""
             self.loadCertificates(presentingViewController: nil)
             showImportSummaryAlert()
             return
         }
         
         let pending = pendingImports[currentImportIndex]
-        _ = pending.url.startAccessingSecurityScopedResource()
-        defer { pending.url.stopAccessingSecurityScopedResource() }
-        
-        guard let certData = try? Data(contentsOf: pending.url) else {
+        guard let certData = try? SelectedImportFile.data(at: pending.url) else {
             failedImportsList.append("\(pending.filename): Read error.")
             importFailedCount += 1
-            currentImportIndex += 1
-            processNextImport()
+            advanceImport()
             return
         }
         
@@ -242,8 +263,7 @@ class CertificatesViewModel: ObservableObject {
                 CertificateManager.shared.saveX509Certificate(rawCert)
                 recordSuccessfulImport(serial: rawCert.serialNumber, hasPrivateKey: false, filename: pending.filename)
             }
-            currentImportIndex += 1
-            processNextImport()
+            advanceImport()
             return
         }
         
@@ -258,15 +278,13 @@ class CertificatesViewModel: ObservableObject {
                         saveLocalCertificate(altCert)
                         recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
                     }
-                    currentImportIndex += 1
-                    processNextImport()
+                    advanceImport()
                     return
                 } catch ALTCertificateError.decryptionFailed {
                 } catch {
                     failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
                     importFailedCount += 1
-                    currentImportIndex += 1
-                    processNextImport()
+                    advanceImport()
                     return
                 }
             }
@@ -280,43 +298,35 @@ class CertificatesViewModel: ObservableObject {
                     saveLocalCertificate(altCert)
                     recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
                 }
-                currentImportIndex += 1
-                processNextImport()
+                advanceImport()
                 return
             } catch ALTCertificateError.decryptionFailed {
-                DispatchQueue.main.async {
-                    self.importPasswordInput         = ""
-                    self.showPasswordPromptForImport = true
-                }
+                awaitingPasswordIndex = currentImportIndex
+                importPasswordInput = ""
+                showPasswordPromptForImport = true
                 return
             } catch {
                 failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
                 importFailedCount += 1
-                currentImportIndex += 1
-                processNextImport()
+                advanceImport()
                 return
             }
         }
         
         failedImportsList.append("\(pending.filename): Unsupported certificate or key format.")
         importFailedCount += 1
-        currentImportIndex += 1
-        processNextImport()
+        advanceImport()
     }
     
     func submitImportPassword() {
-        guard currentImportIndex < pendingImports.count else { return }
+        guard awaitingPasswordIndex == currentImportIndex, pendingImports.indices.contains(currentImportIndex) else { return }
         let pending  = pendingImports[currentImportIndex]
         
-        _ = pending.url.startAccessingSecurityScopedResource()
-        defer { pending.url.stopAccessingSecurityScopedResource() }
-
-        guard let certData = try? Data(contentsOf: pending.url) else {
+        guard let certData = try? SelectedImportFile.data(at: pending.url) else {
             failedImportsList.append("\(pending.filename): Failed to read file data.")
             importFailedCount += 1
             showPasswordPromptForImport = false
-            currentImportIndex += 1
-            processNextImport()
+            advanceImport()
             return
         }
         
@@ -331,28 +341,38 @@ class CertificatesViewModel: ObservableObject {
             }
             self.lastUsedPassword = importPasswordInput
             self.showPasswordPromptForImport = false
-            currentImportIndex += 1
-            processNextImport()
+            advanceImport()
         } catch ALTCertificateError.decryptionFailed {
             self.errorMessage = "Incorrect password for " + pending.filename
         } catch {
             self.showPasswordPromptForImport = false
             failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
             importFailedCount += 1
-            currentImportIndex += 1
-            processNextImport()
+            advanceImport()
         }
     }
     
     func cancelImport() {
+        guard awaitingPasswordIndex == currentImportIndex, pendingImports.indices.contains(currentImportIndex) else { return }
         self.showPasswordPromptForImport = false
         let pending = pendingImports[currentImportIndex]
         failedImportsList.append("\(pending.filename): Password required but skipped.")
         importFailedCount += 1
-        currentImportIndex += 1
-        processNextImport()
+        advanceImport()
     }
     
+    /// Yield between files: the previous call's file scope and stack have both unwound.
+    private func advanceImport() {
+        awaitingPasswordIndex = nil
+        currentImportIndex += 1
+        let expected = currentImportIndex
+        let generation = batchID
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.batchID == generation, self.currentImportIndex == expected else { return }
+            self.processNextImport()
+        }
+    }
+
     private func showImportSummaryAlert() {
         self.showImportSummary = true
     }

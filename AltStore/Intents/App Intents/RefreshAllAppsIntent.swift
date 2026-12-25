@@ -7,6 +7,7 @@
 //
 
 import AppIntents
+import Foundation
 
 // Shouldn't conform types we don't own to protocols we don't own, so make custom
 // NSError subclass that conforms to CustomLocalizedStringResourceConvertible instead.
@@ -92,9 +93,18 @@ extension RefreshAllAppsIntent
     {
         private(set) var operation: BackgroundRefreshAppsOperation?
         
+        private var notificationRequested = false
+
+        func requestNotification()
+        {
+            notificationRequested = true
+            operation?.presentsFinishedNotification = true
+        }
+
         func set(_ operation: BackgroundRefreshAppsOperation?)
         {
             self.operation = operation
+            if notificationRequested { operation?.presentsFinishedNotification = true }
         }
     }
 }
@@ -144,36 +154,15 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
             // Request foreground execution at ~27 seconds to gracefully handle timeout.
             let deadline: ContinuousClock.Instant = .now + .seconds(27)
             
-            try await withThrowingTaskGroup(of: Void.self) { taskGroup in
-                taskGroup.addTask {
-                    try await self.refreshAllApps()
-                }
-                
-                taskGroup.addTask {
-                    try await Task.sleep(until: deadline)
-                    throw OperationError.timedOut
-                }
-                
-                do
-                {
-                    for try await _ in taskGroup.prefix(1)
-                    {
-                        // We only care about the first child task to complete.
-                        taskGroup.cancelAll()
-                        break
-                    }
-                }
-                catch OperationError.timedOut
-                {
-                    // We took too long to finish and return the final result,
-                    // so we'll now present a normal notification when finished.
-                    let operation = await self.operationActor.operation
-                    operation?.presentsFinishedNotification = true
-                    
+            try await RefreshIntentExecution.run(
+                refresh: { try await self.refreshAllApps() },
+                waitForDeadline: { try await Task.sleep(until: deadline) },
+                continueInForeground: {
+                    await self.operationActor.requestNotification()
                     try await self.requestToContinueInForeground()
                 }
-            }
-            
+            )
+
             return .result(dialog: "All apps have been refreshed.")
         }
         catch
@@ -191,44 +180,116 @@ private extension RefreshAllAppsIntent
     {
         try await DatabaseManager.shared.start()
         
+        try Task.checkCancellation()
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
         let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
         
-        try await withCheckedThrowingContinuation { continuation in
-            let operation = try? AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: self.presentsNotifications) { (result) in
+        try await RefreshIntentExecution.start { finish in
+            let operation = try AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: self.presentsNotifications) { result in
                 do
                 {
                     let results = try result.get()
-                    
-                    for (_, result) in results
-                    {
-                        guard case let .failure(error) = result else { continue }
-                        throw error
-                    }
-                    
-                    continuation.resume()
+                    for appResult in results.values { _ = try appResult.get() }
+                    finish(.success(()))
                 }
                 catch OperationError.noInstalledApps
                 {
-                    continuation.resume()
+                    finish(.success(()))
                 }
                 catch
                 {
-                    continuation.resume(throwing: error)
+                    finish(.failure(error))
                 }
             }
-            
-            guard let operation else {
-                debugLog("[RefreshAllAppsIntent] backgroundRefresh instance is nil")
-                return 
-            }
-            
+
             operation.ignoresServerNotFoundError = false
             
             self.progress.addChild(operation.progress, withPendingUnitCount: 1)
             
             Task {
                 await self.operationActor.set(operation)
+            }
+        }
+    }
+}
+
+// MARK: - RefreshIntentExecution
+// Kept independent of AppIntents so timing and error paths can be regression tested without an account.
+enum RefreshIntentExecution {
+    // The store operation can already be in flight when the host cancels the shortcut. Stop
+    // waiting without racing its eventual callback or interrupting a device-side install.
+    private final class Completion: @unchecked Sendable {
+        typealias Continuation = CheckedContinuation<Void, Error>
+        private enum State {
+            case idle, waiting(Continuation), finished(Result<Void, Error>)
+        }
+        private let lock = NSLock()
+        private var state: State = .idle
+
+        func register(_ continuation: Continuation) -> Bool {
+            lock.lock()
+            switch state {
+            case .idle:
+                state = .waiting(continuation)
+                lock.unlock()
+                return true
+            case .finished(let result):
+                lock.unlock()
+                continuation.resume(with: result)
+                return false
+            case .waiting:
+                lock.unlock()
+                preconditionFailure("A refresh has one waiter")
+            }
+        }
+
+        func finish(_ result: Result<Void, Error>) {
+            lock.lock()
+            switch state {
+            case .idle:
+                state = .finished(result)
+                lock.unlock()
+            case .waiting(let continuation):
+                state = .finished(result)
+                lock.unlock()
+                continuation.resume(with: result)
+            case .finished:
+                lock.unlock()
+            }
+        }
+    }
+
+    static func start(_ body: (@escaping @Sendable (Result<Void, Error>) -> Void) throws -> Void) async throws {
+        let completion = Completion()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard completion.register(continuation) else { return }
+                do {
+                    try Task.checkCancellation()
+                    try body { completion.finish($0) }
+                } catch {
+                    completion.finish(.failure(error))
+                }
+            }
+        } onCancel: {
+            completion.finish(.failure(CancellationError()))
+        }
+    }
+
+    static func run(
+        refresh: @escaping @Sendable () async throws -> Void,
+        waitForDeadline: @escaping @Sendable () async throws -> Void,
+        continueInForeground: () async throws -> Void
+    ) async throws {
+        try await withThrowingTaskGroup(of: Bool.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await refresh(); return true }
+            group.addTask { try await waitForDeadline(); return false }
+            if try await group.next() == false {
+                try await continueInForeground()
+                // Leaving the group waits for the refresh but does not rethrow its failure.
+                // Consume it explicitly before promising that every app was refreshed.
+                _ = try await group.next()
             }
         }
     }

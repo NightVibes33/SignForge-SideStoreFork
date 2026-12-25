@@ -282,7 +282,7 @@ final class BackupEngine: NSObject, Sendable {
             }
             
             // Replace previous backup with new backup.
-            _ = try FileManager.default.replaceItemAt(appBackupDirectory, withItemAt: temporaryAppBackupDirectory)
+            try CompletedBackup.publish(staged: temporaryAppBackupDirectory, destination: appBackupDirectory)
             tracker.complete()
             
             debugLog(logger, "[SideBackup] Replaced previous backup with new backup: \(temporaryAppBackupDirectory)")
@@ -495,5 +495,16 @@ private extension FileManager {
     func isFileExistsError(_ error: Error) -> Bool {
         let nsError = error as NSError
         return nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.fileWriteFileExists.rawValue
+    }
+}
+
+enum CompletedBackup {
+    static func publish(staged: URL, destination: URL, fileManager: FileManager = .default) throws {
+        if fileManager.fileExists(atPath: destination.path) {
+            _ = try fileManager.replaceItemAt(destination, withItemAt: staged)
+        } else {
+            // A first backup has no existing directory to replace.
+            try fileManager.moveItem(at: staged, to: destination)
+        }
     }
 }

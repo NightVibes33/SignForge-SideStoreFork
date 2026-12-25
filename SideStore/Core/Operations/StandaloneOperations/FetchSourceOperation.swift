@@ -21,10 +21,6 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
     private weak var dataTask: URLSessionDataTask?
 
     
-    private lazy var dateFormatter: ISO8601DateFormatter = {
-        let dateFormatter = ISO8601DateFormatter()
-        return dateFormatter
-    }()
     
     init(sourceURL: URL, context: StandaloneOperationContext) throws {
         self.sourceURL = sourceURL
@@ -71,6 +67,7 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
         request.timeoutInterval = AppConstants.Sources.fetchTimeout
 
         let (data, response) = try await self.fetchSourceData(with: request)
+        try SideStoreHTTPStatus.validate(response)
         
         let childContext = DatabaseManager.shared.persistentContainer.newBackgroundContext(parent: dbContext)
         childContext.mergePolicy = NSOverwriteMergePolicy
@@ -115,23 +112,15 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
     
     private func performDecodeAndSave(data: Data, response: URLResponse, childContext: NSManagedObjectContext) throws -> String {
         let decoder = JSONDecoder()
+        let dates = SideStoreSourceDates()
         decoder.dateDecodingStrategy = .custom({ (decoder) -> Date in
             let container = try decoder.singleValueContainer()
             let text = try container.decode(String.self)
             
-            // Full ISO8601 Format.
-            self.dateFormatter.formatOptions = [.withFullDate, .withFullTime, .withTimeZone]
-            if let date = self.dateFormatter.date(from: text) {
-                return date
+            guard let date = dates.parse(text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Date is in invalid format.")
             }
-            
-            // Just date portion of ISO8601.
-            self.dateFormatter.formatOptions = [.withFullDate]
-            if let date = self.dateFormatter.date(from: text) {
-                return date
-            }
-            
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Date is in invalid format.")
+            return date
         })
         
         decoder.managedObjectContext = childContext
@@ -262,5 +251,21 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
                 }
             }
         }
+    }
+}
+
+struct SideStoreSourceDates {
+    private let fractional = SideStoreSourceDates.makeFormatter([.withInternetDateTime, .withFractionalSeconds])
+    private let timestamp = SideStoreSourceDates.makeFormatter([.withFullDate, .withFullTime, .withTimeZone])
+    private let dateOnly = SideStoreSourceDates.makeFormatter([.withFullDate])
+
+    private static func makeFormatter(_ options: ISO8601DateFormatter.Options) -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = options
+        return formatter
+    }
+
+    func parse(_ string: String) -> Date? {
+        return fractional.date(from: string) ?? timestamp.date(from: string) ?? dateOnly.date(from: string)
     }
 }

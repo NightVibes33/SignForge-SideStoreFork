@@ -10,12 +10,6 @@ import AppIntents
 import Intents
 import WidgetKit
 
-public struct NavigationEvent {
-    let direction: Direction?
-    var consumed: Bool = false
-    var dataHolder: PaginationDataHolder?
-}
-
 @available(iOS 17, *)
 class PaginationIntent: AppIntent, @unchecked Sendable {
         
@@ -47,22 +41,10 @@ class PaginationIntent: AppIntent, @unchecked Sendable {
     
     func perform() async throws -> some IntentResult {
         debugLog("[PaginationIntent] Performing pagination intent: widgetKind=\(widgetKind), widgetID=\(widgetID), direction=\(direction)")
-        // Post the navigation event into the shared db (Dictionary) and ask to reload
-        DispatchQueue(label: String(widgetID)).sync {
-            self.postThisNavigationEvent()
+        if let direction = Direction(rawValue: direction) {
+            PageInfoManager.shared.navigate(kind: widgetKind, id: widgetID, forward: direction == .down)
             WidgetCenter.shared.reloadTimelines(ofKind: widgetKind)
         }
         return .result()
-    }
-    
-    private func postThisNavigationEvent(){
-        // re-use an existing event if available and update only required parts
-        let navEvent = PageInfoManager.shared.getPageInfo(forWidgetKind: widgetKind, forWidgetID: widgetID)
-        let navigationEvent = NavigationEvent(
-            direction: Direction(rawValue: direction),
-            consumed: false,    // event is never consumed at origin :D
-            dataHolder: navEvent?.dataHolder ?? nil
-        )
-        PageInfoManager.shared.setPageInfo(forWidgetKind: widgetKind, forWidgetID: widgetID, value: navigationEvent)
     }
 }

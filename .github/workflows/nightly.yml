@@ -1,7 +1,7 @@
 name: Nightly SideStore build
 on:
   push:
-    branches: [main]
+    branches: [main, audit/integrated-v4]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -12,37 +12,48 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           persist-credentials: false
+      - name: CI failure propagation regression
+        run: python3 scripts/ci/test_build_pipeline.py
       - name: Toolchain
         run: |
           xcodebuild -version
           brew install ldid xcbeautify
-      - name: Verify tested source matches the retained audit fixtures
-        run: |
-          set -euo pipefail
-          cmp "nightly-browse-fix/BrowseViewController.swift" "AltStore/Browse/BrowseViewController.swift"
-          cmp "nightly-browse-fix/AppCardCollectionViewCell.swift" "AltStore/Components/AppCardCollectionViewCell.swift"
-          cmp "nightly-browse-fix/FeaturedViewController.swift" "AltStore/Browse/FeaturedViewController.swift"
-          cmp "nightly-browse-fix/AppManager.swift" "AltStore/Managing Apps/AppManager.swift"
-          cmp "nightly-browse-fix/BackupAndRestoreView.swift" "SideStore/Views/Settings/Advanced/BackupRestore/BackupAndRestoreView.swift"
-          cmp "nightly-browse-fix/Source.swift" "AltStore/Core/Model/Source.swift"
-          cmp "nightly-browse-fix/SourcesViewController.swift" "AltStore/Sources/SourcesViewController.swift"
-          cmp "nightly-browse-fix/StorageExplorerViewModel.swift" "SideStore/Views/Settings/TechyThings/StorageExplorer/StorageExplorerViewModel.swift"
-          cmp "nightly-browse-fix/ArrayDataSource.swift" "AltStore/Core/DataSources/ArrayDataSource.swift"
-          cmp "nightly-browse-fix/FetchedResultsDataSource.swift" "AltStore/Core/DataSources/FetchedResultsDataSource.swift"
-          cmp "nightly-browse-fix/CompositeDataSource.swift" "AltStore/Core/DataSources/CompositeDataSource.swift"
-          cmp "nightly-browse-fix/CellContentPrefetchingDataSource.swift" "AltStore/Core/DataSources/CellContentPrefetchingDataSource.swift"
-      - name: Synthetic 120-source catalog regression
-        run: swift nightly-browse-fix/CatalogPagingRegression.swift
+      - name: Shipping Browse query against a synthetic 120-source SQLite catalog
+        run: python3 nightly-browse-fix/test-catalog-query.py
       - name: Source refresh, source export and storage regressions
         run: python3 nightly-browse-fix/ReliabilityRegression.py
       - name: Artwork request ownership regression
         run: bash nightly-browse-fix/test-prefetch-requests.sh
+      # All suites below use the same checked-out source and Xcode toolchain.
+      # Missing suites fail the build. Only one unsigned IPA is built.
+      - name: Inventory and syntax-check all first-party Swift sources
+        run: python3 scripts/tests/core_reliability/sweep.py --parse-swift --manifest "$RUNNER_TEMP/first-party-files.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-party-source-inventory
+          path: ${{ runner.temp }}/first-party-files.txt
+          if-no-files-found: error
+      - name: Core reliability regressions
+        run: python3 scripts/tests/core_reliability/test_core.py
+      - name: UI and deep-link regressions
+        run: python3 Tests/UIReliability/run.py
+      - name: Source membership, paging and catalog integrity regressions
+        run: python3 nightly-browse-fix/test-catalog-integrity.py
+      - name: Extension and settings regressions
+        run: python3 audit-tests/extensions-settings/run.py
+      - name: Exercise shipping database archive and container against disposable stores
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift scripts/tests/database-model/ArchiveRegression.swift -o "$RUNNER_TEMP/model-regression"
+          "$RUNNER_TEMP/model-regression"
+          swiftc -swift-version 5 AltStore/Core/Model/DatabaseManager/PersistentContainer.swift AltStore/Core/Model/MergePolicies/RelationshipPreservingMergePolicy.swift scripts/tests/database-model/ContainerRegression.swift -o "$RUNNER_TEMP/container-regression"
+          "$RUNNER_TEMP/container-regression"
       - name: Build unsigned SideStore Nightly IPA
         run: |
           set -euo pipefail

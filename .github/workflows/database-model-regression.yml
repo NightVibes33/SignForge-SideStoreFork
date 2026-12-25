@@ -1,0 +1,25 @@
+name: Database model regression
+on:
+  push:
+    branches: [audit/database-model-xhigh]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and exercise production serializer with a disposable SQLite store
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift scripts/tests/database-model/ArchiveRegression.swift -o "$RUNNER_TEMP/model-regression"
+          "$RUNNER_TEMP/model-regression"
+      - name: Exercise production container with independent temporary SQLite stores
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 AltStore/Core/Model/DatabaseManager/PersistentContainer.swift AltStore/Core/Model/MergePolicies/RelationshipPreservingMergePolicy.swift scripts/tests/database-model/ContainerRegression.swift -o "$RUNNER_TEMP/container-regression"
+          "$RUNNER_TEMP/container-regression"

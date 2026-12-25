@@ -41,29 +41,45 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
         debugLog("[InjectBatchProfilesOperation] Running batch injection for \(self.batches.count) app(s)")
 
         await CellularRefreshManager.shared.turnOffDataIfNeeded()
-        for batch in self.batches {
-            debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
-            for profileData in batch.profiles {
-                try await installProvisioningProfiles(profileData)
-            }
+        try await BatchRefreshCleanup.run {
+            for batch in self.batches {
+                debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
+                for profileData in batch.profiles {
+                    try await installProvisioningProfiles(profileData)
+                }
 
-            if let installedApp = batch.app, let dbContext = installedApp.managedObjectContext {
-                debugLog("[InjectBatchProfilesOperation] Updating database record for \(batch.bundleID)...")
-                try await dbContext.perform {
-                    if let certStatus = batch.certStatus {
-                        installedApp.certificateStatus = certStatus
-                    }
-                    if dbContext.hasChanges {
-                        try dbContext.save()
+                if let installedApp = batch.app, let dbContext = installedApp.managedObjectContext {
+                    debugLog("[InjectBatchProfilesOperation] Updating database record for \(batch.bundleID)...")
+                    try await dbContext.perform {
+                        batch.dates.apply(to: installedApp)
+                        if let certStatus = batch.certStatus {
+                            installedApp.certificateStatus = certStatus
+                        }
+                        if dbContext.hasChanges {
+                            try dbContext.save()
+                        }
                     }
                 }
-            }
 
-            self.onAppCompleted?(batch.bundleID)
-            debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
+                self.onAppCompleted?(batch.bundleID)
+                debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
+            }
+        } restore: {
+            _ = await CellularRefreshManager.shared.turnOnDataIfNeeded()
         }
-        await CellularRefreshManager.shared.turnOnDataIfNeeded()
         debugLog("[InjectBatchProfilesOperation] Batch profile injection completed for all \(self.batches.count) app(s)")
         self.setProgress(100)
+    }
+}
+
+enum BatchRefreshCleanup {
+    static func run(_ work: () async throws -> Void, restore: () async -> Void) async rethrows {
+        do {
+            try await work()
+        } catch {
+            await restore()
+            throw error
+        }
+        await restore()
     }
 }

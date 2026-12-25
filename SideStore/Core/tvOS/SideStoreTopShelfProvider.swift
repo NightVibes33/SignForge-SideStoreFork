@@ -22,7 +22,10 @@ public final class SideStoreTopShelfProvider: TVTopShelfContentProvider {
 
         let items: [TVTopShelfSectionedItem] = snapshot.activeApps.map { app in
             let item = TVTopShelfSectionedItem(identifier: app.bundleIdentifier)
-            let daysLeft = max(0, Calendar.current.dateComponents([.day], from: Date(), to: app.expirationDate).day ?? 0)
+            let calendar = Calendar.current
+            let daysLeft = max(0, calendar.dateComponents([.day],
+                from: calendar.startOfDay(for: Date()),
+                to: calendar.startOfDay(for: app.expirationDate)).day ?? 0)
             item.title = "\(app.name) (\(daysLeft)d)"
             item.imageShape = .square
 
@@ -42,7 +45,7 @@ public final class SideStoreTopShelfProvider: TVTopShelfContentProvider {
         }
 
         let section = TVTopShelfItemCollection(items: items)
-        section.title = "Installed Apps"
+        section.title = NSLocalizedString("Installed Apps", comment: "tvOS Top Shelf section title")
 
         let content = TVTopShelfSectionedContent(sections: [section])
         completionHandler(content)

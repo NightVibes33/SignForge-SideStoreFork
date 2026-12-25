@@ -218,6 +218,7 @@ struct PendingProfileBatch {
     let bundleID: String
     let profiles: [Data]
     let app: InstalledApp?
+    let dates: RefreshDates
     let certStatus: CertificateStatus?
 }
 

@@ -12,11 +12,42 @@ import SideSign
 import SwiftUI
 import MobileCoreServices
 import Combine
+import Darwin
 import CoreData
 import UniformTypeIdentifiers
 import SemanticVersion
 
 import Nuke
+
+// MARK: - Backup promotion (Foundation and Darwin only)
+// The previous snapshot is never moved or edited. Copy on the same volume, then
+// atomically exchange directory names so readers never see a missing/partial backup.
+enum BackupSnapshotPromotion {
+    static func promote(previous: URL, current: URL, manager: FileManager = .default) throws {
+        var isDirectory: ObjCBool = false
+        guard manager.fileExists(atPath: previous.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let staging = current.deletingLastPathComponent()
+            .appendingPathComponent(".previous-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: staging) }
+        let candidate = staging.appendingPathComponent("snapshot", isDirectory: true)
+        try manager.copyItem(at: previous, to: candidate)
+        if manager.fileExists(atPath: current.path) {
+            let code: Int32 = candidate.withUnsafeFileSystemRepresentation { from in
+                current.withUnsafeFileSystemRepresentation { to in
+                    guard let from = from, let to = to else { return EINVAL }
+                    return Darwin.renamex_np(from, to, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+                }
+            }
+            guard code == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+        } else {
+            try manager.moveItem(at: candidate, to: current)
+        }
+    }
+}
+// MARK: - End backup promotion
 
 private let maximumCollapsedUpdatesCount = 2
 
@@ -65,7 +96,9 @@ class MyAppsViewController: UICollectionViewController
     
     private var _imagePickerInstalledApp: InstalledApp?
     private var _viewDidAppear = false
-    private var pendingImportURL: URL?
+    private var pendingImportURLs: [URL] = []
+    private var presentingImport = false
+    private var importRetryScheduled = false
     
     private var minimuxerStatusCheckTask: Task<Void, Never>?
     
@@ -268,15 +301,14 @@ class MyAppsViewController: UICollectionViewController
         
         _viewDidAppear = true
 
-        if let pendingURL = self.pendingImportURL {
-            self.pendingImportURL = nil
-            self.presentImportDialog(for: pendingURL)
-        }
+        FileImportHandler.shared.flushPendingImport()
+        drainPendingImports()
     }
     
     override func viewWillDisappear(_ animated: Bool)
     {
         super.viewWillDisappear(animated)
+        _viewDidAppear = false
     }
     
     private var statusDotIsReady = false
@@ -791,6 +823,7 @@ private extension MyAppsViewController
     /// Coming back from the background or a window resize can leave cells configured with margins from a transient layout.
     @objc func handleDidBecomeActive()
     {
+        drainPendingImports()
         self.view.setNeedsLayout()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.view.setNeedsLayout() }
     }
@@ -1197,7 +1230,6 @@ private extension MyAppsViewController
     
     func sideloadApp(at url: URL, completion: @escaping (Result<Void, Error>) -> Void)
     {
-        self.pendingImportURL = nil
         self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
         
         let group = AppManager.shared.install(.url(url), presentingViewController: self) { [weak self] result in
@@ -1779,60 +1811,50 @@ private extension MyAppsViewController
         }
     }
     
-    private func getPreviousBackupURL(_ installedApp: InstalledApp) -> URL
-    {
-        let backupURL = FileManager.default.backupDirectoryURL(for: installedApp)!
-        let backupBakURL = ImportExport.getPreviousBackupURL(backupURL)
-        return backupBakURL
-    }
-    
-    func restorePreviousBackup(for installedApp: InstalledApp){
-        let backupURL = FileManager.default.backupDirectoryURL(for: installedApp)!
-        let backupBakURL = ImportExport.getPreviousBackupURL(backupURL)
-        
-        // backupBakURL is expected to exist at this point, this needs to be ensured by caller logic
-        // or invoke this action only when backupBakURL exists
-        
-        // delete the current backup
-        if(FileManager.default.fileExists(atPath: backupURL.path)){
-            try! FileManager.default.removeItem(at: backupURL)
-        }
-        
-        // restore the previously saved backup as current backup
-        // (don't delete the N-1 backup yet so copy instead of move)
-        try! FileManager.default.copyItem(at: backupBakURL, to: backupURL)
-        
-        //perform restore of data from the backup
-        restore(installedApp)
-    }
-    
-    func restore(_ installedApp: InstalledApp)
+    func restore(_ installedApp: InstalledApp, previous: Bool = false)
     {
         Task { @MainActor in
             let message = String(format: NSLocalizedString("This will replace all data you currently have in %@.", comment: ""), installedApp.name)
             let alertController = UIAlertController(title: NSLocalizedString("Are you sure you want to restore this backup?", comment: ""), message: message, preferredStyle: .actionSheet)
             alertController.addAction(.cancel)
             alertController.addAction(UIAlertAction(title: NSLocalizedString("Restore Backup", comment: ""), style: .destructive, handler: { (action) in
-                AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
-                    do
-                    {
-                        let app = try result.get()
-                        try? app.managedObjectContext?.save()
-                        
-                        debugLog("Finished restoring app: \(app.bundleIdentifier)")
-                    }
-                    catch
-                    {
-                        debugLog("Failed to restore app: \(error)")
-                        
-                        DispatchQueue.main.async {
-                            ToastView(error: error, opensLog: true).show(in: self)
+                Task { @MainActor in
+                    if previous {
+                        guard let current = FileManager.default.backupDirectoryURL(for: installedApp) else {
+                            ToastView(error: CocoaError(.fileNoSuchFile), opensLog: false).show(in: self)
+                            return
+                        }
+                        let prior = ImportExport.getPreviousBackupURL(current)
+                        do {
+                            try await Task.detached(priority: .userInitiated) {
+                                try BackupSnapshotPromotion.promote(previous: prior, current: current)
+                            }.value
+                        } catch {
+                            ToastView(error: error, opensLog: false).show(in: self)
+                            return
                         }
                     }
-                }
-                
-                DispatchQueue.main.async {
-                    self.collectionView.reloadSections([Section.activeApps.rawValue])
+                    AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
+                        do
+                        {
+                            let app = try result.get()
+                            try? app.managedObjectContext?.save()
+                            
+                            debugLog("Finished restoring app: \(app.bundleIdentifier)")
+                        }
+                        catch
+                        {
+                            debugLog("Failed to restore app: \(error)")
+                            
+                            DispatchQueue.main.async {
+                                ToastView(error: error, opensLog: true).show(in: self)
+                            }
+                        }
+                    }
+                    
+                    DispatchQueue.main.async {
+                        self.collectionView.reloadSections([Section.activeApps.rawValue])
+                    }
                 }
             }))
             
@@ -1993,25 +2015,37 @@ private extension MyAppsViewController
         
         guard let url = notification.userInfo?[AppDelegate.importAppDeepLinkURLKey] as? URL else { return }
         
-        // If view is not yet attached to the active window hierarchy, queue it for viewDidAppear
-        guard self.view.window != nil && self._viewDidAppear else {
-            self.pendingImportURL = url
-            return
-        }
-        
-        self.presentImportDialog(for: url)
+        guard FileImportHandler.shared.acceptDelivery(of: url) else { return }
+        pendingImportURLs.append(url)
+        drainPendingImports()
     }
 
-    private func presentImportDialog(for url: URL)
-    {
-        InstallAppDialog.present(
-            ipaURL: url,
-            from: self,
-            onConfirm: { [weak self] in
-                self?.sideloadApp(at: url) { _ in }
-            },
-            onCancel: {}
-        )
+    private func drainPendingImports() {
+        guard !pendingImportURLs.isEmpty, !presentingImport, _viewDidAppear,
+              viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+        // A sheet or its dismissal can still occupy the presenter. Never dismiss
+        // someone else's sheet; reconsider just the pending import afterward.
+        guard presentedViewController == nil, transitionCoordinator == nil else {
+            guard !importRetryScheduled else { return }
+            importRetryScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.importRetryScheduled = false
+                self?.drainPendingImports()
+            }
+            return
+        }
+        let url = pendingImportURLs.removeFirst()
+        presentingImport = true
+        let done: () -> Void = { [weak self] in
+            FileImportHandler.shared.finishDelivery(of: url)
+            self?.presentingImport = false
+            // UIKit may still be dismissing its action when this callback returns.
+            DispatchQueue.main.async { [weak self] in self?.drainPendingImports() }
+        }
+        InstallAppDialog.present(ipaURL: url, from: self, onConfirm: { [weak self] in
+            guard let self else { done(); return }
+            self.sideloadApp(at: url) { _ in done() }
+        }, onCancel: done)
     }
     
     #if !os(tvOS)
@@ -2030,42 +2064,17 @@ private extension MyAppsViewController
     
     private func performCheckForUpdates(completion: (() -> Void)? = nil)
     {
-        guard !self.isCheckingForUpdates else { return }
+        guard !self.isCheckingForUpdates else { completion?(); return }
         self.isCheckingForUpdates = true
         
         Task.detached {
             do
             {
-                // async-let so the for-loop below runs first, ensuring we catch didFetchSourceNotification.
-                async let result = try await AppManager.shared.fetchSources()
-                                
-                // .map { $0.name } to avoid "non-sendable type 'Notification?' cannot cross actor boundary" warning.
-                for await _ in NotificationCenter.default.notifications(named: AppManager.didFetchSourceNotification).map({ $0.name })
-                {
-                    // Wait until _after_ didFetchSourceNotification
-                    // to prevent incorrect update() animations.
-                    break
-                }
-                
+                // The operation owns the database transaction. A failed save or
+                // empty source list completes with an error and posts no notification.
                 do
                 {
-                    do
-                    {
-                        let (_, context) = try await result
-                        
-                        try await context.performAsync {
-                            try context.save()
-                        }
-                    }
-                    catch let error as AppManager.FetchSourcesError
-                    {
-                        debugLog("\(error)")
-                        try await error.managedObjectContext?.performAsync {
-                            try error.managedObjectContext?.save()
-                        }
-                        
-                        throw error
-                    }
+                    _ = try await AppManager.shared.fetchSources()
                 }
                 catch let mergeError as MergeError
                 {
@@ -2354,7 +2363,7 @@ extension MyAppsViewController
         }
 
         let restorePreviousBackupAction = UIAction(title: NSLocalizedString("Restore Previous Backup", comment: "Restores the backup saved before the current backup was created."), image: UIImage(systemName: "arrow.down.doc")) { (action) in
-            self.restorePreviousBackup(for: installedApp)
+            self.restore(installedApp, previous: true)
         }
         
         let deleteBackupAction = UIAction(title: NSLocalizedString("Delete Backup", comment: ""), image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
@@ -2434,7 +2443,8 @@ extension MyAppsViewController
         }
         
         // have an option to restore the n-1 backup
-        if FileManager.default.fileExists(atPath: getPreviousBackupURL(installedApp).path){
+        if installedApp.isActive, let backupURL = FileManager.default.backupDirectoryURL(for: installedApp),
+           FileManager.default.fileExists(atPath: ImportExport.getPreviousBackupURL(backupURL).path) {
             backupSubmenuActions.append(restorePreviousBackupAction)
         }
         
