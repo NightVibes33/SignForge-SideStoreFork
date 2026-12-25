@@ -75,7 +75,8 @@ check(ScreenshotGeometry.validatedSize(width: 0, height: 0) == nil, "zero constr
 check(ScreenshotGeometry.validatedSize(width: -640, height: 480) == nil, "negative dimensions")
 check(ScreenshotGeometry.validatedSize(width: .nan, height: .infinity) == nil, "non-finite dimensions")
 check(ScreenshotGeometry.validatedSize(width: nil, height: 300) == nil, "missing dimensions")
-check(ScreenshotGeometry.validatedSize(width: 640, height: 480) == CGSize(width: 640, height: 480), "ordinary screenshot")
+let validDimensions = ScreenshotGeometry.validatedSize(width: 640, height: 480)
+check(validDimensions?.width == 640 && validDimensions?.height == 480, "ordinary screenshot")
 
 @MainActor
 func verifyRetryOwnership() async {
