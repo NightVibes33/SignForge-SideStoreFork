@@ -26,7 +26,7 @@ class ActiveAppsTimelineProvider<T:  WidgetInfo>: AppsTimelineProviderBase<Widge
     }
     
     override func getUpdatedData(_ apps: [AppSnapshot], _ context: WidgetInfo?) -> [AppSnapshot] {
-        let perPage = ActiveAppsWidget.Constants.MAX_ROWS_PER_PAGE
+        let perPage = Int(ActiveAppsWidget.Constants.MAX_ROWS_PER_PAGE)
         guard let context = context else { return Array(apps.prefix(perPage)) }
         let range = PageInfoManager.shared.range(kind: widgetKind,
             id: context.ID ?? WidgetUpdateIntent.COMMON_WIDGET_ID,
