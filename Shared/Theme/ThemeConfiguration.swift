@@ -36,14 +36,37 @@ public enum ThemeError: Error, LocalizedError {
 }
 
 public enum ThemeRGB {
-    /// Accept ASCII RGB only. Scanner.scanHexInt64 accepts a valid prefix followed by junk.
+    /// Trim ordinary ASCII spacing at boundaries only. Foundation's broader
+    /// whitespace set can include invisible Unicode format characters.
+    static func hexDigits(_ input: String, allowAlpha: Bool = false) -> String? {
+        func isASCIISpace(_ byte: UInt8) -> Bool {
+            byte == 0x20 || (0x09...0x0D).contains(byte)
+        }
+        let bytes = input.utf8
+        var first = bytes.startIndex
+        var last = bytes.endIndex
+        while first != last && isASCIISpace(bytes[first]) {
+            first = bytes.index(after: first)
+        }
+        while first != last {
+            let previous = bytes.index(before: last)
+            guard isASCIISpace(bytes[previous]) else { break }
+            last = previous
+        }
+        if first != last && bytes[first] == 0x23 { first = bytes.index(after: first) }
+        let digits = bytes[first..<last]
+        let count = digits.count
+        guard count == 6 || (allowAlpha && count == 8),
+              digits.allSatisfy({
+                  (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+              }) else { return nil }
+        return String(decoding: digits, as: UTF8.self).uppercased()
+    }
+
+    /// Accept exactly six ASCII RGB digits and an optional leading '#'.
     public static func normalized(_ input: String) -> String? {
-        var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.first == "#" { s.removeFirst() }
-        guard s.utf8.count == 6, s.utf8.allSatisfy({
-            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
-        }) else { return nil }
-        return "#" + s.uppercased()
+        guard let digits = hexDigits(input) else { return nil }
+        return "#" + digits
     }
 
     static func channels(_ hex: String) -> [Double] {

@@ -146,10 +146,7 @@ public final class ThemeManager: ObservableObject {
 
 public extension UIColor {
     convenience init?(hex: String) {
-        var digits = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if digits.first == "#" { digits.removeFirst() }
-        guard [6, 8].contains(digits.utf8.count),
-              digits.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }),
+        guard let digits = ThemeRGB.hexDigits(hex, allowAlpha: true),
               let rgb = UInt32(digits, radix:16) else { return nil }
         let rgba = digits.count == 6 ? (rgb << 8) | 255 : rgb
         self.init(red:CGFloat((rgba >> 24) & 255)/255, green:CGFloat((rgba >> 16) & 255)/255,

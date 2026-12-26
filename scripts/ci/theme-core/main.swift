@@ -23,8 +23,15 @@ for preset in ThemePreset.presets {
 }
 check(ThemeRGB.contrast("#000000", "#FFFFFF") == 21, "WCAG luminance.")
 check(ThemeRGB.normalized("Ab01EF") == "#AB01EF", "HEX normalization.")
-for invalid in ["", "#", "fff", "#f00f00ff", "ABCZEF", "a1234?", "AB CD0", "ａａａａａａ"] {
-    check(ThemeRGB.normalized(invalid) == nil, "Accepted invalid HEX: \(invalid)")
+check(ThemeRGB.normalized(" \t\r\n#Ab01EF\u{000B}\u{000C}") == "#AB01EF", "Ordinary boundary spacing.")
+check(ThemeRGB.hexDigits("#AB01EFCC", allowAlpha:true) == "AB01EFCC", "Legacy RGBA support.")
+for invalid in ["", "#", "fff", "#f00f00ff", "ABCZEF", "a1234?", "AB CD0", "ａａａａａａ",
+                "#abcdef\u{0000}", "\u{0000}#abcdef", "\u{200B}#abcdef", "#abcdef\u{200B}",
+                "\u{FEFF}#abcdef", "#abcdef\u{00A0}", "#ab\u{200B}cdef", "##abcdef", "# abcdef"] {
+    check(ThemeRGB.normalized(invalid) == nil, "Accepted invalid HEX code points: \(invalid.unicodeScalars.map(\.value))")
+    if invalid != "#f00f00ff" {
+        check(ThemeRGB.hexDigits(invalid, allowAlpha:true) == nil, "Legacy RGBA accepted malformed digits.")
+    }
 }
 var cfg = ThemeConfiguration.standard
 let initialOpacity = cfg.materialOpacity
