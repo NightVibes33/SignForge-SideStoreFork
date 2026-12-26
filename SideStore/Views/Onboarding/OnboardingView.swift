@@ -76,7 +76,7 @@ struct OnboardingView: View {
             .accessibilityLabel(Text("Step \(currentStep + 1) of \(totalSteps)"))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .sideStoreMaterialSurface()
+            .sideStoreMaterialSurface(cornerRadius: 24)
             .clipShape(Capsule())
 
             if currentStep > 0 && currentStep < totalSteps - 1 {
@@ -254,8 +254,7 @@ private struct PairingFileStep: View {
                         .foregroundColor(Color(uiColor: .themePrimary))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .sideStoreMaterialSurface()
-                        .cornerRadius(12)
+                        .sideStoreMaterialSurface(cornerRadius: 12, nativeControl: true)
                     }
 
                     SwiftUI.Button(action: {
@@ -410,8 +409,7 @@ private struct LocalDevVPNStep: View {
                         .foregroundColor(Color(uiColor: .themePrimary))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .sideStoreMaterialSurface()
-                        .cornerRadius(12)
+                        .sideStoreMaterialSurface(cornerRadius: 12, nativeControl: true)
                     }
                 }
 
@@ -700,8 +698,7 @@ private struct CompleteStep: View {
                 )
             }
             .padding(16)
-            .sideStoreMaterialSurface()
-            .cornerRadius(16)
+            .sideStoreMaterialSurface(cornerRadius: 16)
             .frame(maxWidth: 420)
             .padding(.horizontal, 24)
 

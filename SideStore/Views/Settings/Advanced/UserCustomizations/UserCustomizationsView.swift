@@ -108,6 +108,9 @@ struct UserCustomizationsView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 14)
+                        // Keep the sheet attached to a stable Button while only its label
+                        // changes material. This also preserves the full padded hit area.
+                        .sideStoreMaterialSurface(cornerRadius: 14, nativeControl: true, systemSolid: true)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -125,8 +128,6 @@ struct UserCustomizationsView: View {
                         .navigationViewStyle(.stack)
                         .sideStoreThemedContent()
                     }
-                    .background(Color.settingsRowBackground)
-                    .cornerRadius(14)
                     
                     #if os(iOS)
                     Toggle(isOn: $showsFavoritesTab) {

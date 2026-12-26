@@ -10,7 +10,7 @@ assert "candidate.traitOverrides[SideStorePaletteRevisionTrait.self]" in scene
 assert "window.windowScene?.windows" in scene and "candidate === window" in scene
 assert "case .system: style = .unspecified" in scene
 assert "case .dark, .amoled: style = .dark" in scene
-assert "lastConfiguration != configuration" in scene
+assert "lastConfiguration != chromeConfiguration" in scene and "chromeConfiguration.showsNewsColorBorders = true" in scene
 assert "themeUpdateScheduled" in scene and "ThemeManager.themeDidChangeNotification" in scene
 
 chrome = read("AltStore/Extensions/UINavigationBarAppearance+TintColor.swift")
@@ -33,7 +33,11 @@ custom = read("SideStore/Views/Settings/Advanced/UserCustomizations/UserCustomiz
 for token in ("appearance.openThemeEditor", "appearance.dismissThemeEditor", "ThemePickerView()", "sideStoreThemedContent()"):
     assert token in custom
 assert "NavigationLink(destination: ThemePickerView())" not in custom
-assert ".padding(.vertical, 14)\n                        .contentShape(Rectangle())\n                    }\n                    .buttonStyle(.plain)\n                    .accessibilityIdentifier(\"appearance.openThemeEditor\")" in custom
+theme_button = custom.split("SwiftUI.Button(action: { showingThemeEditor = true })", 1)[1].split(".sheet(isPresented: $showingThemeEditor)", 1)[0]
+assert ".padding(.vertical, 14)" in theme_button
+assert ".sideStoreMaterialSurface(cornerRadius: 14, nativeControl: true, systemSolid: true)" in theme_button
+assert theme_button.index(".padding(.vertical, 14)") < theme_button.index(".sideStoreMaterialSurface(") < theme_button.index(".contentShape(Rectangle())") < theme_button.index(".buttonStyle(.plain)")
+assert 'accessibilityIdentifier("appearance.openThemeEditor")' in theme_button
 assert "Color.white.opacity" not in custom
 assert "cell.successLabel.textColor = .refreshRed" in read("AltStore/Settings/RefreshAttemptsViewController.swift")
 assert "self.titleLabel.textColor = .systemOrange" in read("SideStore/Views/Settings/Auth/AccountVerificationRow.swift")

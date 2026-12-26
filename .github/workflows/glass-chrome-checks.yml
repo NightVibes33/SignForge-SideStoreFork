@@ -1,0 +1,18 @@
+name: Liquid Glass chrome source checks
+on:
+  push:
+    branches:
+      - audit/glass-chrome
+  workflow_dispatch:
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Swift toolchain
+        run: swift --version
+      - name: Check actual app-owned glass controls and old SDK fallbacks
+        run: python3 scripts/ci/test_glass_chrome.py
+      - name: Preserve existing appearance and status regressions
+        run: python3 scripts/ci/test_theme_surfaces.py

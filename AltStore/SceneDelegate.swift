@@ -32,8 +32,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         guard let window else { return }
         let configuration = ThemeManager.shared.configuration
         let reduced = UIAccessibility.isReduceTransparencyEnabled
-        let changed = lastConfiguration != configuration || lastReducedTransparency != reduced
-        lastConfiguration = configuration
+        // The News border switch is local to News, not a global appearance
+        // change. Skip scene-wide bar rebuilds and dynamic UIColor invalidation.
+        var chromeConfiguration = configuration
+        chromeConfiguration.showsNewsColorBorders = true
+        let changed = lastConfiguration != chromeConfiguration || lastReducedTransparency != reduced
+        lastConfiguration = chromeConfiguration
         lastReducedTransparency = reduced
         if changed { paletteRevision &+= 1 }
         let style: UIUserInterfaceStyle

@@ -35,14 +35,17 @@ enum SideStoreChrome {
     static func navigationAppearance(for traits: UITraitCollection = .current,
                                      scrollEdge: Bool = false) -> UINavigationBarAppearance {
         let appearance = UINavigationBarAppearance()
-        let reduced = UIAccessibility.isReduceTransparencyEnabled
-        if scrollEdge && reduced {
+        // Keep the actual UIKit bar rendering and its title typography native. The
+        // app's preference may adjust its supported background appearance, never
+        // a private system-wide Liquid Glass setting.
+        let opaque = usesOpaqueMaterial
+        if opaque {
             appearance.configureWithOpaqueBackground()
         } else {
             appearance.configureWithDefaultBackground()
         }
         appearance.backgroundColor = barSurface.resolvedColor(with: traits)
-        if reduced { appearance.backgroundEffect = nil }
+        if opaque { appearance.backgroundEffect = nil }
         appearance.shadowColor = UIColor.themeSeparator.resolvedColor(with: traits)
         let titleColor = navigationTitleColor(for: traits)
         // Merge existing attributes so the system retains its native font/size.
@@ -53,9 +56,87 @@ enum SideStoreChrome {
         return appearance
     }
 
+    static var usesOpaqueMaterial: Bool {
+        UIAccessibility.isReduceTransparencyEnabled || ThemeManager.shared.configuration.glassStyle == .opaque
+    }
+
+    // The slider controls the strength of the app's own tint. It never changes
+    // the alpha of UIVisualEffectView, its content, or system glass itself.
+    static var materialTintOpacity: CGFloat {
+        usesOpaqueMaterial ? 1 : CGFloat(ThemeManager.shared.configuration.materialOpacity)
+    }
+
     static var barSurface: UIColor {
-        let opacity = ThemeManager.shared.configuration.materialOpacity
-        return .themeNavigation.withAlphaComponent(UIAccessibility.isReduceTransparencyEnabled ? 1 : CGFloat(opacity))
+        .themeNavigation.withAlphaComponent(materialTintOpacity)
+    }
+
+    /// Reuse ordinary blur for repeated content surfaces (large Browse lists,
+    /// artwork cards, etc.). Native Liquid Glass is reserved for app-owned controls.
+    /// For Opaque/Reduce Transparency, use no visual effect and a solid palette.
+    static func materialBlurStyle(system: UIBlurEffect.Style) -> UIBlurEffect.Style {
+        #if os(iOS)
+        switch ThemeManager.shared.configuration.glassStyle {
+        case .system, .opaque: return system
+        case .regular: return .systemMaterial
+        case .clear: return .systemUltraThinMaterial
+        }
+        #else
+        return system
+        #endif
+    }
+
+    struct MaterialSignature: Equatable {
+        let style: ThemeGlassStyle
+        let opaque: Bool
+        let strength: CGFloat
+        let tint: UIColor
+        let systemBackplate: UIColor
+        let blurStyle: UIBlurEffect.Style
+        let nativeControl: Bool
+    }
+
+    /// Style only the already existing background effect, with an equality guard
+    /// so reused banners and irrelevant palette edits don't rebuild visual effects.
+    /// nativeControl is opt-in for small interactive surfaces, not scroll-cell layers.
+    static func applyMaterial(to view: UIVisualEffectView, signature: inout MaterialSignature?,
+                              systemBlur: UIBlurEffect.Style, systemBackplate: UIColor = .clear,
+                              nativeControl: Bool = false) {
+        let config = ThemeManager.shared.configuration
+        let traits = view.traitCollection
+        let tint = UIColor.themeCard.resolvedColor(with: traits)
+        let next = MaterialSignature(style: config.glassStyle, opaque: usesOpaqueMaterial,
+                                     strength: materialTintOpacity, tint: tint,
+                                     systemBackplate: systemBackplate.resolvedColor(with: traits),
+                                     blurStyle: materialBlurStyle(system: systemBlur),
+                                     nativeControl: nativeControl)
+        guard signature != next else { return }
+        signature = next
+
+        if next.opaque {
+            view.effect = nil
+            view.backgroundColor = .clear
+            view.contentView.backgroundColor = tint
+            return
+        }
+
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *), nativeControl,
+           next.style == .regular || next.style == .clear {
+            let glass = UIGlassEffect(style: next.style == .clear ? .clear : .regular)
+            // This view is a background; UIKit continues to own its text-field
+            // or button's focus and touch behavior.
+            glass.isInteractive = false
+            glass.tintColor = next.strength > 0 ? tint.withAlphaComponent(next.strength) : nil
+            view.backgroundColor = .clear
+            view.contentView.backgroundColor = .clear
+            view.effect = glass
+            return
+        }
+        #endif
+
+        view.effect = UIBlurEffect(style: next.blurStyle)
+        view.backgroundColor = next.style == .system ? next.systemBackplate : .clear
+        view.contentView.backgroundColor = tint.withAlphaComponent(next.strength)
     }
 
     static func apply(to bar: UINavigationBar) {
@@ -84,9 +165,13 @@ enum SideStoreChrome {
         #if !os(tvOS)
         bar.unselectedItemTintColor = .themeSecondaryText
         let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
+        if usesOpaqueMaterial {
+            appearance.configureWithOpaqueBackground()
+        } else {
+            appearance.configureWithDefaultBackground()
+        }
         appearance.backgroundColor = barSurface
-        if UIAccessibility.isReduceTransparencyEnabled { appearance.backgroundEffect = nil }
+        if usesOpaqueMaterial { appearance.backgroundEffect = nil }
         appearance.shadowColor = .themeSeparator
         for item in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
             item.normal.iconColor = .themeSecondaryText
@@ -164,23 +249,56 @@ private struct SideStoreThemeContent: ViewModifier {
 private struct SideStoreMaterialSurface: ViewModifier {
     @ObservedObject private var manager = ThemeManager.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
 
+    let cornerRadius: CGFloat
+    let nativeControl: Bool
+    let systemSolid: Bool
+
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content.background {
-            if reduceTransparency {
-                Color(uiColor: .themeCard)
+        let config = manager.configuration
+        let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+        let tint = Color(uiColor: manager.color(role: .card, traits: traits))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency || config.glassStyle == .opaque || (config.glassStyle == .system && systemSolid) {
+            content.background(tint, in: shape)
+        } else {
+            #if os(iOS) && compiler(>=6.2)
+            if #available(iOS 26.0, *), nativeControl,
+               config.glassStyle == .regular || config.glassStyle == .clear {
+                let variant: Glass = config.glassStyle == .clear ? .clear : .regular
+                let glassTint = config.materialOpacity > 0 ? tint.opacity(config.materialOpacity) : nil
+                content.glassEffect(variant.tint(glassTint).interactive(), in: shape)
             } else {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Color(uiColor: .themeCard).opacity(manager.configuration.materialOpacity)
-                }
+                materialFallback(content: content, tint: tint, shape: shape, configuration: config)
+            }
+            #else
+            materialFallback(content: content, tint: tint, shape: shape, configuration: config)
+            #endif
+        }
+    }
+
+    private func materialFallback(content: Content, tint: Color, shape: RoundedRectangle,
+                                  configuration: ThemeConfiguration) -> some View {
+        let material: Material = configuration.glassStyle == .regular ? .regular : .ultraThin
+        return content.background {
+            ZStack {
+                shape.fill(material)
+                shape.fill(tint.opacity(configuration.materialOpacity))
             }
         }
     }
 }
 
 extension View {
-    func sideStoreMaterialSurface() -> some View { modifier(SideStoreMaterialSurface()) }
+    // A real control may opt into native glass; read-only content stays at the
+    // material layer. systemSolid preserves an existing solid control in System.
+    func sideStoreMaterialSurface(cornerRadius: CGFloat = 16, nativeControl: Bool = false,
+                                  systemSolid: Bool = false) -> some View {
+        modifier(SideStoreMaterialSurface(cornerRadius: cornerRadius, nativeControl: nativeControl,
+                                          systemSolid: systemSolid))
+    }
 
     func sideStoreThemedContent() -> some View { modifier(SideStoreThemeContent()) }
 

@@ -62,6 +62,7 @@ class AppBannerView: NibView
     
     private let sourceIconRequest = ReusableArtworkRequest()
     private var representedSourceIconURL: URL?
+    private var materialSignature: SideStoreChrome.MaterialSignature?
 
     // A value snapshot, not a retained Core Data object or an index path. The
     // collection view may reuse this banner for another app before the next tap.
@@ -108,7 +109,7 @@ class AppBannerView: NibView
         
         NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
-        self.applyCatalogTheme()
+        self.update()
         self.betaBadgeView.isHidden = true
         
         self.sourceIconImageView.style = .circular
@@ -128,11 +129,42 @@ class AppBannerView: NibView
         self.applyCatalogTheme()
     }
 
-    // Repaint existing outlets without asking the data source for the app or its artwork.
-    @objc private func catalogThemeChanged(_ notification: Notification) { applyCatalogTheme() }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if self.window != nil { applyCatalogTheme() }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle ||
+           previousTraitCollection?.accessibilityContrast != traitCollection.accessibilityContrast {
+            applyCatalogTheme()
+        }
+    }
+
+    // A palette/material edit repaints visible outlets only. Offscreen reused
+    // banners catch up when attached; no app lookup, image request, or layout reset.
+    @objc private func catalogThemeChanged(_ notification: Notification) {
+        if self.window != nil { applyCatalogTheme() }
+    }
+
     private func applyCatalogTheme() {
-        guard titleLabel != nil, backgroundEffectView != nil, button != nil else { return }
-        update()
+        guard titleLabel != nil, subtitleLabel != nil, buttonLabel != nil,
+              backgroundEffectView != nil, vibrancyView != nil else { return }
+        self.titleLabel.textColor = .themeText
+        self.subtitleLabel.textColor = .themeSecondaryText
+        self.buttonLabel.textColor = .themeSecondaryText
+        // Keep the material behind the text, never on the glyphs themselves.
+        if self.vibrancyView.effect != nil { self.vibrancyView.effect = nil }
+        #if os(iOS)
+        let systemBlur: UIBlurEffect.Style = .systemChromeMaterial
+        #else
+        let systemBlur: UIBlurEffect.Style = .regular
+        #endif
+        // Banners can repeat hundreds of times in a catalog. Use supported blur
+        // variants / a solid palette instead of stacking a native glass per row.
+        SideStoreChrome.applyMaterial(to: self.backgroundEffectView, signature: &self.materialSignature,
+                                     systemBlur: systemBlur, systemBackplate: .themeBackground)
     }
 }
 
@@ -511,16 +543,7 @@ private extension AppBannerView
         self.clipsToBounds = true
         self.layer.cornerRadius = 22
         
-        self.titleLabel.textColor = .themeText
-        self.subtitleLabel.textColor = .themeSecondaryText
-        self.buttonLabel.textColor = .themeSecondaryText
-
-        // Vibrancy substitutes its own system color for the developer label.
-        // Keep the material behind the text, never on the glyphs themselves.
-        self.vibrancyView.effect = nil
-        let opacity = UIAccessibility.isReduceTransparencyEnabled ? 1.0 : ThemeManager.shared.configuration.materialOpacity
-        self.backgroundEffectView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(CGFloat(opacity))
-        self.backgroundEffectView.backgroundColor = .themeBackground
+        self.applyCatalogTheme()
         
         switch self.style
         {

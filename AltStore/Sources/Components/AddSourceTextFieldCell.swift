@@ -14,6 +14,7 @@ class AddSourceTextFieldCell: UICollectionViewCell
     
     private let backgroundEffectView: UIVisualEffectView
     private let imageView: UIImageView
+    private var materialSignature: SideStoreChrome.MaterialSignature?
     
     override init(frame: CGRect)
     {
@@ -50,6 +51,12 @@ class AddSourceTextFieldCell: UICollectionViewCell
         self.imageView.tintColor = .themeSecondary
         
         super.init(frame: frame)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(materialChanged(_:)),
+                                               name: ThemeManager.themeDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(materialChanged(_:)),
+                                               name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        self.applyMaterial()
         
         self.contentView.preservesSuperviewLayoutMargins = true
         
@@ -78,6 +85,35 @@ class AddSourceTextFieldCell: UICollectionViewCell
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+    
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if self.window != nil { self.applyMaterial() }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle ||
+           previousTraitCollection?.accessibilityContrast != traitCollection.accessibilityContrast {
+            self.applyMaterial()
+        }
+    }
+
+    @objc private func materialChanged(_ notification: Notification) {
+        if self.window != nil { self.applyMaterial() }
+    }
+
+    private func applyMaterial() {
+        #if os(iOS)
+        let blur: UIBlurEffect.Style = .systemChromeMaterial
+        #else
+        let blur: UIBlurEffect.Style = .regular
+        #endif
+        // Native glass behind a real custom input, never a private override of
+        // the system keyboard, navigation bar, or text input behavior.
+        SideStoreChrome.applyMaterial(to: self.backgroundEffectView, signature: &self.materialSignature,
+                                     systemBlur: blur, systemBackplate: .themeCard, nativeControl: true)
     }
     
     override func layoutSubviews()
