@@ -1,0 +1,94 @@
+name: Browse crash hotfix simulator UI test
+on:
+  push:
+    branches: [audit/browse-hotfix-simulator]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Inspect actual Xcode and simulator runtimes
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/sim-runtimes.json"
+          xcrun simctl list devicetypes -j > "$RUNNER_TEMP/sim-types.json"
+          xcrun simctl list devices available
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          runtimes = json.loads((root / "sim-runtimes.json").read_text())["runtimes"]
+          runtimes = [x for x in runtimes if x["isAvailable"] and ".iOS-" in x["identifier"]]
+          print("Available iOS runtimes:", [(x["name"], x["identifier"]) for x in runtimes])
+          if not runtimes: raise SystemExit("No available iOS simulator runtime")
+          runtime = max(runtimes, key=lambda x: tuple(map(int, x["version"].split("."))))
+          types = json.loads((root / "sim-types.json").read_text())["devicetypes"]
+          iphones = [x for x in types if x["name"].startswith("iPhone")]
+          if not iphones: raise SystemExit("No iPhone simulator device type")
+          # Prefer the same model family as the user's phone.
+          preferred = [x for x in iphones if x["name"] == "iPhone 16"]
+          device = (preferred or iphones)[-1]
+          print("Selected disposable simulator:", device["name"], runtime["name"])
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              print("SMOKE_RUNTIME=" + runtime["identifier"], file=f)
+              print("SMOKE_TYPE=" + device["identifier"], file=f)
+          PY
+      - name: Add ephemeral UI test target without changing production source
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-results
+          if ! ruby -e 'require "xcodeproj"'; then
+            gem install --user-install xcodeproj --no-document
+          fi
+          ruby -e 'require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
+          ruby scripts/tests/simulator/add-test-target.rb
+          xcodebuild -list -project AltStore.xcodeproj
+      - name: Create fresh simulator and run real Browse UI test
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl create "SideStore-Browse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$SMOKE_TYPE" "$SMOKE_RUNTIME")"
+          echo "$udid" > "$RUNNER_TEMP/created-smoke-uuid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test -project AltStore.xcodeproj -scheme DisposableBrowseSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$udid" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
+            -resultBundlePath smoke-results/Browse.xcresult -parallel-testing-enabled NO \
+            -only-testing:DisposableBrowseSmoke/DisposableBrowseSmoke/testBrowseTabSurvivesEntryAndReturn \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ORG_IDENTIFIER=com.SideStore \
+            2>&1 | tee smoke-results/test.log
+          xcrun xcresulttool get test-results summary --path smoke-results/Browse.xcresult > smoke-results/summary.json
+          python3 - <<'PY'
+          import json
+          summary = json.load(open('smoke-results/summary.json'))
+          print(summary)
+          assert summary['passedTests'] == 1 and summary['failedTests'] == 0 and summary['skippedTests'] == 0, "No proven successful Browse UI test"
+          PY
+      - name: Collect simulator application logs and close only created simulator
+        if: always()
+        run: |
+          mkdir -p smoke-results
+          if [ -f "$RUNNER_TEMP/created-smoke-uuid" ]; then
+            udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
+            xcrun simctl io "$udid" screenshot smoke-results/final-screen.png || true
+            xcrun simctl spawn "$udid" log show --last 5m --predicate 'process == "SideStore"' --style compact > smoke-results/sidestore.log 2>&1 || true
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl delete "$udid" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disposable-browse-ui-results
+          path: smoke-results/
+          if-no-files-found: warn
