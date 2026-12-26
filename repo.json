@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 72606692f3cac6b1f2685bd6673fdcfab80fd57e. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 246604683c891e0c010efb9725d43097404ddb4e. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -15,6 +15,30 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.droiddeck.ios-f31cbf245891.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "7ec10eb9f33cb4d56d9177ace395791072ce9289",
+          "date": "2026-12-26T07:29:36Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-7ec10eb9f33cb4d56d9177ace395791072ce9289-940068402548.ipa",
+          "size": 5391736,
+          "buildVersion": "122",
+          "sha256": "940068402548b0c7fa9b4fb26baa2b10cae0368d836cac95a44ea208f635dd01"
+        },
+        {
+          "version": "v0.3.18",
+          "date": "2026-12-26T07:12:40Z",
+          "downloadURL": "https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.18/DroidDeck.ipa",
+          "size": 5391390,
+          "buildVersion": "121",
+          "sha256": "66cb422a4bd15bf1bf6fdb1ccd91798c89e81ce1f8009eda0cead3096904ffaa"
+        },
+        {
+          "version": "4dea3c1c4caa6d896f9633a276fbe9b1b804af0c",
+          "date": "2026-12-26T06:49:43Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-4dea3c1c4caa6d896f9633a276fbe9b1b804af0c-b3c1a793adc1.ipa",
+          "size": 5390915,
+          "buildVersion": "119",
+          "sha256": "b3c1a793adc1c2d88189ee6c5273e37716046f3ddc89b12baf659c3ea99c22b0"
+        },
         {
           "version": "07aefefcbdf613dfcb2419241f44b38403458688",
           "date": "2026-12-26T04:57:31Z",
@@ -2439,6 +2463,14 @@
       "category": "Tools",
       "versions": [
         {
+          "version": "3.3.3",
+          "date": "2026-12-26T07:32:44Z",
+          "downloadURL": "https://github.com/pxx917144686/APP/releases/download/3.3.3/APP_3.3.3.ipa",
+          "size": 70289665,
+          "buildVersion": "1",
+          "sha256": "b79bb72dc5c48304926d409e1faf2e671ce3d34731fe3daa34a6b92654199481"
+        },
+        {
           "version": "3.3.2",
           "date": "2026-12-25T17:39:02Z",
           "downloadURL": "https://github.com/pxx917144686/APP/releases/download/3.3.2/APP_3.3.2.ipa",
@@ -3035,6 +3067,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.kamui.escape-015ebb367cfb.png",
       "category": "Exploit",
       "versions": [
+        {
+          "version": "v3",
+          "date": "2026-12-26T06:53:33Z",
+          "downloadURL": "https://github.com/sasobhabha/Gester/releases/download/v3/Gester.ipa",
+          "size": 1340318,
+          "buildVersion": "1",
+          "sha256": "57e80e70690b768aee989bfbaba1db93929a540f8c793315574748536198547a"
+        },
         {
           "version": "2.4.1",
           "date": "2026-11-08T21:48:08Z",
@@ -26259,6 +26299,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.willfaust.madeora-29054bb5d167.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "v0.3.13",
+          "date": "2026-12-26T06:40:43Z",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.13/Madeira-0.3.13.ipa",
+          "size": 435385145,
+          "buildVersion": "313",
+          "sha256": "12ccaf8d9d4275715d2db4d4fe18062bf63b848885681779ef5012831a9ffb9f"
+        },
         {
           "version": "d7b30a32968c794f43ca5c8e3c249404b272703e",
           "date": "2026-12-26T00:33:19Z",
