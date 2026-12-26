@@ -24,15 +24,31 @@ extension UINavigationBarAppearance
 
 @MainActor
 enum SideStoreChrome {
-    static func navigationAppearance() -> UINavigationBarAppearance {
+    /// UIKit copies navigation appearances and may resolve dynamic attributed
+    /// title colors outside the window's traits. Resolve title ink explicitly
+    /// against the current bar's palette instead of storing a dynamic provider.
+    static func navigationTitleColor(for traits: UITraitCollection) -> UIColor {
+        let palette = ThemeManager.shared.configuration.effectivePalette(dark: traits.userInterfaceStyle == .dark)
+        return UIColor(hex: palette.navigationTitleHex) ?? UIColor.label.resolvedColor(with: traits)
+    }
+
+    static func navigationAppearance(for traits: UITraitCollection = .current,
+                                     scrollEdge: Bool = false) -> UINavigationBarAppearance {
         let appearance = UINavigationBarAppearance()
-        appearance.configureWithDefaultBackground()
-        appearance.backgroundColor = barSurface
-        if UIAccessibility.isReduceTransparencyEnabled { appearance.backgroundEffect = nil }
-        appearance.shadowColor = .themeSeparator
-        appearance.titleTextAttributes = [.foregroundColor: UIColor.themeText]
+        let reduced = UIAccessibility.isReduceTransparencyEnabled
+        if scrollEdge && reduced {
+            appearance.configureWithOpaqueBackground()
+        } else {
+            appearance.configureWithDefaultBackground()
+        }
+        appearance.backgroundColor = barSurface.resolvedColor(with: traits)
+        if reduced { appearance.backgroundEffect = nil }
+        appearance.shadowColor = UIColor.themeSeparator.resolvedColor(with: traits)
+        let titleColor = navigationTitleColor(for: traits)
+        // Merge existing attributes so the system retains its native font/size.
+        appearance.titleTextAttributes[.foregroundColor] = titleColor
         #if !os(tvOS)
-        appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.themeText]
+        appearance.largeTitleTextAttributes[.foregroundColor] = titleColor
         #endif
         return appearance
     }
@@ -43,14 +59,24 @@ enum SideStoreChrome {
     }
 
     static func apply(to bar: UINavigationBar) {
-        let appearance = navigationAppearance()
+        let traits = bar.traitCollection
+        let appearance = navigationAppearance(for: traits)
+        let titleColor = navigationTitleColor(for: traits)
         bar.tintColor = .themePrimary
+        var inlineAttributes = bar.titleTextAttributes ?? [:]
+        inlineAttributes[.foregroundColor] = titleColor
+        bar.titleTextAttributes = inlineAttributes
         bar.standardAppearance = appearance
         #if !os(tvOS)
-        bar.scrollEdgeAppearance = appearance
+        var largeAttributes = bar.largeTitleTextAttributes ?? [:]
+        largeAttributes[.foregroundColor] = titleColor
+        bar.largeTitleTextAttributes = largeAttributes
+        let edgeAppearance = navigationAppearance(for: traits, scrollEdge: true)
+        bar.scrollEdgeAppearance = edgeAppearance
         bar.compactAppearance = appearance
-        if #available(iOS 15.0, *) { bar.compactScrollEdgeAppearance = appearance }
+        if #available(iOS 15.0, *) { bar.compactScrollEdgeAppearance = edgeAppearance }
         #endif
+        bar.setNeedsLayout()
     }
 
     static func apply(to bar: UITabBar) {

@@ -21,6 +21,11 @@ assert "compactInlineLayoutAppearance" in chrome and "scrollEdgeAppearance" in c
 assert ".reloadData()" not in chrome and "loadViewIfNeeded()" not in chrome
 assert "tint(accent)" in chrome and "foregroundColor(ink)" in chrome
 
+assert "navigationTitleColor(for: traits)" in chrome and "bar.largeTitleTextAttributes = largeAttributes" in chrome
+assert "appearance.largeTitleTextAttributes[.foregroundColor] = titleColor" in chrome
+myapps = read("AltStore/My Apps/MyAppsViewController.swift")
+assert "self.refreshMyAppsHeading()" in myapps and 'self.navigationItem.title = NSLocalizedString("My Apps"' in myapps
+assert "SideStoreChrome.navigationTitleColor(for: bar.traitCollection)" in myapps
 settings = read("AltStore/Settings/SettingsViewController.swift")
 assert "tableView.backgroundColor = .themeBackground" in settings
 assert '"settings.userCustomizations"' in settings

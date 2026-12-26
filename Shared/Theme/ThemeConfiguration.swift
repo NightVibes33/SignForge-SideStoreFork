@@ -149,6 +149,15 @@ public struct ThemePalette: Codable, Equatable, Sendable {
         try box.encode(colors)
     }
 
+    /// Navigation is essential even when a custom palette has low contrast.
+    /// Preserve the chosen ink when legible; otherwise use the higher-contrast
+    /// black/white foreground. This does not mutate the user's stored palette.
+    public var navigationTitleHex: String {
+        let foreground = self[.text], background = self[.navigation]
+        if ThemeRGB.contrast(foreground, background) >= 4.5 { return foreground }
+        return ThemeRGB.contrast("#000000", background) >= ThemeRGB.contrast("#FFFFFF", background) ? "#000000" : "#FFFFFF"
+    }
+
     public var contrastWarnings: [String] {
         let surfaces: [ThemeColorRole] = [.background, .card, .navigation]
         let labels: [ThemeColorRole] = [.text, .secondaryText, .primary, .secondary]

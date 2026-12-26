@@ -161,6 +161,15 @@ for preset in ThemePreset.presets {
     require(preset.configuration.light.contrastWarnings.isEmpty && preset.configuration.dark.contrastWarnings.isEmpty,
             "Built-in palette below threshold: \(preset.name)")
 }
+var headerPalette = ThemePalette.standardDark
+headerPalette[.navigation] = "#1C1C1E"
+headerPalette[.text] = "#1C1C1E"
+require(headerPalette.navigationTitleHex == "#FFFFFF", "Unreadable dark nav title fallback")
+headerPalette[.navigation] = "#FFFFFF"
+headerPalette[.text] = "#FFFFFF"
+require(headerPalette.navigationTitleHex == "#000000", "Unreadable light nav title fallback")
+headerPalette[.text] = "#263951"
+require(headerPalette.navigationTitleHex == "#263951", "Readable custom nav title color lost")
 var inaccessible = ThemePalette.standardLight
 inaccessible[.text] = inaccessible[.background]
 require(!inaccessible.contrastWarnings.isEmpty, "Missing contrast warning")

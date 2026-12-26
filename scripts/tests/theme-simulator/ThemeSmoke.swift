@@ -194,6 +194,9 @@ final class DisposableThemeSmoke: XCTestCase {
 
         for tab in ["Browse","Sources","My Apps","News","Settings"] {
             visit(tab)
+            if tab == "My Apps" {
+                XCTAssertTrue(app.navigationBars["My Apps"].waitForExistence(timeout:10), "My Apps navigation title disappeared after theme edit")
+            }
             let shot = capture("Global light background – \(tab)")
             let count = colorPixels(shot,customColor)
             print("Global light background \(tab): \(count) sampled pixels")
