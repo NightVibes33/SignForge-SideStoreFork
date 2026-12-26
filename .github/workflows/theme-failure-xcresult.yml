@@ -1,0 +1,41 @@
+name: Read failed theme XCResult attachments
+on:
+  push:
+    branches: [audit/theme-simulator-artifact-triage]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  evidence:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17886625488'
+          run-id: '51878894490'
+          github-token: ${{ github.token }}
+          path: prior
+          merge-multiple: true
+      - name: Extract exact failed-test attachments and hierarchy
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          result="$(find prior -type d -name Theme.xcresult -print -quit)"
+          test -n "$result"
+          mkdir -p evidence
+          xcrun xcresulttool get test-results summary --path "$result" > evidence/summary.json
+          cat evidence/summary.json
+          xcrun xcresulttool export attachments --path "$result" --output-path evidence --only-failures
+          find evidence -maxdepth 2 -type f
+          swift scripts/tests/theme-simulator/ocr-failure.swift evidence
+          if [ -f evidence/manifest.json ]; then cat evidence/manifest.json; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: theme-failure-evidence
+          path: evidence/
+          if-no-files-found: warn
