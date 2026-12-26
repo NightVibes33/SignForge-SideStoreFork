@@ -19,6 +19,7 @@ jobs:
       - name: Inspect actual Xcode and simulator runtimes
         run: |
           set -euo pipefail
+          test "$(uname -m)" = arm64 # bundled simulator dependencies have arm64 slices only
           xcodebuild -version
           xcodebuild -showsdks
           xcrun simctl list runtimes -j > "$RUNNER_TEMP/sim-runtimes.json"
@@ -66,6 +67,7 @@ jobs:
             -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
             -resultBundlePath smoke-results/Browse.xcresult -parallel-testing-enabled NO \
             -only-testing:DisposableBrowseSmoke/DisposableBrowseSmoke/testBrowseTabSurvivesEntryAndReturn \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ORG_IDENTIFIER=com.SideStore \
             2>&1 | tee smoke-results/test.log
           xcrun xcresulttool get test-results summary --path smoke-results/Browse.xcresult > smoke-results/summary.json

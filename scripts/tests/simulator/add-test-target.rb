@@ -11,6 +11,10 @@ test.add_dependency(app)
 test.build_configurations.each do |c|
   c.build_settings.merge!({
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.SideStore.DisposableBrowseSmoke',
+    'PRODUCT_NAME' => 'DisposableBrowseSmoke',
+    'PRODUCT_MODULE_NAME' => 'DisposableBrowseSmoke',
+    'INFOPLIST_FILE' => '',
+    'CODE_SIGN_ENTITLEMENTS' => '',
     'GENERATE_INFOPLIST_FILE' => 'YES',
     'SWIFT_VERSION' => '5.0',
     'TARGETED_DEVICE_FAMILY' => '1',
