@@ -14,9 +14,9 @@ public extension ThemeConfiguration {
     static func widgetSnapshot() -> ThemeConfiguration {
         guard let data = WidgetDataManager.sharedDefaults?.data(forKey: widgetDefaultsKey),
               let model = try? decode(data) else { return .standard }
-        return model
+        return model.widgetAppearanceConfiguration
     }
-    static var hasWidgetOverride: Bool { widgetSnapshot() != .standard }
+    static var hasWidgetOverride: Bool { !widgetSnapshot().isClassicAppearance }
 }
 
 public extension UIColor {
@@ -76,11 +76,11 @@ public extension UIColor {
         let fallback = namedColor(name)
         #if WIDGET_EXTENSION
         let config = ThemeConfiguration.widgetSnapshot()
-        return config == .standard ? (fallback ?? themeColor(role)) : themeColor(role)
+        return config.isClassicAppearance ? (fallback ?? themeColor(role)) : themeColor(role)
         #else
         return UIColor { traits in
             if #available(iOS 17.0, tvOS 17.0, *) { _ = traits[SideStorePaletteRevisionTrait.self] }
-            if SideStorePaletteSnapshot.shared.value == .standard, let fallback {
+            if SideStorePaletteSnapshot.shared.value.isClassicAppearance, let fallback {
                 return fallback.resolvedColor(with: traits)
             }
             return SideStorePaletteSnapshot.resolve(role, traits: traits)

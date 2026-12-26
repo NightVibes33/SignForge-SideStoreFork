@@ -6,6 +6,20 @@ public enum ThemeAppearance: String, Codable, CaseIterable, Identifiable, Sendab
     public var title: String { self == .amoled ? "AMOLED Black" : rawValue.capitalized }
 }
 
+/// An app-owned material preference; System leaves native appearance alone.
+public enum ThemeGlassStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system, regular, clear, opaque
+    public var id: Self { self }
+    public var title: String {
+        switch self {
+        case .system: return "System"
+        case .regular: return "Regular"
+        case .clear: return "Clear"
+        case .opaque: return "Opaque"
+        }
+    }
+}
+
 public enum ThemeColorRole: String, Codable, CaseIterable, Identifiable, Sendable {
     case primary, secondary, background, card, text, secondaryText, separator, navigation, healthyExpiry
     public var id: Self { self }
@@ -177,14 +191,17 @@ public struct ThemeConfiguration: Codable, Equatable, Sendable {
     public var light: ThemePalette
     public var dark: ThemePalette
     public var appearance: ThemeAppearance
+    public var glassStyle: ThemeGlassStyle
+    public var showsNewsColorBorders: Bool
     private var storedOpacity: Double
-    /// Invalid editor assignments are ignored; malformed imported files throw before mutation.
+    /// App-owned tint strength, not a change to Apple's glass shader.
+    /// Invalid editor assignments are ignored; malformed imports throw before mutation.
     public var materialOpacity: Double {
         get { storedOpacity }
         set { if newValue.isFinite && (0...1).contains(newValue) { storedOpacity = newValue } }
     }
     private enum CodingKeys: String, CodingKey {
-        case light, dark, appearance
+        case light, dark, appearance, glassStyle, showsNewsColorBorders
         case storedOpacity = "materialOpacity"
     }
 
@@ -192,8 +209,10 @@ public struct ThemeConfiguration: Codable, Equatable, Sendable {
                                                      appearance: .system, materialOpacity: 0.82)
     public static let widgetDefaultsKey = "SideStore.Appearance.Widget.v1"
 
-    public init(light: ThemePalette, dark: ThemePalette, appearance: ThemeAppearance, materialOpacity: Double) {
+    public init(light: ThemePalette, dark: ThemePalette, appearance: ThemeAppearance, materialOpacity: Double,
+                glassStyle: ThemeGlassStyle = .system, showsNewsColorBorders: Bool = true) {
         self.light = light; self.dark = dark; self.appearance = appearance
+        self.glassStyle = glassStyle; self.showsNewsColorBorders = showsNewsColorBorders
         self.storedOpacity = materialOpacity.isFinite && (0...1).contains(materialOpacity) ? materialOpacity : 0.82
     }
 
@@ -204,7 +223,35 @@ public struct ThemeConfiguration: Codable, Equatable, Sendable {
         light = try fields.decode(ThemePalette.self, forKey: .light)
         dark = try fields.decode(ThemePalette.self, forKey: .dark)
         appearance = try fields.decode(ThemeAppearance.self, forKey: .appearance)
+        // V1 documents predating these independent preferences omitted them.
+        // Missing means default; explicitly malformed or null data must fail.
+        glassStyle = fields.contains(.glassStyle) ? try fields.decode(ThemeGlassStyle.self, forKey: .glassStyle) : .system
+        showsNewsColorBorders = fields.contains(.showsNewsColorBorders) ? try fields.decode(Bool.self, forKey: .showsNewsColorBorders) : true
         storedOpacity = amount
+    }
+
+    /// Color classification only: toggling News decoration or choosing a new
+    /// material must not discard the original colors of otherwise classic views.
+    /// Material rendering independently consults glassStyle.
+    public var isClassicAppearance: Bool {
+        light == Self.standard.light && dark == Self.standard.dark &&
+            appearance == Self.standard.appearance && materialOpacity == Self.standard.materialOpacity
+    }
+
+    /// Widget host materials are OS-controlled and News options are app-only.
+    public var widgetAppearanceConfiguration: ThemeConfiguration {
+        var snapshot = self
+        snapshot.glassStyle = .system
+        snapshot.showsNewsColorBorders = true
+        return snapshot
+    }
+
+    /// Selecting a color preset changes colors, not independent appearance controls.
+    public func applyingPreset(_ preset: ThemePreset) -> ThemeConfiguration {
+        var result = self
+        result.light = preset.configuration.light
+        result.dark = preset.configuration.dark
+        return result
     }
 
     public func effectivePalette(dark systemIsDark: Bool) -> ThemePalette {
