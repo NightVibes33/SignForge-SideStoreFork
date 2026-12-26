@@ -94,7 +94,7 @@ struct FavoritesView: View {
                 controls
                 if let error = manager.loadError {
                     information(title: "Favorites storage", message: error.localizedDescription, symbol: "exclamationmark.triangle")
-                    Button("Retry loading favorites") { manager.reload(); catalog.refresh(force: true) }
+                    SwiftUI.Button("Retry loading favorites") { manager.reload(); catalog.refresh(force: true) }
                         .buttonStyle(.bordered)
                 }
                 if let error = catalog.errorMessage {
@@ -150,7 +150,7 @@ struct FavoritesView: View {
                     #endif
                     .accessibilityIdentifier("favorites.search")
                 if !query.isEmpty {
-                    Button { query = "" } label: {
+                    SwiftUI.Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
                     }
                     .foregroundColor(colors.quiet)
@@ -194,13 +194,13 @@ struct FavoritesView: View {
 
             #if !os(tvOS)
             HStack {
-                Button {
+                SwiftUI.Button {
                     showImporter = true
                 } label: {
                     Label("Import", systemImage: "square.and.arrow.down")
                 }
                 .accessibilityIdentifier("favorites.import")
-                Button {
+                SwiftUI.Button {
                     do {
                         exportDocument = FavoritesJSONDocument(data: try manager.exportFavorites())
                         showExporter = true
@@ -227,7 +227,7 @@ struct FavoritesView: View {
                 }
                 Spacer()
                 if catalog.isRefreshing { ProgressView().accessibilityLabel("Checking favorites") }
-                Button {
+                SwiftUI.Button {
                     catalog.refresh(force: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -340,7 +340,7 @@ private struct FavoriteRow: View {
                     }
                 }
                 Spacer(minLength: 4)
-                Button(action: onRemove) {
+                SwiftUI.Button(action: onRemove) {
                     Image(systemName: "heart.fill")
                         .foregroundColor(colors.action)
                         .font(.title3)
@@ -353,7 +353,7 @@ private struct FavoriteRow: View {
             }
 
             if available {
-                Button(action: onOpen) {
+                SwiftUI.Button(action: onOpen) {
                     HStack {
                         Text(live?.installation.isInstalled == true ? "View Details" : "View & Install")
                             .font(.subheadline.weight(.semibold))
