@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 94eb712178a91a537d46f547b3bd68f1979b92db. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 88cddd4d6d78230d1cee1c691d081d9402148870. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -15,6 +15,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.droiddeck.ios-f31cbf245891.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "59ea9b4ab5e0a7c77fd4dde6e756d020215ee4fb",
+          "date": "2026-12-26T11:19:46Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-59ea9b4ab5e0a7c77fd4dde6e756d020215ee4fb-ab2b737bff90.ipa",
+          "size": 5392030,
+          "buildVersion": "130",
+          "sha256": "ab2b737bff901908b8cee57fb91c9888ad9f92f47dd1e6ab2f50eb2132b5bf1a"
+        },
         {
           "version": "v0.3.21",
           "date": "2026-12-26T10:27:13Z",
@@ -902,6 +910,14 @@
       "category": "Sideloading",
       "versions": [
         {
+          "version": "v1.4.1-build323",
+          "date": "2026-12-26T11:24:07Z",
+          "downloadURL": "https://github.com/pcgger/alink-apps-plus/releases/download/v1.4.1-build323/ALink-Apps-Plus-1.4.1-build323.ipa",
+          "size": 577802268,
+          "buildVersion": "323",
+          "sha256": "eb13475680eca1c40885475955506a8a36c77b620accb6f7b92ddfdbb7029f3e"
+        },
+        {
           "version": "v1.4.0-build322",
           "date": "2026-12-26T09:22:04Z",
           "downloadURL": "https://github.com/pcgger/alink-apps-plus/releases/download/v1.4.0-build322/ALink-Apps-Plus-1.4.0-build322.ipa",
@@ -1081,6 +1097,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.iamgasgass.iloaderx-07675004c46a.png",
       "category": "Sideloading",
       "versions": [
+        {
+          "version": "33baa3214a8ac2691746bbe29e1b5ce4b5c03dbf",
+          "date": "2026-12-26T10:36:25Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-c3280a565e64904b82daa079694428b3-33baa3214a8ac2691746bbe29e1b5ce4b5c03dbf-d02a42141497.tipa",
+          "size": 27017381,
+          "buildVersion": "97",
+          "sha256": "d02a4214149786bcbd9b7b9b98505ef5313a5c6e533d0c9ed65a2d48a3cc9890"
+        },
         {
           "version": "08d7140de229693f0cb648a3dd925beb981815bb",
           "date": "2026-12-26T10:07:24Z",
@@ -3202,6 +3226,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.gamestream.app-608e7f3ddb54.png",
       "category": "Games",
       "versions": [
+        {
+          "version": "ios-beta-20261226-1113-cf86f4f",
+          "date": "2026-12-26T11:24:44Z",
+          "downloadURL": "https://github.com/ITZproVenom/Arcveil/releases/download/ios-beta-20261226-1113-cf86f4f/Arcveil-unsigned.ipa",
+          "size": 35873655,
+          "buildVersion": "1056",
+          "sha256": "af2fe2f82bd813b6a6f2847faafcffd78a3c4420606494c3a15553eb4c05b55f"
+        },
         {
           "version": "latest-ios",
           "date": "2026-12-18T17:33:10Z",
@@ -9552,6 +9584,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.example.kazumi-f6deff302401.png",
       "category": "Movies",
       "versions": [
+        {
+          "version": "v3.2.2",
+          "date": "2026-12-26T10:47:22Z",
+          "downloadURL": "https://github.com/LinkPass888/Kazumi-Swift/releases/download/v3.2.2/Kazumi_ios_v3.2.2_no_sign.ipa",
+          "size": 21073700,
+          "buildVersion": "30202",
+          "sha256": "81c7085f77f0e4f6c669480f9860d8d4746d8bc3fcf5642fb1c03e98d5bd9fc9"
+        },
         {
           "version": "v3.2.1",
           "date": "2026-12-21T16:04:47Z",
@@ -18629,6 +18669,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.example.piliplus-6cccd84c5459.png",
       "category": "Social",
       "versions": [
+        {
+          "version": "2.2.2-pre",
+          "date": "2026-12-26T10:47:21Z",
+          "downloadURL": "https://github.com/bggRGjQaUbCoE/PiliPlus/releases/download/2.2.2-pre/PiliPlus_ios_2.2.2%2B5717.ipa",
+          "size": 25152372,
+          "buildVersion": "5717",
+          "sha256": "58188fbde881db4372ebf63c15df1fba289e6b5310967c07322ba581dd01afd5"
+        },
         {
           "version": "26b27fcbf8aaf44b3b53a837dc6486f7f8b70583",
           "date": "2026-12-25T09:10:22Z",
@@ -30388,6 +30436,14 @@
       "category": "Tools",
       "tintColor": "#4A90E2",
       "versions": [
+        {
+          "version": "1.2.1",
+          "date": "2026-12-26T10:53:20Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/jessi-1.2.1-53d166c8c853.ipa",
+          "size": 19092560,
+          "buildVersion": "1",
+          "sha256": "53d166c8c8534697878f6bc6aeee2583cab08d4bec138fbcbcb77bf9e28f6f2a"
+        },
         {
           "version": "1.2",
           "date": "2026-12-24T19:53:41Z",
