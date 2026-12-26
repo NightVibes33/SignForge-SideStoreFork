@@ -27,6 +27,11 @@ for invalid in ["", "#", "fff", "#f00f00ff", "ABCZEF", "a1234?", "AB CD0", "ÔΩÅÔ
     check(ThemeRGB.normalized(invalid) == nil, "Accepted invalid HEX: \(invalid)")
 }
 var cfg = ThemeConfiguration.standard
+let initialOpacity = cfg.materialOpacity
+for invalid in [Double.nan, .infinity, -Double.infinity, -0.001, 1.001] {
+    cfg.materialOpacity = invalid
+    check(cfg.materialOpacity == initialOpacity, "Rejected invalid direct opacity write without publication recursion.")
+}
 cfg.light[.card] = "#AACCEE"; cfg.dark[.card] = "#263951"
 check(cfg.effectivePalette(dark:false)[.card] == "#AACCEE", "Independent light palette.")
 check(cfg.effectivePalette(dark:true)[.card] == "#263951", "Independent dark palette.")

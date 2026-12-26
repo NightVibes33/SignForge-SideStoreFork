@@ -132,7 +132,16 @@ public struct ThemeConfiguration: Codable, Equatable, Sendable {
     public var light: ThemePalette
     public var dark: ThemePalette
     public var appearance: ThemeAppearance
-    public var materialOpacity: Double
+    private var storedOpacity: Double
+    /// Invalid editor assignments are ignored; malformed imported files throw before mutation.
+    public var materialOpacity: Double {
+        get { storedOpacity }
+        set { if newValue.isFinite && (0...1).contains(newValue) { storedOpacity = newValue } }
+    }
+    private enum CodingKeys: String, CodingKey {
+        case light, dark, appearance
+        case storedOpacity = "materialOpacity"
+    }
 
     public static let standard = ThemeConfiguration(light: .standardLight, dark: .standardDark,
                                                      appearance: .system, materialOpacity: 0.82)
@@ -140,7 +149,17 @@ public struct ThemeConfiguration: Codable, Equatable, Sendable {
 
     public init(light: ThemePalette, dark: ThemePalette, appearance: ThemeAppearance, materialOpacity: Double) {
         self.light = light; self.dark = dark; self.appearance = appearance
-        self.materialOpacity = materialOpacity
+        self.storedOpacity = materialOpacity.isFinite && (0...1).contains(materialOpacity) ? materialOpacity : 0.82
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let amount = try fields.decode(Double.self, forKey: .storedOpacity)
+        guard amount.isFinite, (0...1).contains(amount) else { throw ThemeError.invalidTheme }
+        light = try fields.decode(ThemePalette.self, forKey: .light)
+        dark = try fields.decode(ThemePalette.self, forKey: .dark)
+        appearance = try fields.decode(ThemeAppearance.self, forKey: .appearance)
+        storedOpacity = amount
     }
 
     public func effectivePalette(dark systemIsDark: Bool) -> ThemePalette {

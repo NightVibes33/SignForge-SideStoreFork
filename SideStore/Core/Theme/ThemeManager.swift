@@ -52,9 +52,6 @@ public final class ThemeManager: ObservableObject {
     @Published public var configuration: ThemeConfiguration {
         didSet {
             guard configuration != oldValue else { return }
-            if !configuration.materialOpacity.isFinite || !(0...1).contains(configuration.materialOpacity) {
-                configuration.materialOpacity = oldValue.materialOpacity
-            }
             SideStorePaletteSnapshot.shared.replace(configuration)
             if let data = try? preferences.saveActive(configuration) {
                 publishWidgetSnapshot(data)
