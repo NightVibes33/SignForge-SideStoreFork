@@ -109,7 +109,6 @@ class MyAppsViewController: UICollectionViewController
     private var isUpdateSectionCollapsed = true
     private var expandedAppUpdates = Set<String>()
     private var isRefreshingAllApps = false
-    private var refreshGroup: RefreshGroup?
     private var sideloadingProgress: Progress?
     private var dropDestinationIndexPath: IndexPath?
     private var backupActions = BackupActionGate()
@@ -180,7 +179,7 @@ class MyAppsViewController: UICollectionViewController
         
         #if !os(tvOS)
         let refreshControl = UIRefreshControl()
-        refreshControl.addTarget(self, action: #selector(MyAppsViewController.checkForUpdates(_:)), for: .primaryActionTriggered)
+        refreshControl.addTarget(self, action: #selector(MyAppsViewController.checkForUpdates(_:)), for: .valueChanged)
         self.collectionView.refreshControl = refreshControl
         #endif
         
@@ -988,9 +987,12 @@ private extension MyAppsViewController
     
     func refresh(_ installedApps: [InstalledApp], completionHandler: @escaping ([String : Result<InstalledApp, Error>]) -> Void)
     {
-        let group = AppManager.shared.refresh(installedApps, presentingViewController: self, group: self.isRefreshingAllApps ? self.refreshGroup : nil)
+        // Each invocation owns its completion. A concurrent individual refresh must not
+        // replace Refresh All's callback, even if all its apps are already busy.
+        let group = RefreshGroup(dbContext: DatabaseManager.shared.persistentContainer.newBackgroundContext())
         group.completionHandler = { (results) in
             DispatchQueue.main.async {
+                defer { completionHandler(results) }
                 let failures = results.compactMapValues { (result) -> Error? in
                     switch result
                     {
@@ -1027,12 +1029,10 @@ private extension MyAppsViewController
                     toastView.show(in: self)
                 }
             }
-            
-            self.refreshGroup = nil
-            completionHandler(results)
         }
-        
-        self.refreshGroup = group
+
+        // A reservation conflict can finish immediately on the worker.
+        _ = AppManager.shared.refresh(installedApps, presentingViewController: self, group: group)
         
         if self.isRefreshingAllApps
         {
@@ -1125,6 +1125,7 @@ private extension MyAppsViewController
     @IBAction func refreshAllApps(_ sender: UIBarButtonItem)
     {
         Task { @MainActor in
+            guard !self.isRefreshingAllApps else { return }
             let installedApps = InstalledApp.fetchAppsForRefreshingAll(in: DatabaseManager.shared.viewContext)
             guard !installedApps.isEmpty else {
                 let error: Error

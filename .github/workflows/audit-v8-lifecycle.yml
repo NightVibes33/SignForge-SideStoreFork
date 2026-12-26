@@ -1,0 +1,15 @@
+name: V8 lifecycle regression
+on:
+  push:
+    branches: [audit/v8-lifecycle-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc --version
+      - run: python3 scripts/tests/lifecycle_v8/test_lifecycle.py

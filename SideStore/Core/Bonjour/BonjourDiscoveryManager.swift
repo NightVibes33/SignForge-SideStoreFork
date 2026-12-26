@@ -78,6 +78,19 @@ struct ResolvedServiceInfo: Identifiable, Equatable {
     }
 }
 
+// Tokens are owned and compared on the UI thread. A result may outlive its
+// transport (including two successive searches for the very same service).
+struct DiscoveryEpoch {
+    private(set) var current: UUID?
+    mutating func begin() -> UUID {
+        let id = UUID()
+        current = id
+        return id
+    }
+    mutating func stop() { current = nil }
+    func contains(_ id: UUID) -> Bool { current == id }
+}
+
 final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDelegate, NetServiceBrowserDelegate {
     static let shared = BonjourDiscoveryManager()
     
@@ -99,7 +112,21 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     private var resolvingNetService: NetService?
     private var activeTxtRecords: [(key: String, value: String)] = []
     private var currentResolvingService: DiscoveredService?
-    private var timeoutTask: Task<Void, Never>?
+    private(set) var domainRun = DiscoveryEpoch()
+    private(set) var typeRun = DiscoveryEpoch()
+    private(set) var instanceRun = DiscoveryEpoch()
+    private var resolutionRun = DiscoveryEpoch()
+    private var resolutionFailures: Set<ResolutionSource> = []
+    private enum ResolutionSource: Hashable { case connection, netService }
+    private var typeTimeout: Task<Void, Never>?
+    private var instanceTimeout: Task<Void, Never>?
+    private var resolutionTimeout: Task<Void, Never>?
+    private enum SearchLane: Hashable { case domains, types, instances }
+    private var searching: Set<SearchLane> = []
+    private func setSearching(_ active: Bool, for lane: SearchLane) {
+        if active { searching.insert(lane) } else { searching.remove(lane) }
+        isSearching = !searching.isEmpty
+    }
     
     private var discoveredDomains = Set<String>()
     private var discoveredTypes = Set<String>()
@@ -117,12 +144,13 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             discoveredDomains.removeAll()
             domains.removeAll()
         }
-        isSearching = true
+        _ = domainRun.begin()
+        setSearching(true, for: .domains)
         
         let browser = NetServiceBrowser()
         browser.delegate = self
-        browser.searchForRegistrationDomains()
         domainBrowser = browser
+        browser.searchForRegistrationDomains()
         
         if !domains.contains("local") {
             domains.append("local")
@@ -131,9 +159,11 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     }
     
     func stopDomainSearch() {
+        domainRun.stop()
+        domainBrowser?.delegate = nil
         domainBrowser?.stop()
         domainBrowser = nil
-        isSearching = false
+        setSearching(false, for: .domains)
     }
     
     // Service Type Discovery
@@ -145,26 +175,27 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             discoveredTypes.removeAll()
             serviceTypes.removeAll()
         }
-        isSearching = true
+        let run = typeRun.begin()
+        setSearching(true, for: .types)
         
         let browser = NetServiceBrowser()
         browser.delegate = self
-        browser.searchForServices(ofType: "_services._dns-sd._udp.", inDomain: domainWithDot)
         typeBrowser = browser
+        browser.searchForServices(ofType: "_services._dns-sd._udp.", inDomain: domainWithDot)
         
         let typesToProbe = probeTypes ?? commonServiceTypesToBrowse
         if !typesToProbe.isEmpty {
-            startFallbackSearches(types: typesToProbe, in: domainWithDot)
+            startFallbackSearches(types: typesToProbe, in: domainWithDot, run: run)
         }
         
-        timeoutTask = Task { @MainActor [weak self] in
+        typeTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            guard let self = self, !Task.isCancelled else { return }
-            self.isSearching = false
+            guard let self = self, !Task.isCancelled, self.typeRun.contains(run) else { return }
+            self.setSearching(false, for: .types)
         }
     }
     
-    private func startFallbackSearches(types: [String], in domain: String) {
+    private func startFallbackSearches(types: [String], in domain: String, run: UUID) {
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let self = self else { return }
             
@@ -180,6 +211,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
                     guard let self = self else { return }
                     if !results.isEmpty {
                         Task { @MainActor in
+                            guard self.typeRun.contains(run) else { return }
                             if self.discoveredTypes.insert(t).inserted {
                                 let info = ServiceTypeInfo(
                                     rawType: t,
@@ -194,25 +226,27 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
                     }
                 }
                 
-                browser.start(queue: .global(qos: .userInitiated))
-                
-                Task { @MainActor in
+                await MainActor.run {
+                    guard self.typeRun.contains(run) else { return }
                     self.fallbackTypeBrowsers.append(browser)
+                    browser.start(queue: .global(qos: .userInitiated))
                 }
             }
         }
     }
     
     func stopTypeSearch() {
+        typeRun.stop()
+        typeBrowser?.delegate = nil
         typeBrowser?.stop()
         typeBrowser = nil
-        timeoutTask?.cancel()
-        timeoutTask = nil
+        typeTimeout?.cancel()
+        typeTimeout = nil
         for b in fallbackTypeBrowsers {
             b.cancel()
         }
         fallbackTypeBrowsers.removeAll()
-        isSearching = false
+        setSearching(false, for: .types)
     }
     
     // Service Instance Discovery
@@ -228,7 +262,8 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             discoveredInstances.removeAll()
             instances.removeAll()
         }
-        isSearching = true
+        let run = instanceRun.begin()
+        setSearching(true, for: .instances)
         
         for type in types {
             let typeWithoutDot = type.hasSuffix(".") ? String(type.dropLast()) : type
@@ -238,13 +273,14 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             
             let browser = NWBrowser(for: descriptor, using: parameters)
             browser.browseResultsChangedHandler = { [weak self] results, _ in
-                self?.handleInstanceResults(results, forType: type, domain: domain)
+                self?.handleInstanceResults(results, forType: type, domain: domain, run: run)
             }
             
             browser.stateUpdateHandler = { [weak self] state in
                 if case .failed = state {
                     Task { @MainActor in
-                        self?.isSearching = false
+                        guard let self, self.instanceRun.contains(run) else { return }
+                        self.setSearching(false, for: .instances)
                     }
                 }
             }
@@ -253,16 +289,16 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             browser.start(queue: .global(qos: .userInitiated))
         }
         
-        timeoutTask = Task { @MainActor [weak self] in
+        instanceTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard let self = self, !Task.isCancelled else { return }
-            self.isSearching = false
+            guard let self = self, !Task.isCancelled, self.instanceRun.contains(run) else { return }
+            self.setSearching(false, for: .instances)
         }
     }
     
-    private func handleInstanceResults(_ results: Set<NWBrowser.Result>, forType type: String, domain: String) {
+    private func handleInstanceResults(_ results: Set<NWBrowser.Result>, forType type: String, domain: String, run: UUID) {
         Task { @MainActor [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.instanceRun.contains(run) else { return }
             
             var currentTypeInstances: [DiscoveredService] = []
             for result in results {
@@ -301,27 +337,21 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     
     func stopInstanceSearch() {
         debugLog("[BonjourDiscovery] Stopping instance discovery.")
-        timeoutTask?.cancel()
-        timeoutTask = nil
+        instanceRun.stop()
+        instanceTimeout?.cancel()
+        instanceTimeout = nil
         for b in instanceBrowsers {
             b.cancel()
         }
         instanceBrowsers.removeAll()
-        isSearching = false
+        setSearching(false, for: .instances)
     }
     
     // Service Resolution
     func resolveService(_ service: DiscoveredService, clearExisting: Bool = false) {
         debugLog("[BonjourDiscovery] Resolving service '\(service.name)'...")
-        stopResolving()
-        
-        if clearExisting || resolvedService?.name != service.name {
-            resolvedService = nil
-            resolveError = nil
-        }
-        isResolving = true
-        currentResolvingService = service
-        
+        let run = beginResolution(for: service, clearExisting: clearExisting)
+
         var txtRecords: [(key: String, value: String)] = []
         if case .bonjour(let txtRecord) = service.result.metadata {
             let dict = txtRecord.dictionary
@@ -362,6 +392,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
                 }
                 
                 self.finishResolution(
+                    run: run,
                     service: service,
                     hostname: resolvedHost,
                     port: portVal,
@@ -388,14 +419,10 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
                             resolvedHost = String(resolvedHost[..<percentIndex])
                         }
                         portVal = port.rawValue
-                    case .service(let sName, _, let sDomain, _):
-                        let cleanDomain = sDomain.isEmpty ? "local" : (sDomain.hasSuffix(".") ? String(sDomain.dropLast()) : sDomain)
-                        resolvedHost = "\(sName).\(cleanDomain)"
-                        if let localEndpoint = path.localEndpoint, case .hostPort(_, let p) = localEndpoint {
-                            portVal = p.rawValue
-                        }
                     default:
-                        resolvedHost = service.name
+                        // A service endpoint hasn't published a remote port yet. The
+                        // client's local port is not the advertised service port.
+                        return
                     }
                     
                     let directIPs: [String]
@@ -406,6 +433,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
                     }
                     
                     self.finishResolution(
+                        run: run,
                         service: service,
                         hostname: resolvedHost,
                         port: portVal,
@@ -431,6 +459,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
                     }
                     
                     self.finishResolution(
+                        run: run,
                         service: service,
                         hostname: resolvedHost,
                         port: portVal,
@@ -441,9 +470,8 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             case .failed(let error):
                 debugLog("[BonjourDiscovery] NWConnection resolution failed: \(error)")
                 Task { @MainActor [weak self] in
-                    guard let self = self, self.isResolving, self.resolvedService == nil else { return }
-                    self.resolveError = "Connection failed: \(error.localizedDescription)"
-                    self.stopResolving()
+                    guard let self = self, self.resolutionRun.contains(run) else { return }
+                    self.failedResolution(.connection, message: "Connection failed: \(error.localizedDescription)", run: run)
                 }
             default:
                 break
@@ -459,18 +487,46 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
         resolvingNetService = ns
         ns.resolve(withTimeout: 3.5)
         
-        timeoutTask = Task { @MainActor [weak self] in
+        resolutionTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_500_000_000)
             guard let self = self, !Task.isCancelled else { return }
-            if self.isResolving && self.resolvedService == nil {
-                debugLog("[BonjourDiscovery] Resolution timed out for '\(service.name)'")
-                self.resolveError = "Resolution timed out (no response from endpoint)"
-                self.stopResolving()
-            }
+            self.resolutionTimedOut(run: run)
         }
     }
     
+    private func beginResolution(for service: DiscoveredService, clearExisting: Bool) -> UUID {
+        stopResolving()
+        
+        let run = resolutionRun.begin()
+        resolutionFailures.removeAll()
+        if clearExisting || resolvedService?.name != service.name || resolvedService?.type != service.type || resolvedService?.domain != service.domain {
+            resolvedService = nil
+        }
+        resolveError = nil
+        isResolving = true
+        currentResolvingService = service
+        return run
+    }
+
+    private func resolutionTimedOut(run: UUID) {
+        guard resolutionRun.contains(run) else { return }
+        resolvedService = nil
+        resolveError = "Resolution timed out (no response from endpoint)"
+        stopResolving()
+    }
+
+    private func failedResolution(_ source: ResolutionSource, message: String, run: UUID) {
+        guard resolutionRun.contains(run) else { return }
+        resolutionFailures.insert(source)
+        // NetService and NWConnection resolve independently; either can still succeed.
+        guard resolutionFailures.count == 2 else { return }
+        resolvedService = nil
+        resolveError = message
+        stopResolving()
+    }
+
     private func finishResolution(
+        run: UUID,
         service: DiscoveredService,
         hostname: String,
         port: UInt16,
@@ -482,7 +538,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             
             var allAddresses = addresses
             let cleanHost = hostname.strippingInterfaceScope
-            if !cleanHost.isEmpty && !cleanHost.contains(":") && cleanHost.filter({ $0 == "." }).count < 3 {
+            if !cleanHost.isEmpty && (allAddresses.isEmpty || (!cleanHost.contains(":") && cleanHost.filter({ $0 == "." }).count < 3)) {
                 let resolved = Self.resolveHostToIPs(cleanHost)
                 for ip in resolved {
                     if !allAddresses.contains(ip) {
@@ -501,7 +557,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
             }
             
             await MainActor.run {
-                guard self.isResolving, self.resolvedService == nil else { return }
+                guard self.resolutionRun.contains(run) else { return }
                 
                 self.resolvedService = ResolvedServiceInfo(
                     name: service.name,
@@ -519,10 +575,14 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     }
     
     func stopResolving() {
-        timeoutTask?.cancel()
-        timeoutTask = nil
+        resolutionRun.stop()
+        resolutionTimeout?.cancel()
+        resolutionTimeout = nil
+        activeConnection?.pathUpdateHandler = nil
+        activeConnection?.stateUpdateHandler = nil
         activeConnection?.cancel()
         activeConnection = nil
+        resolvingNetService?.delegate = nil
         resolvingNetService?.stop()
         resolvingNetService = nil
         currentResolvingService = nil
@@ -540,11 +600,12 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     func netServiceBrowser(_ browser: NetServiceBrowser, didFindDomain domainString: String, moreComing: Bool) {
         let cleanDomain = domainString.hasSuffix(".") ? String(domainString.dropLast()) : domainString
         Task { @MainActor in
+            guard browser === self.domainBrowser else { return }
             if self.discoveredDomains.insert(cleanDomain).inserted {
                 self.domains.append(cleanDomain)
             }
             if !moreComing {
-                self.isSearching = false
+                self.setSearching(false, for: .domains)
             }
         }
     }
@@ -552,6 +613,7 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         let rawType = "\(service.name).\(service.type)"
         Task { @MainActor in
+            guard browser === self.typeBrowser else { return }
             if self.discoveredTypes.insert(rawType).inserted {
                 let info = ServiceTypeInfo(
                     rawType: rawType,
@@ -565,20 +627,22 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
     
     func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
         Task { @MainActor in
-            self.isSearching = false
+            if browser === self.domainBrowser { self.setSearching(false, for: .domains) }
+            if browser === self.typeBrowser { self.setSearching(false, for: .types) }
         }
     }
     
     func netServiceBrowserDidStopSearch(_ browser: NetServiceBrowser) {
         Task { @MainActor in
-            self.isSearching = false
+            if browser === self.domainBrowser { self.setSearching(false, for: .domains) }
+            if browser === self.typeBrowser { self.setSearching(false, for: .types) }
         }
     }
     
     // NetServiceDelegate
     func netServiceDidResolveAddress(_ sender: NetService) {
         let hostname = sender.hostName ?? ""
-        let port = UInt16(sender.port)
+        guard let port = UInt16(exactly: sender.port), port != 0 else { return }
         
         var cleanHost = hostname
         if cleanHost.hasSuffix(".") {
@@ -595,15 +659,18 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
         }
         
         let netAddresses = Self.addressesFromNetService(sender)
-        let resolvedAddresses = netAddresses.isEmpty ? Self.resolveHostToIPs(cleanHost) : netAddresses
+        // finishResolution performs any blocking host lookup off the main run loop.
+        let resolvedAddresses = netAddresses
         
         Task { @MainActor in
-            guard let service = self.currentResolvingService else { return }
+            guard sender === self.resolvingNetService, let run = self.resolutionRun.current,
+                  let service = self.currentResolvingService else { return }
             let finalRecords = self.activeTxtRecords.isEmpty ? txtRecords : self.activeTxtRecords
             let addrsSummary = resolvedAddresses.joined(separator: ", ")
             let txtSummary = finalRecords.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
             debugLog("[BonjourDiscovery] Resolved '\(sender.name)' -> \(cleanHost):\(port) | IPs: [\(addrsSummary)] | TXT: [\(txtSummary)]")
             self.finishResolution(
+                run: run,
                 service: service,
                 hostname: cleanHost.isEmpty ? service.name : cleanHost,
                 port: port,
@@ -617,9 +684,9 @@ final class BonjourDiscoveryManager: NSObject, ObservableObject, NetServiceDeleg
         debugLog("[BonjourDiscovery] NetService failed to resolve: \(errorDict)")
         let errorCode = errorDict[NetService.errorCode]?.intValue ?? -1
         Task { @MainActor in
-            guard self.isResolving, self.resolvedService == nil else { return }
-            self.resolveError = errorCode == -72007 ? "Resolution timed out (no response from endpoint)" : "NetService resolution failed (error \(errorCode))"
-            self.stopResolving()
+            guard sender === self.resolvingNetService, let run = self.resolutionRun.current else { return }
+            let message = errorCode == -72007 ? "Resolution timed out (no response from endpoint)" : "NetService resolution failed (error \(errorCode))"
+            self.failedResolution(.netService, message: message, run: run)
         }
     }
     

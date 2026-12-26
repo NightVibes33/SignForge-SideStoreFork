@@ -383,9 +383,10 @@ final class BonjourDiscoveryViewModel: ObservableObject {
             restartAutoRefresh()
         } else {
             startDomainSearch(clearExisting: false)
+            let run = manager.domainRun.current
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard let self = self, !isAutoRefreshEnabled else { return }
+                guard let self, !Task.isCancelled, let run, self.manager.domainRun.contains(run) else { return }
                 self.stopDomainSearch()
             }
         }
@@ -414,9 +415,10 @@ final class BonjourDiscoveryViewModel: ObservableObject {
             restartAutoRefresh()
         } else {
             startServiceTypeSearch(in: domain, clearExisting: false)
+            let run = manager.typeRun.current
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard let self = self, !isAutoRefreshEnabled else { return }
+                guard let self, !Task.isCancelled, let run, self.manager.typeRun.contains(run) else { return }
                 self.stopTypeSearch()
             }
         }
@@ -446,9 +448,10 @@ final class BonjourDiscoveryViewModel: ObservableObject {
             restartAutoRefresh()
         } else {
             startInstanceSearch(ofType: type, in: domain, clearExisting: false)
+            let run = manager.instanceRun.current
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard let self = self, !isAutoRefreshEnabled else { return }
+                guard let self, !Task.isCancelled, let run, self.manager.instanceRun.contains(run) else { return }
                 self.stopInstanceSearch()
             }
         }
@@ -456,7 +459,8 @@ final class BonjourDiscoveryViewModel: ObservableObject {
     }
     
     func startDetailAutoRefresh(for service: DiscoveredService, isAutoRefreshEnabled: Bool, triggerImmediateScan: Bool = false) -> Task<Void, Never>? {
-        if resolvedService == nil || triggerImmediateScan {
+        if resolvedService?.name != service.name || resolvedService?.type != service.type ||
+            resolvedService?.domain != service.domain || triggerImmediateScan {
             resolveService(service)
         }
         guard isAutoRefreshEnabled else { return nil }
