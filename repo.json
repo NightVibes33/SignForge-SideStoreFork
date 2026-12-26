@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 246604683c891e0c010efb9725d43097404ddb4e. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit f09f55d8e3f3c16c91833b4cca7a0d91ea2addeb. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -15,6 +15,38 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.droiddeck.ios-f31cbf245891.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "v0.3.20",
+          "date": "2026-12-26T08:21:41Z",
+          "downloadURL": "https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.20/DroidDeck.ipa",
+          "size": 5391706,
+          "buildVersion": "126",
+          "sha256": "6c3da3329f1eaf780590db88cb55e04c20c0fd5063ca013e1fcc13b55014a34d"
+        },
+        {
+          "version": "6c8c047332a2ef49b0e1d3024a852055343fbc8c",
+          "date": "2026-12-26T08:07:27Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-6c8c047332a2ef49b0e1d3024a852055343fbc8c-ad937444c273.ipa",
+          "size": 5391703,
+          "buildVersion": "125",
+          "sha256": "ad937444c2731eb909eecff33dc9bcbc704359b4fd63f0464749fd1e5d46c40a"
+        },
+        {
+          "version": "v0.3.19",
+          "date": "2026-12-26T07:53:38Z",
+          "downloadURL": "https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.19/DroidDeck.ipa",
+          "size": 5391710,
+          "buildVersion": "124",
+          "sha256": "144ee5e0279d614b058ef8497038545ced2a1decfd3c1334394d20b6ef14fb22"
+        },
+        {
+          "version": "5c4892739085bae7c66ea0450a52ff1e6736a652",
+          "date": "2026-12-26T07:38:03Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-5c4892739085bae7c66ea0450a52ff1e6736a652-f0a50e8ec145.ipa",
+          "size": 5391705,
+          "buildVersion": "123",
+          "sha256": "f0a50e8ec14546ebd57b1d2625c71575fe073317d982901b31ebdd55d3e1dece"
+        },
         {
           "version": "7ec10eb9f33cb4d56d9177ace395791072ce9289",
           "date": "2026-12-26T07:29:36Z",
@@ -2079,6 +2111,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/org.jmillz269.neroli-35cc3c5d4b77.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "c523694167b0010464f457798181a20552f8961d",
+          "date": "2026-12-26T07:20:54Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-b781558809afdd11e35bee268dbd3d9d-c523694167b0010464f457798181a20552f8961d-dbcaaa86d4e0.ipa",
+          "size": 12567642,
+          "buildVersion": "0",
+          "sha256": "dbcaaa86d4e03a37e08c3a758cf706a71dff6af8d256eb5b414c8e574827b6c6"
+        },
         {
           "version": "06d247bd892bebe3e933435a1a39d73ebcac2718",
           "date": "2026-12-20T18:49:05Z",
@@ -26299,6 +26339,22 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.willfaust.madeora-29054bb5d167.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "29cf3cedb2c668584720b1a53b8f446901806173",
+          "date": "2026-12-26T07:46:28Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/com-willfaust-madeora-e97f8532-29cf3cedb2c668584720b1a53b8f446901806173-4d4200df93a1.ipa",
+          "size": 288282301,
+          "buildVersion": "313",
+          "sha256": "4d4200df93a18294f8684deb207c944f324f2555e1801072e93e1412ff8b2756"
+        },
+        {
+          "version": "f0ff2c2963bfd4268876625edb33c44e7d25da4d",
+          "date": "2026-12-26T06:42:30Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/com-willfaust-madeora-e97f8532-f0ff2c2963bfd4268876625edb33c44e7d25da4d-3089bde30ad9.ipa",
+          "size": 288282909,
+          "buildVersion": "313",
+          "sha256": "3089bde30ad967acb834d9ed428a6f998372070bf435ae157072ae7f4df996b0"
+        },
         {
           "version": "v0.3.13",
           "date": "2026-12-26T06:40:43Z",
