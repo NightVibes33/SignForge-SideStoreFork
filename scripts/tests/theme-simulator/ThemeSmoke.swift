@@ -76,14 +76,62 @@ final class DisposableThemeSmoke: XCTestCase {
         }
         func reveal(_ element: XCUIElement, in scroll: XCUIElement, context: String, downFirst: Bool = true) {
             if element.exists && element.isHittable { return }
+            // Keep both ends of the drag inside the visible scroll content. A full
+            // scroll.swipeDown() can start at a navigation/sheet edge and dismiss it.
+            // Exclude the real keyboard and tab bar from the gesture viewport.
             for downward in [downFirst,!downFirst] {
                 for _ in 0..<15 {
                     if element.exists && element.isHittable { return }
-                    XCTAssertTrue(scroll.exists, "Scroll container missing: \(context)")
-                    if downward { scroll.swipeUp() } else { scroll.swipeDown() }
+                    XCTAssertTrue(scroll.exists, "Scroll container missing: \(context)\n\(app.debugDescription)")
+                    var visible = scroll.frame.intersection(app.frame)
+                    if app.keyboards.firstMatch.exists {
+                        let keyboard = app.keyboards.firstMatch.frame
+                        if visible.intersects(keyboard) && keyboard.minY > visible.minY {
+                            visible.size.height = min(visible.height, keyboard.minY - visible.minY)
+                        }
+                    }
+                    if tabs.firstMatch.exists {
+                        let tabBar = tabs.firstMatch.frame
+                        if visible.intersects(tabBar) && tabBar.minY > visible.minY {
+                            visible.size.height = min(visible.height, tabBar.minY - visible.minY)
+                        }
+                    }
+                    XCTAssertTrue(!visible.isNull && visible.height > 100, "Usable scrolling viewport missing: \(context)")
+                    let x = visible.minX + min(22, visible.width * 0.12)
+                    let top = visible.minY + visible.height * 0.30
+                    let bottom = visible.minY + visible.height * 0.81
+                    let origin = app.coordinate(withNormalizedOffset: .zero)
+                    func point(_ y: CGFloat) -> XCUICoordinate {
+                        origin.withOffset(CGVector(dx:x - app.frame.minX,dy:y - app.frame.minY))
+                    }
+                    point(downward ? bottom : top).press(forDuration:0.04,thenDragTo:point(downward ? top : bottom))
                 }
             }
-            XCTAssertTrue(element.exists && element.isHittable, "Control not reachable: \(context)")
+            XCTAssertTrue(element.exists && element.isHittable, "Control not reachable: \(context)\n\(app.debugDescription)")
+        }
+        func requireKeyboardDismissed(_ context: String) {
+            let finished = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:app.keyboards.firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for:[finished],timeout:10),.completed,"Keyboard remained active after \(context)")
+        }
+        func setPreview(expanded: Bool) {
+            let toggle = app.buttons["theme.preview.toggle"]
+            reveal(toggle,in:scroll(),context:"Live preview expansion",downFirst:false)
+            let desired = expanded ? "Hide screen preview" : "Show screen preview"
+            if toggle.label != desired { toggle.tap() }
+            XCTAssertEqual(toggle.label,desired,"Preview expansion did not change")
+        }
+        func requireGlassStyle(_ expected: String) {
+            let picker = id("theme.glassStyle")
+            reveal(picker,in:scroll(),context:"Glass style",downFirst:false)
+            let text = picker.label + " " + (picker.value as? String ?? "")
+            XCTAssertTrue(text.contains(expected),"Glass style not selected: \(text)")
+        }
+        func requireMyAppsHeading() {
+            let heading = app.staticTexts["myapps.heading.large"]
+            XCTAssertTrue(heading.waitForExistence(timeout:10),"My Apps large heading missing at tab top")
+            XCTAssertEqual(heading.label,"My Apps")
+            let visibleHeading = heading.frame.intersection(app.frame)
+            XCTAssertTrue(!visibleHeading.isNull && visibleHeading.width > 0 && visibleHeading.height > 0,"My Apps heading outside viewport")
         }
         func openThemeEditor() {
             let settings = tabs.buttons["Settings"]
@@ -139,15 +187,29 @@ final class DisposableThemeSmoke: XCTestCase {
         }
         let customColor = (216,242,218)
         openThemeEditor()
+        setPreview(expanded:false)
         menu("theme.appearance",choose:"Light")
+        menu("theme.glassStyle",choose:"Regular")
+        requireGlassStyle("Regular")
+        menu("theme.glassStyle",choose:"Clear")
+        requireGlassStyle("Clear")
+        let borders = app.switches["theme.newsBorders"]
+        reveal(borders,in:scroll(),context:"News borders",downFirst:false)
+        let initialBorders = borders.value as? String
+        borders.tap()
+        let savedBorders = borders.value as? String
+        XCTAssertNotNil(savedBorders)
+        XCTAssertNotEqual(initialBorders,savedBorders,"News border switch did not change")
         let opacity = app.sliders["theme.materialOpacity"]
         reveal(opacity,in:scroll(),context:"Material opacity",downFirst:false)
         let initialOpacity = opacity.value as? String
         opacity.adjust(toNormalizedSliderPosition:0.35)
         let savedOpacity = opacity.value as? String
         XCTAssertNotEqual(initialOpacity,savedOpacity)
+        setPreview(expanded:true)
         menu("theme.preview.screen",choose:"Sources")
         _ = capture("Live Sources preview and appearance controls")
+        setPreview(expanded:false)
 
         let presets = app.buttons["theme.presets.toggle"]
         reveal(presets,in:scroll(),context:"Preset catalog")
@@ -165,7 +227,9 @@ final class DisposableThemeSmoke: XCTestCase {
         XCTAssertFalse(apply.isEnabled,"Invalid HEX enabled commit")
         write(field,value:"D8F2DA")
         XCTAssertTrue(apply.isEnabled,"A valid HEX color was rejected")
-        if apply.isHittable { apply.tap() } else { field.typeText("\n") }
+        reveal(apply,in:scroll(),context:"Apply changed background HEX")
+        apply.tap()
+        requireKeyboardDismissed("background HEX Apply")
         XCTAssertEqual(field.value as? String,"#D8F2DA","HEX edit was not committed")
 
         let expiry = app.textFields["theme.hex.healthyExpiry"]
@@ -173,13 +237,17 @@ final class DisposableThemeSmoke: XCTestCase {
         write(expiry,value:"E62BFF")
         let applyExpiry = app.buttons["theme.commit.healthyExpiry"]
         XCTAssertTrue(applyExpiry.isEnabled,"Valid expiry HEX was rejected")
-        if applyExpiry.isHittable { applyExpiry.tap() } else { expiry.typeText("\n") }
+        reveal(applyExpiry,in:scroll(),context:"Apply changed expiry HEX")
+        applyExpiry.tap()
+        requireKeyboardDismissed("expiry HEX Apply")
         XCTAssertEqual(expiry.value as? String,"#E62BFF","Expiration badge edit not committed")
+        setPreview(expanded:true)
         menu("theme.preview.screen",choose:"My Apps")
         let preview = id("theme.preview.canvas")
         reveal(preview,in:scroll(),context:"My Apps expiration badge preview",downFirst:false)
         XCTAssertGreaterThan(colorPixels(capture("Custom expiration badge in My Apps preview"),(230,43,255)),10,
                              "Updated healthy expiry tint not visible in preview")
+        setPreview(expanded:false)
         
         let name = app.textFields["theme.saved.name"]
         reveal(name,in:scroll(),context:"Save named theme")
@@ -197,7 +265,7 @@ final class DisposableThemeSmoke: XCTestCase {
         for tab in ["Browse","Sources","My Apps","News","Settings"] {
             visit(tab)
             if tab == "My Apps" {
-                XCTAssertTrue(app.navigationBars["My Apps"].waitForExistence(timeout:10), "My Apps navigation title disappeared after theme edit")
+                requireMyAppsHeading()
             }
             let shot = capture("Global light background – \(tab)")
             let count = colorPixels(shot,customColor)
@@ -211,6 +279,10 @@ final class DisposableThemeSmoke: XCTestCase {
         visit("Browse")
         XCTAssertGreaterThan(colorPixels(capture("Browse after relaunch"),customColor),80,"Appearance did not persist across app relaunch")
         openThemeEditor()
+        setPreview(expanded:false)
+        requireGlassStyle("Clear")
+        reveal(borders,in:scroll(),context:"Persisted News borders",downFirst:false)
+        XCTAssertEqual(borders.value as? String,savedBorders,"News color border setting did not persist")
         reveal(opacity,in:scroll(),context:"Persisted opacity",downFirst:false)
         XCTAssertEqual(opacity.value as? String,savedOpacity,"Material opacity did not persist")
         reveal(field,in:scroll(),context:"Persisted background hex")
@@ -224,17 +296,19 @@ final class DisposableThemeSmoke: XCTestCase {
         closeThemeEditor()
         for tab in ["My Apps","News"] {
             visit(tab)
+            if tab == "My Apps" { requireMyAppsHeading() }
             let count = colorPixels(capture("AMOLED – \(tab)"),(0,0,0),tolerance:6)
             print("AMOLED background \(tab): \(count) sampled black pixels")
             XCTAssertGreaterThan(count,1000,"Pure black appearance not visible on \(tab)")
         }
         openThemeEditor()
+        setPreview(expanded:false)
         reveal(saved,in:scroll(),context:"Apply saved light theme")
         saved.tap()
         closeThemeEditor()
         visit("Browse")
         XCTAssertGreaterThan(colorPixels(capture("Restored saved theme on Browse"),customColor),80,"Saved-theme application did not restore global palette")
-        print("PASS: real UI editor, invalid/valid HEX, preset, material, saved library, 5 actual tabs, relaunch, AMOLED, restore.")
+        print("PASS: real UI editor, invalid/valid HEX, keyboard dismissal, preset, Regular/Clear glass, News borders, preview expansion, saved library, 5 actual tabs, heading, relaunch, AMOLED, restore.")
         #else
         throw XCTSkip("This smoke test is simulator-only.")
         #endif
