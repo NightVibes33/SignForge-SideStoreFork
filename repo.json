@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit f09f55d8e3f3c16c91833b4cca7a0d91ea2addeb. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 97fd85f9e816efcd2ecb2a94b89327783dab5f51. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -885,6 +885,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.pcgger.alink.apps.plus-4d1c4f08e32f.png",
       "category": "Sideloading",
       "versions": [
+        {
+          "version": "v1.4.0-build322",
+          "date": "2026-12-26T09:22:04Z",
+          "downloadURL": "https://github.com/pcgger/alink-apps-plus/releases/download/v1.4.0-build322/ALink-Apps-Plus-1.4.0-build322.ipa",
+          "size": 580143476,
+          "buildVersion": "322",
+          "sha256": "02ae955861b8738b382e62be284281117324244194d0768b4a96ef601c181b66"
+        },
         {
           "version": "v1.3.4-build305",
           "date": "2026-12-25T05:46:02Z",
@@ -16188,6 +16196,14 @@
       "category": "Games",
       "versions": [
         {
+          "version": "v26.71",
+          "date": "2026-12-26T08:39:25Z",
+          "downloadURL": "https://github.com/mcpebd/ipa-wo-hynis-jutsu/releases/download/v26.71/Minecraft-Hynis%2BHyniSwizzleFPS-26.71.ipa",
+          "size": 392029992,
+          "buildVersion": "26.71",
+          "sha256": "4a18564866d5630d0194bfd6bfc40cae5cbe66523aff305339979ab0b7f87e2f"
+        },
+        {
           "version": "v26.70",
           "date": "2026-12-09T02:25:29Z",
           "downloadURL": "https://github.com/mcpebd/ipa-wo-hynis-jutsu/releases/download/v26.70/Minecraft-Hynis%2BHyniSwizzleFPS-26.70.ipa",
@@ -26339,6 +26355,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.willfaust.madeora-29054bb5d167.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "a0a94fea375fed88535dce200149818344ee1283",
+          "date": "2026-12-26T08:33:59Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/com-willfaust-madeora-e97f8532-a0a94fea375fed88535dce200149818344ee1283-2a3cfdbd1717.ipa",
+          "size": 288282293,
+          "buildVersion": "313",
+          "sha256": "2a3cfdbd1717f08bbdf9c3dd95f7a67b55c266c016e22145294d5da2b64d1670"
+        },
         {
           "version": "29cf3cedb2c668584720b1a53b8f446901806173",
           "date": "2026-12-26T07:46:28Z",
