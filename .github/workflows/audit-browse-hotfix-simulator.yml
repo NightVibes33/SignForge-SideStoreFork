@@ -16,7 +16,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Inspect actual Xcode and simulator runtimes
+      - name: Inspect compatible runtime-device pairs and create disposable iPhone
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64 # bundled simulator dependencies have arm64 slices only
@@ -24,27 +24,8 @@ jobs:
           xcodebuild -showsdks
           xcrun simctl list runtimes -j > "$RUNNER_TEMP/sim-runtimes.json"
           xcrun simctl list devicetypes -j > "$RUNNER_TEMP/sim-types.json"
-          xcrun simctl list devices available
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          root = Path(os.environ["RUNNER_TEMP"])
-          runtimes = json.loads((root / "sim-runtimes.json").read_text())["runtimes"]
-          runtimes = [x for x in runtimes if x["isAvailable"] and ".iOS-" in x["identifier"]]
-          print("Available iOS runtimes:", [(x["name"], x["identifier"]) for x in runtimes])
-          if not runtimes: raise SystemExit("No available iOS simulator runtime")
-          runtime = max(runtimes, key=lambda x: tuple(map(int, x["version"].split("."))))
-          types = json.loads((root / "sim-types.json").read_text())["devicetypes"]
-          iphones = [x for x in types if x["name"].startswith("iPhone")]
-          if not iphones: raise SystemExit("No iPhone simulator device type")
-          # Prefer the same model family as the user's phone.
-          preferred = [x for x in iphones if x["name"] == "iPhone 16"]
-          device = (preferred or iphones)[-1]
-          print("Selected disposable simulator:", device["name"], runtime["name"])
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              print("SMOKE_RUNTIME=" + runtime["identifier"], file=f)
-              print("SMOKE_TYPE=" + device["identifier"], file=f)
-          PY
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim-devices.json"
+          python3 scripts/tests/simulator/select-disposable.py
       - name: Add ephemeral UI test target without changing production source
         run: |
           set -euo pipefail
@@ -58,8 +39,8 @@ jobs:
       - name: Create fresh simulator and run real Browse UI test
         run: |
           set -euo pipefail
-          udid="$(xcrun simctl create "SideStore-Browse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$SMOKE_TYPE" "$SMOKE_RUNTIME")"
-          echo "$udid" > "$RUNNER_TEMP/created-smoke-uuid"
+          udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
+          test "$udid" = "$SMOKE_UDID"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcodebuild test -project AltStore.xcodeproj -scheme DisposableBrowseSmoke \
