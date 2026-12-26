@@ -80,6 +80,7 @@ private final class NewsFeedDataSource: FetchedResultsCollectionViewPrefetchingD
     }
 
     override func isValidIndexPath(_ indexPath: IndexPath) -> Bool {
+        guard self.contentView != nil else { return false }
         guard let sections = fetchedResultsController.sections else { return super.isValidIndexPath(indexPath) }
         guard sections.indices.contains(indexPath.section), indexPath.item >= 0 else { return false }
         let count = sections[indexPath.section].numberOfObjects
