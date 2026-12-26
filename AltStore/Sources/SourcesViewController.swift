@@ -266,14 +266,15 @@ private extension SourcesViewController
             
             if source.identifier != Source.altStoreIdentifier
             {
-                // Prevent users from removing AltStore source.
-                
+                // Prevent users from removing AltStore source. Capture the
+                // original identity rather than an index path or stale object.
+                let sourceID = source.objectID
                 let removeAction = UIContextualAction(style: .destructive,
-                                                      title: NSLocalizedString("Remove", comment: "")) { _, _, completion in
-                    // Close the swipe right away. Completing it after the row was deleted left the red action
-                    // circle floating at the top of the list. Needs proper testing.
+                                                      title: NSLocalizedString("Remove", comment: "")) { [weak self] _, _, completion in
+                    // Close the swipe right away, even if a simultaneous
+                    // source update has already removed this row.
                     completion(false)
-                    self.remove(source)
+                    self?.removeSource(with: sourceID)
                 }
                 removeAction.image = UIImage(systemName: "trash.fill")
                 
@@ -842,9 +843,18 @@ private extension SourcesViewController
         self.present(alertController, animated: true, completion: nil)
     }
     
-    func remove(_ source: Source, completionHandler: ((Bool) -> Void)? = nil)
+    func removeSource(with sourceID: NSManagedObjectID, completionHandler: ((Bool) -> Void)? = nil)
     {
         Task {
+            // A swipe can remain open across a sort, merge, or concurrent
+            // removal. Resolve the exact committed FRC member at execution,
+            // never whichever source happens to occupy the old row index.
+            guard let source = self.fetchedResultsController.fetchedObjects?.first(where: { $0.objectID == sourceID }),
+                  !source.isDeleted, source.managedObjectContext != nil,
+                  source.identifier != Source.altStoreIdentifier else {
+                completionHandler?(false)
+                return
+            }
             do
             {
                 try await AppManager.shared.remove(source, presentingViewController: self)

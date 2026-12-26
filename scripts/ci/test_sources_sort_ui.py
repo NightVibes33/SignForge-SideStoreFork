@@ -61,6 +61,9 @@ assert "ImagePipeline.shared.cache[url]" in code
 assert "self.dataSource.controller(" not in delegate
 assert "self.applySourceSnapshot(reconfiguring: changed)" in delegate
 assert "AppManager.shared.remove(source, presentingViewController: self)" in code
+assert "self?.removeSource(with: sourceID)" in code
+assert "self.fetchedResultsController.fetchedObjects?.first(where: { $0.objectID == sourceID })" in code
+assert "self.remove(source)" not in code
 assert "self.present(error)" in code
 assert "source.identifier != Source.altStoreIdentifier" in code
 assert "SourceAddedDates.changedNotification" in code
