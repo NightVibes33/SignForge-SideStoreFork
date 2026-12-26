@@ -1,0 +1,37 @@
+name: Remove withdrawn old SideStore nightlies
+on:
+  push:
+    branches: [release/remove-old-nightlies-20261226]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: remove-old-nightlies-20261226
+  cancel-in-progress: false
+jobs:
+  remove:
+    if: github.repository == 'NightVibes33/SideStore'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Confirm newest release and both old draft identities
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/498097878" | jq -e '.tag_name == "nightly-20261226-browse-sources-fix" and .draft == false'
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly-20261226-browse-sources-fix" | jq -e '.object.sha == "75ea9febb88748af3208eee8847e3ab754f04346"'
+          for pair in '498071658 nightly-20261226-appearance-favorites aa98f5987bb5fcbbc17f056c29a139e0a0178b08' '497659069 nightly-20261225-browse-fix 890cca80af8809b846d9d8103385466e63e97578'; do
+            read -r release_id tag commit <<< "$pair"
+            gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" | jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true'
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" | jq -e --arg sha "$commit" '.object.sha == $sha'
+          done
+      - name: Delete only the two old release entries and corresponding tags
+        run: |
+          set -euo pipefail
+          for pair in '498071658 nightly-20261226-appearance-favorites' '497659069 nightly-20261225-browse-fix'; do
+            read -r release_id tag <<< "$pair"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$release_id"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e 'length == 1 and .[0].tag_name == "nightly-20261226-browse-sources-fix" and .[0].draft == false'
+          gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100" | jq -e 'length == 1 and .[0].name == "nightly-20261226-browse-sources-fix" and .[0].commit.sha == "75ea9febb88748af3208eee8847e3ab754f04346"'
