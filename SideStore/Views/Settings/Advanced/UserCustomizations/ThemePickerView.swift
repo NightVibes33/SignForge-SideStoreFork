@@ -13,6 +13,16 @@ import UniformTypeIdentifiers
 private enum ThemePreviewScreen: String, CaseIterable, Identifiable {
     case browse = "Browse", sources = "Sources", installed = "My Apps", news = "News", settings = "Settings", favorites = "Favorites"
     var id: Self { self }
+    var key: String {
+        switch self {
+        case .browse: return "browse"
+        case .sources: return "sources"
+        case .installed: return "myApps"
+        case .news: return "news"
+        case .settings: return "settings"
+        case .favorites: return "favorites"
+        }
+    }
 }
 
 private struct ThemeColorDraft {
@@ -48,6 +58,7 @@ struct ThemePickerView: View {
     @State private var saveName = ""
     @State private var notice: ThemeEditorAlert?
     @State private var showPresets = false
+    @State private var showFullPreview = false
     #if !os(tvOS)
     @State private var showImport = false
     @State private var showExport = false
@@ -99,6 +110,11 @@ struct ThemePickerView: View {
     var body: some View {
         content
             .alert(item: $notice, content: makeAlert)
+            .fullScreenCover(isPresented: $showFullPreview) {
+                ThemeFullScreenPreview(screen: $screen, configuration: theme.configuration,
+                                       editedPalette: previewPalette, editedDark: editDark,
+                                       editedIsClassic: previewIsClassic)
+            }
             #if !os(tvOS)
             .fileImporter(isPresented: $showImport, allowedContentTypes: [.json]) { result in
                 switch result {
@@ -208,6 +224,7 @@ struct ThemePickerView: View {
                          classicNews: previewIsClassic,
                          compactWhileEditing: colorEntryFocused != nil,
                          surface: surface, ink: ink, quietInk: quietInk, actionInk: actionInk,
+                         openFullPreview: { colorEntryFocused = nil; showFullPreview = true },
                          selectStyle: { theme.configuration.glassStyle = $0 },
                          commitTint: { value in
                              // Compose into the latest model; one write per completed gesture.
@@ -446,7 +463,10 @@ private struct ThemeColorInput: View {
     private var normalized: String? { ThemeRGB.normalized(draft) }
 
     private func apply() {
-        if let candidate = normalized, commit(candidate) { draft = candidate }
+        if let candidate = normalized, commit(candidate) {
+            draft = candidate
+            hexFocused = false
+        }
     }
 
     var body: some View {
@@ -516,6 +536,7 @@ private struct ThemeLivePreview: View {
     let ink: Color
     let quietInk: Color
     let actionInk: Color
+    let openFullPreview: () -> Void
     let selectStyle: (ThemeGlassStyle) -> Void
     let commitTint: (Double) -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -529,6 +550,7 @@ private struct ThemeLivePreview: View {
          style: ThemeGlassStyle, committedTint: Double, newsBorders: Bool, classicNews: Bool,
          compactWhileEditing: Bool,
          surface: Color, ink: Color, quietInk: Color, actionInk: Color,
+         openFullPreview: @escaping () -> Void,
          selectStyle: @escaping (ThemeGlassStyle) -> Void,
          commitTint: @escaping (Double) -> Void) {
         _screen = screen
@@ -536,7 +558,7 @@ private struct ThemeLivePreview: View {
         self.committedTint = committedTint; self.newsBorders = newsBorders
         self.classicNews = classicNews; self.compactWhileEditing = compactWhileEditing; self.surface = surface
         self.ink = ink; self.quietInk = quietInk; self.actionInk = actionInk
-        self.selectStyle = selectStyle; self.commitTint = commitTint
+        self.openFullPreview = openFullPreview; self.selectStyle = selectStyle; self.commitTint = commitTint
         _tintDraft = State(initialValue: committedTint)
     }
 
@@ -547,6 +569,15 @@ private struct ThemeLivePreview: View {
             HStack {
                 Text("Live preview").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
+                SwiftUI.Button {
+                    flushTint()
+                    openFullPreview()
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .frame(minWidth: 44, minHeight: 32)
+                }
+                .accessibilityLabel("Open full SideStore preview")
+                .accessibilityIdentifier("theme.preview.openFull")
                 SwiftUI.Button {
                     expanded.toggle()
                 } label: {
@@ -661,6 +692,43 @@ private struct ThemeLivePreview: View {
     }
 }
 
+private enum ThemeDemoAction: Equatable {
+    case free, update, healthy, warning, expired, activate, none
+
+    var title: String {
+        switch self {
+        case .free: return "FREE"
+        case .update: return "UPDATE"
+        case .healthy: return "7 DAYS"
+        case .warning: return "3 DAYS"
+        case .expired: return "EXPIRED"
+        case .activate: return "ACTIVATE"
+        case .none: return ""
+        }
+    }
+
+    var expiryLabelVisible: Bool { self == .healthy || self == .warning }
+
+    func tint(palette: ThemePalette) -> UIColor? {
+        switch self {
+        case .healthy: return UIColor(hex: palette[.healthyExpiry])
+        case .warning: return .refreshOrange
+        case .expired: return .refreshRed
+        case .activate: return UIColor(hex: palette[.secondary])
+        default: return UIColor(hex: palette[.primary])
+        }
+    }
+}
+
+private struct ThemeDemoApp: Identifiable {
+    let id: String
+    let name: String
+    let subtitle: String
+    let icon: String
+    let action: ThemeDemoAction
+    var favorite = false
+}
+
 // Uses the real AppBannerView and PillButton (including the expiry countdown
 // presentation). No StoreApp/Source/FavoriteRecord is provided to these views.
 private struct ThemeBannerSample: UIViewRepresentable {
@@ -670,6 +738,7 @@ private struct ThemeBannerSample: UIViewRepresentable {
     let style: ThemeGlassStyle
     let opacity: Double
     let opaque: Bool
+    var demo: ThemeDemoApp? = nil
 
     final class Coordinator {
         var lastLayout: ThemePreviewScreen?
@@ -684,7 +753,7 @@ private struct ThemeBannerSample: UIViewRepresentable {
 
     func makeUIView(context: Context) -> AppBannerView {
         let view = AppBannerView(frame: .zero)
-        view.iconImageView.image = UIImage(named: "App")
+        view.iconImageView.image = UIImage(named: demo?.icon ?? "App") ?? UIImage(named: "App")
         view.isUserInteractionEnabled = false
         return view
     }
@@ -696,12 +765,18 @@ private struct ThemeBannerSample: UIViewRepresentable {
         if context.coordinator.lastLayout != screen {
             view.style = isSource ? .source : .app
             view.iconImageView.style = isSource ? .circular : .icon
-            view.titleLabel.text = isSource ? "SideStore Source" : "SideStore"
-            view.subtitleLabel.text = isSource ? "App source" : (screen == .installed ? "Installed" : "Utilities")
-            view.buttonLabel.isHidden = screen != .installed
+            view.button.style = isSource ? .custom : .pill
+            for constraint in view.iconImageView.constraints where constraint.firstItem === view.iconImageView &&
+                constraint.firstAttribute == .height && constraint.secondItem == nil {
+                constraint.constant = isSource ? 44 : 60
+            }
+            let action = demo?.action ?? (isSource ? .none : (screen == .installed ? .healthy : .free))
+            view.titleLabel.text = demo?.name ?? (isSource ? "SideStore Source" : "SideStore")
+            view.subtitleLabel.text = demo?.subtitle ?? (isSource ? "App source" : (screen == .installed ? "Installed" : "Utilities"))
+            view.buttonLabel.isHidden = !action.expiryLabelVisible
             view.buttonLabel.text = "Expires in"
-            view.button.isHidden = isSource
-            view.button.setTitle(screen == .installed ? "7 DAYS" : "FREE", for: .normal)
+            view.button.isHidden = isSource || action == .none
+            view.button.setTitle(action.title, for: .normal)
             context.coordinator.lastLayout = screen
         }
 
@@ -710,7 +785,7 @@ private struct ThemeBannerSample: UIViewRepresentable {
         view.titleLabel.textColor = UIColor(hex: palette[.text])
         view.subtitleLabel.textColor = UIColor(hex: palette[.secondaryText])
         view.buttonLabel.textColor = UIColor(hex: palette[.secondaryText])
-        let sampleAction = UIColor(hex: palette[screen == .installed ? .healthyExpiry : .primary])
+        let sampleAction = (demo?.action ?? (screen == .installed ? .healthy : .free)).tint(palette: palette)
         if view.button.tintColor != sampleAction { view.button.tintColor = sampleAction }
 
         let solid = opaque || style == .opaque
@@ -720,31 +795,26 @@ private struct ThemeBannerSample: UIViewRepresentable {
         view.backgroundEffectView.backgroundColor = UIColor(hex: palette[.background])
         // Avoid re-creating glass objects for every unrelated palette/preview update.
         // A drag affects only this local thumbnail and the preview controls.
-        let changedEffect = painter.effectStyle != style || painter.effectColor != palette[.card] ||
-            painter.effectOpacity != opacity || painter.effectDark != dark || painter.effectOpaque != solid
         if solid {
             view.backgroundEffectView.effect = nil
+            view.backgroundEffectView.backgroundColor = .clear
             view.backgroundEffectView.contentView.backgroundColor = card
-        } else if #available(iOS 26.0, tvOS 26.0, *), style != .system {
-            let desiredTint = card.withAlphaComponent(CGFloat(opacity))
-            if changedEffect || (view.backgroundEffectView.effect as? UIGlassEffect)?.tintColor != desiredTint {
-                let effect = UIGlassEffect(style: style == .clear ? .clear : .regular)
-                effect.tintColor = desiredTint
-                view.backgroundEffectView.effect = effect
-            }
-            view.backgroundEffectView.contentView.backgroundColor = .clear
         } else {
             #if os(tvOS)
-            let blur: UIBlurEffect.Style = dark ? .dark : .light
+            let blur: UIBlurEffect.Style = .regular
             #else
-            let blur: UIBlurEffect.Style = style == .clear
-                ? (dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
-                : (dark ? .systemMaterialDark : .systemMaterialLight)
+            let blur: UIBlurEffect.Style
+            switch style {
+            case .regular: blur = .systemMaterial
+            case .clear: blur = .systemUltraThinMaterial
+            case .system, .opaque: blur = .systemChromeMaterial
+            }
             #endif
             if painter.effectStyle != style || painter.effectDark != dark || painter.effectOpaque != solid ||
                 !(view.backgroundEffectView.effect is UIBlurEffect) {
                 view.backgroundEffectView.effect = UIBlurEffect(style: blur)
             }
+            view.backgroundEffectView.backgroundColor = style == .system ? UIColor(hex: palette[.background]) : .clear
             view.backgroundEffectView.contentView.backgroundColor = card.withAlphaComponent(CGFloat(opacity))
         }
         painter.effectStyle = style; painter.effectColor = palette[.card]
@@ -974,12 +1044,820 @@ private struct ThemeGlassControlSample: ViewModifier {
         if reduceTransparency || style == .opaque {
             content.background(tint, in: Capsule())
         } else if #available(iOS 26.0, tvOS 26.0, *), style != .system {
-            content.glassEffect((style == .clear ? Glass.clear : Glass.regular).tint(tint.opacity(strength)), in: Capsule())
+            content.glassEffect((style == .clear ? Glass.clear : Glass.regular).tint(strength > 0 ? tint.opacity(strength) : nil), in: Capsule())
         } else {
             content.background {
                 Capsule().fill(style == .clear ? Material.ultraThin : Material.regular)
                     .overlay(Capsule().fill(tint.opacity(strength)))
             }
+        }
+    }
+}
+
+// MARK: - Expanded SideStore preview
+//
+// This is a separate, entirely local UIKit tab/navigation hierarchy. It uses
+// real app components but never creates the normal controllers (which would
+// launch source fetches, certificate reconciliation, account reads, etc.).
+private struct ThemeExpandedAppearance: Equatable {
+    let palette: ThemePalette
+    let dark: Bool
+    let glassStyle: ThemeGlassStyle
+    let tint: Double
+    let newsBorders: Bool
+    let classicNews: Bool
+
+    func ui(_ role: ThemeColorRole) -> UIColor { UIColor(hex: palette[role]) ?? .label }
+    func color(_ role: ThemeColorRole) -> Color { Color(uiColor: ui(role)) }
+    var uiStyle: UIUserInterfaceStyle { dark ? .dark : .light }
+    var titleInk: UIColor { UIColor(hex: palette.navigationTitleHex) ?? ui(.text) }
+}
+
+private struct ThemeFullScreenPreview: View {
+    @Binding var screen: ThemePreviewScreen
+    let configuration: ThemeConfiguration
+    let editedPalette: ThemePalette
+    let editedDark: Bool
+    let editedIsClassic: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var previewDark: Bool
+    @State private var favoritesLayout: Bool
+    @State private var inlineTitles = false
+
+    init(screen: Binding<ThemePreviewScreen>, configuration: ThemeConfiguration,
+         editedPalette: ThemePalette, editedDark: Bool, editedIsClassic: Bool) {
+        _screen = screen
+        self.configuration = configuration; self.editedPalette = editedPalette
+        self.editedDark = editedDark; self.editedIsClassic = editedIsClassic
+        _previewDark = State(initialValue: editedDark)
+        _favoritesLayout = State(initialValue: FavoritesTabPreference.isEnabled() || screen.wrappedValue == .favorites)
+    }
+
+    private var appearance: ThemeExpandedAppearance {
+        var palette = previewDark == editedDark ? editedPalette : (previewDark ? configuration.dark : configuration.light)
+        if previewDark && configuration.appearance == .amoled {
+            palette[.background] = "#000000"; palette[.navigation] = "#000000"
+        }
+        return ThemeExpandedAppearance(palette: palette, dark: previewDark,
+                                       glassStyle: configuration.glassStyle,
+                                       tint: configuration.materialOpacity,
+                                       newsBorders: configuration.showsNewsColorBorders,
+                                       classicNews: previewDark == editedDark ? editedIsClassic : configuration.isClassicAppearance)
+    }
+
+    var body: some View {
+        let sample = appearance
+        let cardHex = sample.palette[.card]
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("SideStore preview").font(.headline)
+                        Text("Local sample data · no real app actions").font(.caption)
+                            .foregroundColor(editorInk(sample.palette[.secondaryText], on: cardHex))
+                    }
+                    Spacer()
+                    SwiftUI.Button("Done") { dismiss() }
+                        .font(.body.weight(.semibold))
+                        .accessibilityIdentifier("theme.preview.full.close")
+                }
+                HStack(spacing: 12) {
+                    Picker("Preview palette", selection: $previewDark) {
+                        Text("Light").tag(false)
+                        Text("Dark").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("theme.preview.full.palette")
+                    #if !os(tvOS)
+                    Menu {
+                        SwiftUI.Button(favoritesLayout ? "Original five tabs" : "Show Favorites + More") {
+                            favoritesLayout.toggle()
+                            if !favoritesLayout && screen == .favorites { screen = .browse }
+                        }
+                        SwiftUI.Button(inlineTitles ? "Large titles" : "Inline titles") {
+                            inlineTitles.toggle()
+                        }
+                    } label: {
+                        Label("Layout", systemImage: "rectangle.split.3x1")
+                    }
+                    .accessibilityIdentifier("theme.preview.full.layout")
+                    #else
+                    SwiftUI.Button(favoritesLayout ? "Original tabs" : "Favorites tabs") {
+                        favoritesLayout.toggle()
+                        if !favoritesLayout && screen == .favorites { screen = .browse }
+                    }.accessibilityIdentifier("theme.preview.full.layout")
+                    #endif
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .foregroundColor(editorInk(sample.palette[.text], on: cardHex))
+            .tint(editorInk(sample.palette[.primary], on: cardHex))
+            .background(sample.color(.card))
+
+            ThemeExpandedTabHost(screen: $screen, appearance: sample,
+                                 favoritesLayout: favoritesLayout, inlineTitles: inlineTitles,
+                                 reduceTransparency: reduceTransparency)
+                .frame(maxWidth: 500, maxHeight: .infinity)
+                .background(sample.color(.background))
+                .layoutPriority(1)
+        }
+        .background(sample.color(.background).ignoresSafeArea())
+        .preferredColorScheme(previewDark ? .dark : .light)
+    }
+}
+
+private struct ThemeExpandedTabHost: UIViewControllerRepresentable {
+    @Binding var screen: ThemePreviewScreen
+    let appearance: ThemeExpandedAppearance
+    let favoritesLayout: Bool
+    let inlineTitles: Bool
+    let reduceTransparency: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $screen) }
+
+    func makeUIViewController(context: Context) -> UITabBarController {
+        let controller = UITabBarController()
+        controller.delegate = context.coordinator
+        context.coordinator.buildPages(appearance: appearance, reduceTransparency: reduceTransparency)
+        context.coordinator.apply(to: controller, screen: screen, appearance: appearance,
+                                  favoritesLayout: favoritesLayout, inlineTitles: inlineTitles,
+                                  reduceTransparency: reduceTransparency)
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UITabBarController, context: Context) {
+        context.coordinator.selection = $screen
+        context.coordinator.apply(to: controller, screen: screen, appearance: appearance,
+                                  favoritesLayout: favoritesLayout, inlineTitles: inlineTitles,
+                                  reduceTransparency: reduceTransparency)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITabBarControllerDelegate {
+        var selection: Binding<ThemePreviewScreen>
+        private var hosts: [ThemePreviewScreen: UIHostingController<ThemeExpandedPage>] = [:]
+        private var navigation: [ThemePreviewScreen: ThemeExpandedNavigationController] = [:]
+        private var lastFavoritesLayout: Bool?
+        private var lastSelection: ThemePreviewScreen?
+        private var lastAppearance: ThemeExpandedAppearance?
+        private var lastInlineTitles: Bool?
+        private var lastReduceTransparency: Bool?
+
+        init(selection: Binding<ThemePreviewScreen>) { self.selection = selection }
+
+        func buildPages(appearance: ThemeExpandedAppearance, reduceTransparency: Bool) {
+            for page in ThemePreviewScreen.allCases {
+                let host = UIHostingController(rootView: ThemeExpandedPage(screen: page, appearance: appearance,
+                                                                           reduceTransparency: reduceTransparency))
+                host.title = page.rawValue
+                host.navigationItem.title = page.rawValue
+                let nav = ThemeExpandedNavigationController(rootViewController: host)
+                nav.sampleScreen = page
+                nav.tabBarItem = makeTab(page)
+                // These are display-only toolbar controls. Their handlers cannot
+                // invoke any install, refresh, source, or account operations.
+                if page == .installed {
+                    host.navigationItem.leftBarButtonItem = inertItem("plus", label: "Add app (preview)")
+                } else if page == .sources {
+                    host.navigationItem.rightBarButtonItem = inertItem("plus", label: "Add source (preview)")
+                } else if page == .favorites {
+                    host.navigationItem.rightBarButtonItem = inertItem("ellipsis.circle", label: "Favorite options (preview)")
+                }
+                hosts[page] = host
+                navigation[page] = nav
+            }
+        }
+
+        private func inertItem(_ symbol: String, label: String) -> UIBarButtonItem {
+            let item = UIBarButtonItem(image: UIImage(systemName: symbol), style: .plain,
+                                       target: nil, action: nil)
+            item.isEnabled = true
+            item.accessibilityLabel = label
+            return item
+        }
+
+        private func makeTab(_ page: ThemePreviewScreen) -> UITabBarItem {
+            let image: UIImage?
+            switch page {
+            case .news: image = UIImage(named: "News") ?? UIImage(systemName: "newspaper")
+            case .sources: image = UIImage(named: "Sources") ?? UIImage(systemName: "square.stack")
+            case .browse: image = UIImage(systemName: "bag")
+            case .installed: image = UIImage(named: "MyApps") ?? UIImage(systemName: "square.grid.2x2")
+            case .settings: image = UIImage(named: "Settings") ?? UIImage(systemName: "gearshape")
+            case .favorites: image = UIImage(systemName: "heart.fill")
+            }
+            let template = image?.withRenderingMode(.alwaysTemplate)
+            let item = UITabBarItem(title: page.rawValue, image: template, selectedImage: template)
+            item.accessibilityIdentifier = "theme.preview.full.tab.\(page.key)"
+            return item
+        }
+
+        func apply(to controller: UITabBarController, screen: ThemePreviewScreen,
+                   appearance: ThemeExpandedAppearance, favoritesLayout: Bool,
+                   inlineTitles: Bool, reduceTransparency: Bool) {
+            let layoutChanged = lastFavoritesLayout != favoritesLayout
+            if layoutChanged {
+                // Match FavoritesTabPreference's phone orders. UIKit supplies
+                // the genuine More screen for the sixth tab; no fake bar slots.
+                let order: [ThemePreviewScreen] = favoritesLayout
+                    ? [.sources, .browse, .installed, .favorites, .news, .settings]
+                    : [.news, .sources, .browse, .installed, .settings]
+                controller.setViewControllers(order.compactMap { navigation[$0] }, animated: false)
+                #if !os(tvOS)
+                controller.customizableViewControllers = []
+                #endif
+                lastFavoritesLayout = favoritesLayout
+                lastSelection = nil
+            }
+            if layoutChanged || lastAppearance != appearance || lastInlineTitles != inlineTitles ||
+                lastReduceTransparency != reduceTransparency {
+                let interface = appearance.uiStyle
+                controller.overrideUserInterfaceStyle = interface
+                controller.view.backgroundColor = appearance.ui(.background)
+                configureTabBar(controller.tabBar, appearance: appearance, opaque: reduceTransparency)
+                // More is native UIKit as well; use the preview palette.
+                #if !os(tvOS)
+                configureNavigation(controller.moreNavigationController, appearance: appearance,
+                                    inline: true, opaque: reduceTransparency)
+                #endif
+                for (page, host) in hosts {
+                    host.rootView = ThemeExpandedPage(screen: page, appearance: appearance,
+                                                      reduceTransparency: reduceTransparency)
+                    host.overrideUserInterfaceStyle = interface
+                    host.view.backgroundColor = appearance.ui(.background)
+                    guard let nav = navigation[page] else { continue }
+                    configureNavigation(nav, appearance: appearance, inline: inlineTitles, opaque: reduceTransparency)
+                    host.navigationItem.largeTitleDisplayMode = inlineTitles ? .never : .always
+                    if page == .installed {
+                        // Inline title shows the same readiness dot as the main app.
+                        host.navigationItem.titleView = nav.inlineMyAppsTitle(ink: appearance.titleInk)
+                    }
+                    nav.view.setNeedsLayout()
+                }
+                lastAppearance = appearance
+                lastInlineTitles = inlineTitles
+                lastReduceTransparency = reduceTransparency
+            }
+
+            if lastSelection != screen {
+                let target = !favoritesLayout && screen == .favorites ? .browse : screen
+                if let nav = navigation[target], controller.viewControllers?.contains(where: { $0 === nav }) == true {
+                    controller.selectedViewController = nav
+                }
+                lastSelection = screen
+            }
+        }
+
+        private func configureNavigation(_ nav: UINavigationController, appearance: ThemeExpandedAppearance,
+                                         inline: Bool, opaque: Bool) {
+            let bar = nav.navigationBar
+            nav.overrideUserInterfaceStyle = appearance.uiStyle
+            nav.view.backgroundColor = appearance.ui(.background)
+            #if !os(tvOS)
+            bar.prefersLargeTitles = !inline
+            #endif
+            let chrome = UINavigationBarAppearance()
+            let solid = opaque || appearance.glassStyle == .opaque
+            if solid { chrome.configureWithOpaqueBackground() } else { chrome.configureWithDefaultBackground() }
+            chrome.backgroundColor = appearance.ui(.navigation).withAlphaComponent(solid ? 1 : CGFloat(appearance.tint))
+            if solid { chrome.backgroundEffect = nil }
+            chrome.shadowColor = appearance.ui(.separator)
+            chrome.titleTextAttributes[.foregroundColor] = appearance.titleInk
+            #if !os(tvOS)
+            chrome.largeTitleTextAttributes[.foregroundColor] = appearance.titleInk
+            bar.scrollEdgeAppearance = chrome
+            bar.compactAppearance = chrome
+            bar.compactScrollEdgeAppearance = chrome
+            #endif
+            bar.standardAppearance = chrome
+            bar.tintColor = appearance.ui(.primary)
+        }
+
+        private func configureTabBar(_ bar: UITabBar, appearance: ThemeExpandedAppearance, opaque: Bool) {
+            bar.tintColor = appearance.ui(.primary)
+            #if !os(tvOS)
+            let chrome = UITabBarAppearance()
+            let solid = opaque || appearance.glassStyle == .opaque
+            if solid { chrome.configureWithOpaqueBackground() } else { chrome.configureWithDefaultBackground() }
+            chrome.backgroundColor = appearance.ui(.navigation).withAlphaComponent(solid ? 1 : CGFloat(appearance.tint))
+            if solid { chrome.backgroundEffect = nil }
+            chrome.shadowColor = appearance.ui(.separator)
+            bar.unselectedItemTintColor = appearance.ui(.secondaryText)
+            for states in [chrome.stackedLayoutAppearance, chrome.inlineLayoutAppearance, chrome.compactInlineLayoutAppearance] {
+                states.normal.iconColor = appearance.ui(.secondaryText)
+                states.normal.titleTextAttributes = [.foregroundColor: appearance.ui(.secondaryText)]
+                states.selected.iconColor = appearance.ui(.primary)
+                states.selected.titleTextAttributes = [.foregroundColor: appearance.ui(.primary)]
+            }
+            bar.standardAppearance = chrome
+            bar.scrollEdgeAppearance = chrome
+            #endif
+        }
+
+        func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+            // More's own list and navigation are intentionally left to UIKit.
+            guard let page = navigation.first(where: { $0.value === viewController })?.key else { return }
+            lastSelection = page
+            if selection.wrappedValue != page { selection.wrappedValue = page }
+        }
+    }
+}
+
+// Readiness dot is preview-only. Native nav bar owns its large title; use
+// public bounds/layout margins rather than inspecting private title subviews.
+private final class ThemeExpandedNavigationController: UINavigationController {
+    var sampleScreen: ThemePreviewScreen = .browse
+    private let readinessDot = UIView()
+
+    func inlineMyAppsTitle(ink: UIColor) -> UIView {
+        let label = UILabel()
+        label.text = "My Apps"; label.font = .systemFont(ofSize: 17, weight: .semibold)
+        label.textColor = ink
+        let dot = UIView()
+        dot.backgroundColor = .systemGreen; dot.layer.cornerRadius = 3
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([dot.widthAnchor.constraint(equalToConstant: 6),
+                                     dot.heightAnchor.constraint(equalToConstant: 6)])
+        let stack = UIStackView(arrangedSubviews: [label, dot])
+        stack.axis = .horizontal; stack.alignment = .top; stack.spacing = 3
+        stack.isAccessibilityElement = true
+        stack.accessibilityLabel = "My Apps, sample ready"
+        return stack
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        #if !os(tvOS)
+        let bar = navigationBar
+        let showDot = sampleScreen == .installed && bar.prefersLargeTitles && bar.bounds.height >= 76
+        if !showDot { readinessDot.isHidden = true; return }
+        if readinessDot.superview !== bar {
+            readinessDot.backgroundColor = .systemGreen; readinessDot.layer.cornerRadius = 3.5
+            readinessDot.isUserInteractionEnabled = false
+            readinessDot.isAccessibilityElement = true
+            readinessDot.accessibilityLabel = "Sample ready"
+            bar.addSubview(readinessDot)
+        }
+        let font = UIFont.systemFont(ofSize: 34, weight: .bold)
+        let titleWidth = ("My Apps" as NSString).size(withAttributes: [.font:font]).width
+        let leading = max(20, bar.layoutMargins.left)
+        let x = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? bar.bounds.width - leading - titleWidth - 7
+            : leading + titleWidth - 2
+        readinessDot.frame = CGRect(x: x, y: bar.bounds.height - 39, width: 7, height: 7)
+        readinessDot.isHidden = false
+        #endif
+    }
+}
+
+private struct ThemeExpandedPage: View {
+    let screen: ThemePreviewScreen
+    let appearance: ThemeExpandedAppearance
+    let reduceTransparency: Bool
+
+    private func c(_ role: ThemeColorRole) -> Color { appearance.color(role) }
+
+    var body: some View {
+        Group {
+            if screen == .settings {
+                ThemeExpandedSettingsTable(appearance: appearance)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) {
+                        switch screen {
+                        case .browse: browsePage
+                        case .installed: myAppsPage
+                        case .sources: sourcesPage
+                        case .news: newsPage
+                        case .favorites: favoritesPage
+                        case .settings: EmptyView()
+                        }
+                    }
+                    .padding(.horizontal, screen == .news ? 4 : 20)
+                    .padding(.top, 8).padding(.bottom, 24)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(c(.background).ignoresSafeArea())
+        .foregroundColor(c(.text))
+        .tint(c(.primary))
+        .environment(\.colorScheme, appearance.dark ? .dark : .light)
+        .accessibilityIdentifier("theme.preview.full.page.\(screen.key)")
+    }
+
+    private let sideStore = ThemeDemoApp(id: "sidestore", name: "SideStore", subtitle: "SideStore Team",
+                                        icon: "App", action: .free, favorite: true)
+    private let utilities = ThemeDemoApp(id: "utilities", name: "Sample Utilities", subtitle: "Utilities",
+                                         icon: "Toxic", action: .free)
+    private let player = ThemeDemoApp(id: "player", name: "Sample Player", subtitle: "Entertainment",
+                                      icon: "Galaxy", action: .free, favorite: true)
+
+    private func banner(_ app: ThemeDemoApp, on page: ThemePreviewScreen, heart: Bool = false) -> some View {
+        HStack(spacing: 0) {
+            ThemeBannerSample(screen: page, palette: appearance.palette, dark: appearance.dark,
+                              style: appearance.glassStyle, opacity: appearance.tint,
+                              opaque: reduceTransparency, demo: app)
+                .frame(height: 88)
+                .id(app.id + "-" + page.key)
+            if heart {
+                Image(systemName: app.favorite ? "heart.fill" : "heart")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(app.favorite ? c(.primary) : c(.secondaryText))
+                    .frame(width: 44, height: 88)
+                    .accessibilityLabel(app.favorite ? "Sample favorite" : "Sample not favorited")
+            }
+        }
+        .background {
+            // Leave the real banner material visible; only the separate heart slot
+            // needs an app-owned card backing.
+            if heart { RoundedRectangle(cornerRadius: 22).fill(c(.card).opacity(appearance.tint)) }
+        }
+    }
+
+    private func heading(_ title: String, action: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let action { Text(action).font(.subheadline.weight(.medium)).foregroundColor(c(.primary)) }
+        }
+    }
+
+    private var browsePage: some View {
+        Group {
+            VStack(alignment: .leading, spacing: 10) {
+                ThemeExpandedSearchField(appearance: appearance, placeholder: "Search")
+                    .frame(height: 45)
+                heading("Recently Updated")
+                banner(sideStore, on: .browse, heart: true)
+                banner(utilities, on: .browse, heart: true)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                heading("Categories")
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    category("Games", symbol: "gamecontroller.fill", tint: .systemBlue)
+                    category("Entertainment", symbol: "play.rectangle.fill", tint: .systemPurple)
+                    category("Utilities", symbol: "gearshape.fill", tint: .systemOrange)
+                    category("Lifestyle", symbol: "sparkles", tint: .systemTeal)
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                heading("Featured Apps")
+                HStack(spacing: 8) {
+                    Image("App").resizable().frame(width: 26, height: 26).clipShape(Circle())
+                    Text("SideStore Source").font(.headline)
+                    Spacer()
+                    Text("See All").font(.subheadline).foregroundColor(c(.primary))
+                }
+                banner(player, on: .browse, heart: true)
+                Text("Sample app description").font(.subheadline).foregroundColor(c(.secondaryText))
+                HStack(spacing: 10) {
+                    artworkTile("Galaxy")
+                    artworkTile("Aurora")
+                }
+            }
+        }
+    }
+
+    private func category(_ title: String, symbol: String, tint: UIColor) -> some View {
+        ThemeExpandedCategory(title: title, symbol: symbol, tint: tint)
+            .frame(height: 90)
+            .accessibilityLabel(title)
+    }
+
+    private func artworkTile(_ icon: String) -> some View {
+        Image(icon).resizable().scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .frame(maxWidth: .infinity)
+    }
+
+    private var myAppsPage: some View {
+        Group {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("No Updates Available").font(.headline)
+                    .foregroundColor(c(.text))
+                    .frame(maxWidth: .infinity).padding(.vertical, 18)
+                    .modifier(ThemeGlassControlSample(style: appearance.glassStyle, tint: c(.card),
+                                                      strength: appearance.tint, reduceTransparency: reduceTransparency))
+                ThemeExpandedInstalledHeader(title: "Active", action: "Refresh All", appearance: appearance)
+                    .frame(height: 44)
+                banner(ThemeDemoApp(id: "active1", name: "SideStore", subtitle: "0.7.0",
+                                    icon: "App", action: .healthy), on: .installed)
+                banner(ThemeDemoApp(id: "active2", name: "Sample Player", subtitle: "1.2",
+                                    icon: "Galaxy", action: .warning), on: .installed)
+                banner(ThemeDemoApp(id: "active3", name: "Sample Utilities", subtitle: "1.0",
+                                    icon: "Toxic", action: .expired), on: .installed)
+                HStack {
+                    Text("Refreshing apps").font(.caption).foregroundColor(c(.secondaryText))
+                    ProgressView(value: 0.65).tint(c(.primary))
+                    Text("65%").font(.caption.monospacedDigit()).foregroundColor(c(.secondaryText))
+                }.padding(.vertical, 3)
+                HStack {
+                    Spacer()
+                    Text("View App IDs").font(.subheadline).foregroundColor(c(.primary))
+                    Spacer()
+                }.padding(.top, 8)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ThemeExpandedInstalledHeader(title: "Inactive", action: "?", appearance: appearance)
+                    .frame(height: 44)
+                banner(ThemeDemoApp(id: "inactive1", name: "Sample Tools", subtitle: "1.0",
+                                    icon: "CyberCircuit", action: .activate), on: .installed)
+            }
+        }
+    }
+
+    private var sourcesPage: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            banner(ThemeDemoApp(id: "s1", name: "SideStore Source", subtitle: "Last Updated: Today",
+                                icon: "App", action: .none), on: .sources)
+            banner(ThemeDemoApp(id: "s2", name: "Sample Utilities Source", subtitle: "Last Updated: Yesterday",
+                                icon: "Toxic", action: .none), on: .sources)
+            banner(ThemeDemoApp(id: "s3", name: "Sample Games Source", subtitle: "Last Updated: Today",
+                                icon: "Galaxy", action: .none), on: .sources)
+            Text("View Recommended Sources").font(.body.weight(.medium))
+                .foregroundColor(c(.primary)).frame(maxWidth: .infinity).padding(.vertical, 12)
+        }
+    }
+
+    private var newsPage: some View {
+        Group {
+            VStack(spacing: 8) {
+                ThemeExpandedNewsCard(appearance: appearance, articleTitle: "SideStore updates",
+                                      caption: "Explore what's new in this sample release.",
+                                      artworkName: "Galaxy", publisherTintHex: "#304D9F")
+                    .aspectRatio(1.08, contentMode: .fit)
+                banner(sideStore, on: .browse).padding(.horizontal, 16)
+            }
+            VStack(spacing: 8) {
+                ThemeExpandedNewsCard(appearance: appearance, articleTitle: "Discover new apps",
+                                      caption: "Find useful apps and explore your sources.",
+                                      artworkName: "Aurora", publisherTintHex: "#206C59")
+                    .aspectRatio(1.08, contentMode: .fit)
+                banner(player, on: .browse).padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var favoritesPage: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ThemeExpandedSearchField(appearance: appearance, placeholder: "Search Favorites")
+                .frame(height: 45)
+            banner(sideStore, on: .favorites, heart: true)
+            banner(player, on: .favorites, heart: true)
+        }
+    }
+}
+
+private struct ThemeExpandedSearchField: UIViewRepresentable {
+    let appearance: ThemeExpandedAppearance
+    let placeholder: String
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let field = UISearchBar()
+        #if !os(tvOS)
+        field.searchBarStyle = .minimal
+        #endif
+        field.isUserInteractionEnabled = false
+        return field
+    }
+
+    func updateUIView(_ field: UISearchBar, context: Context) {
+        field.overrideUserInterfaceStyle = appearance.uiStyle
+        field.placeholder = placeholder
+        field.tintColor = appearance.ui(.primary)
+        #if !os(tvOS)
+        field.searchTextField.backgroundColor = appearance.ui(.card)
+        field.searchTextField.textColor = appearance.ui(.text)
+        field.searchTextField.attributedPlaceholder = NSAttributedString(string: placeholder,
+                                     attributes: [.foregroundColor: appearance.ui(.secondaryText)])
+        #endif
+    }
+}
+
+private struct ThemeExpandedCategory: UIViewRepresentable {
+    let title: String
+    let symbol: String
+    let tint: UIColor
+
+    func makeUIView(context: Context) -> LargeIconCollectionViewCell {
+        LargeIconCollectionViewCell(frame: .zero)
+    }
+
+    func updateUIView(_ cell: LargeIconCollectionViewCell, context: Context) {
+        cell.contentView.backgroundColor = tint
+        cell.textLabel.text = title
+        cell.imageView.image = UIImage(systemName: symbol)
+        cell.isUserInteractionEnabled = false
+    }
+}
+
+private struct ThemeExpandedInstalledHeader: UIViewRepresentable {
+    let title: String
+    let action: String
+    let appearance: ThemeExpandedAppearance
+
+    func makeUIView(context: Context) -> InstalledAppsCollectionHeaderView {
+        InstalledAppsCollectionHeaderView(frame: .zero)
+    }
+
+    func updateUIView(_ view: InstalledAppsCollectionHeaderView, context: Context) {
+        view.layoutMargins = .zero // enclosing preview layout supplies actual 20pt margins
+        view.textLabel.text = title
+        view.textLabel.textColor = appearance.ui(.text)
+        view.button.tintColor = appearance.ui(.primary)
+        view.button.setTitle(action, for: .normal)
+        view.isUserInteractionEnabled = false
+    }
+}
+
+// Load the actual News cell nib with local artwork. Do not call its model
+// configuration path; this deliberately cannot start image requests.
+private struct ThemeExpandedNewsCard: UIViewRepresentable {
+    let appearance: ThemeExpandedAppearance
+    let articleTitle: String
+    let caption: String
+    let artworkName: String
+    let publisherTintHex: String
+
+    @MainActor
+    final class Coordinator {
+        var cell: NewsCollectionViewCell?
+        var fallbackTitle: UILabel?
+        var fallbackCaption: UILabel?
+        var fallbackArtwork: UIImageView?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        let bundle = Bundle(for: NewsCollectionViewCell.self)
+        if bundle.url(forResource: "NewsCollectionViewCell", withExtension: "nib") != nil,
+           let cell = UINib(nibName: "NewsCollectionViewCell", bundle: bundle)
+            .instantiate(withOwner: nil, options: nil).first as? NewsCollectionViewCell {
+            context.coordinator.cell = cell
+            cell.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(cell)
+            NSLayoutConstraint.activate([
+                cell.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                cell.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                cell.topAnchor.constraint(equalTo: container.topAnchor),
+                cell.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            ])
+        } else {
+            // Catalyst/TV layouts with no matching nib still remain readable.
+            let title = UILabel(); title.font = .preferredFont(forTextStyle: .title2); title.numberOfLines = 2
+            let sub = UILabel(); sub.font = .preferredFont(forTextStyle: .subheadline); sub.numberOfLines = 0
+            let image = UIImageView(); image.contentMode = .scaleAspectFill; image.clipsToBounds = true
+            let stack = UIStackView(arrangedSubviews: [title, sub, image])
+            stack.axis = .vertical; stack.spacing = 12
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            image.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+            container.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+                stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+                stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 20),
+                stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -20)
+            ])
+            context.coordinator.fallbackTitle = title
+            context.coordinator.fallbackCaption = sub
+            context.coordinator.fallbackArtwork = image
+        }
+        container.isUserInteractionEnabled = false
+        return container
+    }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        container.overrideUserInterfaceStyle = appearance.uiStyle
+        let publisher = UIColor(hex: publisherTintHex) ?? .systemBlue
+        let surface = appearance.classicNews ? publisher : appearance.ui(.card)
+        let ink = appearance.classicNews ? UIColor.white : appearance.ui(.text)
+        let quiet = appearance.classicNews ? UIColor.white.withAlphaComponent(0.75) : appearance.ui(.secondaryText)
+        let stroke = appearance.newsBorders && !appearance.classicNews
+        let image = UIImage(named: artworkName) ?? UIImage(named: "App")
+        if let cell = context.coordinator.cell {
+            cell.titleLabel.text = articleTitle
+            cell.captionLabel.text = caption
+            cell.titleLabel.textColor = ink
+            cell.captionLabel.textColor = quiet
+            cell.captionLabel.alpha = 1
+            cell.imageView.image = image
+            cell.imageView.contentMode = .scaleAspectFill
+            cell.contentBackgroundView.backgroundColor = surface
+            cell.contentBackgroundView.layer.borderColor = stroke ? publisher.cgColor : nil
+            cell.contentBackgroundView.layer.borderWidth = stroke ? 1 : 0
+        } else {
+            container.backgroundColor = surface
+            container.layer.cornerRadius = 30
+            container.layer.borderColor = stroke ? publisher.cgColor : nil
+            container.layer.borderWidth = stroke ? 1 : 0
+            context.coordinator.fallbackTitle?.text = articleTitle
+            context.coordinator.fallbackTitle?.textColor = ink
+            context.coordinator.fallbackCaption?.text = caption
+            context.coordinator.fallbackCaption?.textColor = quiet
+            context.coordinator.fallbackArtwork?.image = image
+        }
+    }
+}
+
+// An actual inset-grouped UITableView matching the main Settings rows, but with
+// fixed local values, no account/store/provisioning data, and inert controls.
+private struct ThemeExpandedSettingsTable: UIViewRepresentable {
+    let appearance: ThemeExpandedAppearance
+
+    func makeCoordinator() -> Coordinator { Coordinator(appearance: appearance) }
+
+    func makeUIView(context: Context) -> UITableView {
+        #if os(tvOS)
+        let table = UITableView(frame: .zero, style: .grouped)
+        #else
+        let table = UITableView(frame: .zero, style: .insetGrouped)
+        #endif
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        table.allowsSelection = false
+        table.rowHeight = max(51, UIFont.preferredFont(forTextStyle: .body).lineHeight + 24)
+        table.estimatedRowHeight = 51
+        return table
+    }
+
+    func updateUIView(_ table: UITableView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.appearance = appearance
+        table.overrideUserInterfaceStyle = appearance.uiStyle
+        table.backgroundColor = appearance.ui(.background)
+        table.separatorColor = appearance.ui(.separator)
+        table.rowHeight = max(51, UIFont.preferredFont(forTextStyle: .body).lineHeight + 24)
+        table.tintColor = appearance.ui(.primary)
+        // Only sample rows, never the real Settings table or its operations.
+        table.reloadData()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
+        var appearance: ThemeExpandedAppearance
+        private struct Row {
+            let title: String
+            var toggle: Bool? = nil
+            var navigates = true
+        }
+        private let sections: [(String, [Row])] = [
+            ("Account", [Row(title: "Sign in with Apple ID")]),
+            ("Support SideStore", [Row(title: "Support the team")]),
+            ("General", [Row(title: "Change App Icon"), Row(title: "Favorites"),
+                         Row(title: "Background Refresh", toggle: true),
+                         Row(title: "Disable Idle Timeout", toggle: false),
+                         Row(title: "Allow Siri To Refresh Apps…")]),
+            ("Techy Things", [Row(title: "Health Check"), Row(title: "View Error Log"),
+                              Row(title: "Storage Explorer"), Row(title: "Clear Data Cache…")]),
+            ("Advanced", [Row(title: "Pairing File Management"), Row(title: "Anisette Servers"),
+                          Row(title: "Connection Config"), Row(title: "Backup & Restore"),
+                          Row(title: "User Customizations"), Row(title: "Developer Options")])
+        ]
+
+        init(appearance: ThemeExpandedAppearance) { self.appearance = appearance }
+
+        func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+            sections[section].1.count
+        }
+        func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+            sections[section].0
+        }
+        func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+            (view as? UITableViewHeaderFooterView)?.textLabel?.textColor = appearance.ui(.secondaryText)
+        }
+        func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "ThemeLocalSetting") ??
+                UITableViewCell(style: .value1, reuseIdentifier: "ThemeLocalSetting")
+            let row = sections[indexPath.section].1[indexPath.row]
+            cell.backgroundColor = appearance.ui(.card)
+            cell.textLabel?.text = row.title
+            cell.textLabel?.textColor = appearance.ui(.text)
+            cell.textLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.textLabel?.adjustsFontForContentSizeCategory = true
+            cell.detailTextLabel?.text = nil
+            cell.detailTextLabel?.textColor = appearance.ui(.secondaryText)
+            cell.accessoryView = nil
+            cell.accessoryType = row.navigates ? .disclosureIndicator : .none
+            cell.selectionStyle = .none
+            cell.tintColor = appearance.ui(.primary)
+            if let enabled = row.toggle {
+                cell.accessoryType = .none
+                #if !os(tvOS)
+                let control = UISwitch()
+                control.isOn = enabled; control.onTintColor = appearance.ui(.primary)
+                control.isUserInteractionEnabled = false
+                control.accessibilityLabel = row.title
+                cell.accessoryView = control
+                #else
+                cell.detailTextLabel?.text = enabled ? "On" : "Off"
+                #endif
+            }
+            return cell
         }
     }
 }
