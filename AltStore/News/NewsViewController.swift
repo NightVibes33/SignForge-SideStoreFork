@@ -19,7 +19,7 @@ private final class AppBannerFooterView: UICollectionReusableView
     
     var publisherTint: UIColor?
     func refreshTheme() {
-        bannerView.tintColor = ThemeManager.shared.configuration == .standard ? publisherTint : .themePrimary
+        bannerView.tintColor = ThemeManager.shared.configuration.isClassicAppearance ? publisherTint : .themePrimary
     }
 
     let iconRequest = ReusableArtworkRequest()
@@ -213,7 +213,7 @@ class NewsViewController: UICollectionViewController
     }
 
     @objc private func refreshTheme() {
-        let custom = ThemeManager.shared.configuration != .standard
+        let custom = !ThemeManager.shared.configuration.isClassicAppearance
         collectionView.backgroundColor = .themeBackground
         view.tintColor = .themePrimary
         retryButton?.tintColor = .themePrimary
@@ -660,7 +660,7 @@ extension NewsViewController
         
         if let externalURL = newsItem.externalURL
         {
-            self.openWebURL(externalURL, preferredTintColor: ThemeManager.shared.configuration == .standard ? newsItem.tintColor : .themePrimary)
+            self.openWebURL(externalURL, preferredTintColor: ThemeManager.shared.configuration.isClassicAppearance ? newsItem.tintColor : .themePrimary)
         }
         else if let storeApp = newsItem.storeApp
         {
@@ -784,7 +784,7 @@ extension NewsViewController: UIViewControllerPreviewingDelegate
             
             if let externalURL = newsItem.externalURL
             {
-                return self.makeWebViewController(for: externalURL, preferredTintColor: ThemeManager.shared.configuration == .standard ? newsItem.tintColor : .themePrimary)
+                return self.makeWebViewController(for: externalURL, preferredTintColor: ThemeManager.shared.configuration.isClassicAppearance ? newsItem.tintColor : .themePrimary)
             }
             else if let storeApp = newsItem.storeApp
             {

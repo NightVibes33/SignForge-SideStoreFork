@@ -1,0 +1,20 @@
+name: Settings live theme source checks
+on:
+  push:
+    branches:
+      - audit/settings-live-theme
+  workflow_dispatch:
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Swift toolchain
+        run: swift --version
+      - name: Check Settings item inheritance and per-role live palette
+        run: python3 scripts/ci/test_settings_live_theme.py
+      - name: Preserve global appearance and native glass source regressions
+        run: |
+          python3 scripts/ci/test_theme_surfaces.py
+          python3 scripts/ci/test_glass_chrome.py

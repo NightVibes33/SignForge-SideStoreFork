@@ -9,12 +9,17 @@
 import SwiftUI
 import Minimuxer
 
-private extension Color {
-    static var settingsRowBackground: Color { Color(uiColor: .themeCard) }
-    static var settingsDivider: Color { Color(uiColor: .themeSeparator) }
-}
-
 struct UserCustomizationsView: View {
+    // Observe the committed palette in this view itself: the parent hosting
+    // modifier alone cannot force SwiftUI's cached row styles to update.
+    @ObservedObject private var themeManager = ThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    private func themeColor(_ role: ThemeColorRole) -> Color {
+        let palette = themeManager.configuration.effectivePalette(dark: colorScheme == .dark)
+        return Color(uiColor: UIColor(hex: palette[role]) ?? .label)
+    }
+
     @State private var showingThemeEditor = false
     #if os(iOS)
     @AppStorage(FavoritesTabPreference.key) private var showsFavoritesTab = false
@@ -88,26 +93,29 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("APPEARANCE & THEMES")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     SwiftUI.Button(action: { showingThemeEditor = true }) {
                         HStack {
                             Text("Theme Manager")
                                 .font(.headline)
-                                .foregroundColor(Color(uiColor: .themeText))
+                                .foregroundColor(themeColor(.text))
                             Spacer()
                             HStack(spacing: 6) {
                                 Circle()
-                                    .fill(Color(uiColor: .themePrimary))
+                                    .fill(themeColor(.primary))
                                     .frame(width: 14, height: 14)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                    .foregroundColor(themeColor(.secondaryText))
                             }
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 14)
+                        // Keep the sheet attached to a stable Button while only its label
+                        // changes material. This also preserves the full padded hit area.
+                        .sideStoreMaterialSurface(cornerRadius: 14, nativeControl: true, systemSolid: true)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -125,25 +133,23 @@ struct UserCustomizationsView: View {
                         .navigationViewStyle(.stack)
                         .sideStoreThemedContent()
                     }
-                    .background(Color.settingsRowBackground)
-                    .cornerRadius(14)
                     
                     #if os(iOS)
                     Toggle(isOn: $showsFavoritesTab) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Show Favorites Tab")
                                 .font(.headline)
-                                .foregroundColor(Color(uiColor: .themeText))
+                                .foregroundColor(themeColor(.text))
                             Text("Applies next launch. On iPhone, News and Settings move to More. Favorites stays available in Settings.")
                                 .font(.footnote)
-                                .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                .foregroundColor(themeColor(.secondaryText))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .tint(Color(uiColor: .themePrimary))
+                    .tint(themeColor(.primary))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                     .accessibilityIdentifier("favorites.separateTab")
                     #endif
@@ -153,7 +159,7 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ANISETTE")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -175,11 +181,11 @@ struct UserCustomizationsView: View {
                             HStack {
                                 Text("Anisette Client Configuration")
                                     .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(Color(uiColor: .themeText))
+                                    .foregroundColor(themeColor(.text))
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                    .foregroundColor(themeColor(.secondaryText))
                             }
                             .padding(.horizontal, 16)
                             .frame(height: 50)
@@ -197,7 +203,7 @@ struct UserCustomizationsView: View {
                                         .foregroundColor(.red)
                                     Text("Clear local Anisette provisioning data from Keychain")
                                         .font(.system(size: 12, weight: .regular))
-                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                        .foregroundColor(themeColor(.secondaryText))
                                 }
                                 Spacer()
                                 Image(systemName: "trash")
@@ -209,7 +215,7 @@ struct UserCustomizationsView: View {
                             .frame(minHeight: 50)
                         }
                     }
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                 }
 
@@ -217,7 +223,7 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("SIDESIGN")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -225,17 +231,17 @@ struct UserCustomizationsView: View {
                             HStack {
                                 Text("SideSign Client Configuration")
                                     .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(Color(uiColor: .themeText))
+                                    .foregroundColor(themeColor(.text))
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                    .foregroundColor(themeColor(.secondaryText))
                             }
                             .padding(.horizontal, 16)
                             .frame(height: 50)
                         }
                     }
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                 }
 
@@ -246,7 +252,7 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("APP VERIFICATION")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -322,7 +328,7 @@ struct UserCustomizationsView: View {
                         .disabled(appVerificationDisabled)
                         .opacity(appVerificationDisabled ? 0.5 : 1.0)
                     }
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                 }
 
@@ -330,7 +336,7 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("EMPROXY & WIREGUARD")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -338,12 +344,12 @@ struct UserCustomizationsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Export WireGuard Config")
                                     .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(Color(uiColor: .themeText))
+                                    .foregroundColor(themeColor(.text))
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Text("Exports SideStore.conf to import into WireGuard VPN app")
                                     .font(.system(size: 12, weight: .regular))
-                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                    .foregroundColor(themeColor(.secondaryText))
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -351,7 +357,7 @@ struct UserCustomizationsView: View {
                             SwiftUI.Button(action: { exportWireGuardConfig() }) {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.system(size: 22, weight: .semibold))
-                                    .foregroundColor(Color(uiColor: .themeText))
+                                    .foregroundColor(themeColor(.text))
                                     .frame(width: 55, alignment: .center)
                             }
                         }
@@ -373,7 +379,7 @@ struct UserCustomizationsView: View {
                             )
                         )
                     }
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                 }
 
@@ -384,7 +390,7 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("MINIMUXER BACKEND")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -402,12 +408,12 @@ struct UserCustomizationsView: View {
                                 HStack {
                                     Text(backend.rawValue)
                                         .font(.system(size: 17, weight: .bold))
-                                        .foregroundColor(Color(uiColor: .themeText))
+                                        .foregroundColor(themeColor(.text))
                                     Spacer()
                                     if selectedBackend == backend {
                                         Image(systemName: "checkmark")
                                             .font(.system(size: 16, weight: .bold))
-                                            .foregroundColor(Color(uiColor: .themePrimary))
+                                            .foregroundColor(themeColor(.primary))
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -418,7 +424,7 @@ struct UserCustomizationsView: View {
                             }
                         }
                     }
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                 }
 
@@ -426,7 +432,7 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("BACKGROUND SERVICE")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -449,16 +455,16 @@ struct UserCustomizationsView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(mode.displayName)
                                             .font(.system(size: 17, weight: .bold))
-                                            .foregroundColor(isBackgroundServiceEnabled ? Color(uiColor: .themeText) : Color(uiColor: .themeSecondaryText))
+                                            .foregroundColor(isBackgroundServiceEnabled ? themeColor(.text) : themeColor(.secondaryText))
                                         Text(mode.subtitle)
                                             .font(.system(size: 13))
-                                            .foregroundColor(Color(uiColor: .themeSecondaryText).opacity(isBackgroundServiceEnabled ? 1 : 0.65))
+                                            .foregroundColor(themeColor(.secondaryText).opacity(isBackgroundServiceEnabled ? 1 : 0.65))
                                     }
                                     Spacer()
                                     if selectedBackgroundServiceMode == mode {
                                         Image(systemName: "checkmark")
                                             .font(.system(size: 16, weight: .bold))
-                                            .foregroundColor(isBackgroundServiceEnabled ? Color(uiColor: .themePrimary) : Color(uiColor: .themeSecondaryText))
+                                            .foregroundColor(isBackgroundServiceEnabled ? themeColor(.primary) : themeColor(.secondaryText))
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -471,7 +477,7 @@ struct UserCustomizationsView: View {
                             }
                         }
                     }
-                    .background(Color.settingsRowBackground)
+                    .background(themeColor(.card))
                     .cornerRadius(14)
                 }
             }
@@ -479,7 +485,7 @@ struct UserCustomizationsView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Color(uiColor: .themeBackground).ignoresSafeArea())
+        .background(themeColor(.background).ignoresSafeArea())
         .navigationTitle("User Customizations")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.large)
@@ -576,19 +582,19 @@ struct UserCustomizationsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Color(uiColor: .themeText))
+                    .foregroundColor(themeColor(.text))
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle = subtitle {
                     Text(subtitle)
                         .font(.system(size: 12, weight: .regular))
-                        .foregroundColor(Color(uiColor: .themeSecondaryText))
+                        .foregroundColor(themeColor(.secondaryText))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
-                .tint(.green)
+                .tint(themeColor(.primary))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -608,12 +614,12 @@ struct UserCustomizationsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(Color(uiColor: .themeText))
+                        .foregroundColor(themeColor(.text))
                         .fixedSize(horizontal: false, vertical: true)
                     if let subtitle = subtitle {
                         Text(subtitle)
                             .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(Color(uiColor: .themeSecondaryText))
+                            .foregroundColor(themeColor(.secondaryText))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -621,12 +627,12 @@ struct UserCustomizationsView: View {
                 HStack {
                     Text(value.isEmpty ? placeholder : (unit != nil ? "\(value) \(unit!)" : value))
                         .font(.system(size: 15))
-                        .foregroundColor(value.isEmpty ? Color(uiColor: .themeSecondaryText) : Color(uiColor: .themeText))
+                        .foregroundColor(value.isEmpty ? themeColor(.secondaryText) : themeColor(.text))
                     Spacer()
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(uiColor: .themeSecondaryText).opacity(0.08))
+                .background(themeColor(.secondaryText).opacity(0.08))
                 .cornerRadius(8)
             }
             .padding(.horizontal, 16)
@@ -639,7 +645,7 @@ struct UserCustomizationsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("CELLULAR REFRESH")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color(uiColor: .themeSecondaryText))
+                .foregroundColor(themeColor(.secondaryText))
                 .padding(.horizontal, 16)
 
             VStack(spacing: 0) {
@@ -710,7 +716,7 @@ struct UserCustomizationsView: View {
                     .padding(.vertical, 12)
                 }
             }
-            .background(Color.settingsRowBackground)
+            .background(themeColor(.card))
             .cornerRadius(14)
         }
     }
@@ -822,7 +828,7 @@ struct UserCustomizationsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("GENERAL")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color(uiColor: .themeSecondaryText))
+                .foregroundColor(themeColor(.secondaryText))
                 .padding(.horizontal, 16)
             
             VStack(spacing: 0) {
@@ -851,7 +857,7 @@ struct UserCustomizationsView: View {
                 HStack {
                     Text("Customize Extensions")
                         .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(Color(uiColor: .themeText))
+                        .foregroundColor(themeColor(.text))
                     Spacer()
                     Picker("", selection: customizeAppExtensionsBinding) {
                         ForEach(AppExtensionCustomization.allCases) { (option: AppExtensionCustomization) in
@@ -859,7 +865,7 @@ struct UserCustomizationsView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .tint(Color(uiColor: .themePrimary))
+                    .tint(themeColor(.primary))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -870,7 +876,7 @@ struct UserCustomizationsView: View {
                 HStack {
                     Text("Default Import Mode")
                         .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(Color(uiColor: .themeText))
+                        .foregroundColor(themeColor(.text))
                     Spacer()
                     Picker("", selection: appImportSourceModeBinding) {
                         ForEach(AppImportSourceMode.allCases) { (option: AppImportSourceMode) in
@@ -878,7 +884,7 @@ struct UserCustomizationsView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .tint(Color(uiColor: .themePrimary))
+                    .tint(themeColor(.primary))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -1046,7 +1052,7 @@ struct UserCustomizationsView: View {
                 .disabled(!customizeEntitlements)
                 .opacity(!customizeEntitlements ? 0.4 : 1.0)
             }
-            .background(Color.settingsRowBackground)
+            .background(themeColor(.card))
             .cornerRadius(14)
         }
     }
@@ -1055,7 +1061,7 @@ struct UserCustomizationsView: View {
 
     private var divider: some View {
         Rectangle()
-            .fill(Color.settingsDivider)
+            .fill(themeColor(.separator))
             .frame(height: 0.5)
             .padding(.horizontal, 16)
     }

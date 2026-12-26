@@ -1,7 +1,7 @@
 name: Global appearance and persistence simulator UI test
 on:
   push:
-    branches: [audit/global-theme, audit/theme-expiry-color]
+    branches: [audit/global-theme, audit/theme-expiry-color, audit/glass-candidate]
   workflow_dispatch:
 permissions:
   contents: read

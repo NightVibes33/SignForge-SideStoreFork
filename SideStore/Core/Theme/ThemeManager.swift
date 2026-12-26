@@ -53,8 +53,8 @@ public final class ThemeManager: ObservableObject {
         didSet {
             guard configuration != oldValue else { return }
             SideStorePaletteSnapshot.shared.replace(configuration)
-            if let data = try? preferences.saveActive(configuration) {
-                publishWidgetSnapshot(data)
+            if (try? preferences.saveActive(configuration)) != nil {
+                publishWidgetSnapshot()
             }
             NotificationCenter.default.post(name: Self.themeDidChangeNotification, object: primaryColor)
         }
@@ -70,7 +70,7 @@ public final class ThemeManager: ObservableObject {
         configuration = initial
         savedThemes = storage.loadLibrary()
         SideStorePaletteSnapshot.shared.replace(initial)
-        if let encoded = try? storage.saveActive(initial) { publishWidgetSnapshot(encoded) }
+        if (try? storage.saveActive(initial)) != nil { publishWidgetSnapshot() }
     }
 
     /// Supports existing callers that still edit only one shared accent.
@@ -102,10 +102,7 @@ public final class ThemeManager: ObservableObject {
         return true
     }
     public func applyPreset(_ preset: ThemePreset) {
-        var next = preset.configuration
-        next.appearance = configuration.appearance
-        next.materialOpacity = configuration.materialOpacity
-        configuration = next
+        configuration = configuration.applyingPreset(preset)
     }
     public func resetToDefault() { configuration = .standard }
 
@@ -128,11 +125,18 @@ public final class ThemeManager: ObservableObject {
         savedThemes = next
     }
 
-    private func publishWidgetSnapshot(_ encoded: Data) {
+    private func publishWidgetSnapshot() {
         #if os(iOS) && canImport(WidgetKit)
         guard let group = WidgetDataManager.sharedDefaults else { return }
         let key = ThemeConfiguration.widgetDefaultsKey
-        let next: Data? = configuration == .standard ? nil : encoded
+        let snapshot = configuration.widgetAppearanceConfiguration
+        let next: Data?
+        if snapshot.isClassicAppearance {
+            next = nil
+        } else {
+            guard let encoded = try? snapshot.encoded() else { return }
+            next = encoded
+        }
         guard group.data(forKey: key) != next else { return }
         if let next { group.set(next, forKey:key) } else { group.removeObject(forKey:key) }
         widgetReload?.cancel()

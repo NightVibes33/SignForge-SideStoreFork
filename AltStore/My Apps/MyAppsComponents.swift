@@ -8,6 +8,42 @@
 
 @preconcurrency import UIKit
 
+/// Repeated static cards use at most one cached blur effect, never a native
+/// glass rendering surface per cell. The original nib effect is restored when
+/// returning to System, including after Opaque or Reduce Transparency.
+@MainActor
+final class MyAppsCardMaterial {
+    private var originalEffect: UIVisualEffect?
+    private var appliedStyle: ThemeGlassStyle?
+    private var appliedOpaque = false
+
+    func apply(to view: UIVisualEffectView, configuration: ThemeConfiguration) {
+        let style = configuration.glassStyle
+        let opaque = SideStoreChrome.usesOpaqueMaterial
+        if appliedStyle == nil {
+            originalEffect = view.effect
+            // Do not even reassign the original nib effect on the first
+            // unchanged System presentation.
+            if style == .system && !opaque {
+                appliedStyle = style
+                appliedOpaque = false
+                return
+            }
+        }
+        guard appliedStyle != style || appliedOpaque != opaque else { return }
+        appliedStyle = style
+        appliedOpaque = opaque
+
+        if opaque {
+            view.effect = nil
+        } else if style == .system {
+            view.effect = originalEffect
+        } else {
+            view.effect = UIBlurEffect(style: SideStoreChrome.materialBlurStyle(system: .regular))
+        }
+    }
+}
+
 final class InstalledAppCollectionViewCell: UICollectionViewCell
 {
     var bundleIdentifier: String?
@@ -21,7 +57,7 @@ final class InstalledAppCollectionViewCell: UICollectionViewCell
     }
 
     func refreshTheme() {
-        let custom = ThemeManager.shared.configuration != .standard
+        let custom = !ThemeManager.shared.configuration.isClassicAppearance
         tintColor = inactive
             ? (custom ? .themeSecondaryText : .gray)
             : (custom ? .themePrimary : (publisherTint ?? .altPrimary))
@@ -103,6 +139,7 @@ final class NoUpdatesCollectionViewCell: UICollectionViewCell
     @IBOutlet var blurView: UIVisualEffectView!
     @IBOutlet var textLabel: UILabel!
     @IBOutlet var button: UIButton!
+    private let cardMaterial = MyAppsCardMaterial()
     
     override func awakeFromNib()
     {
@@ -116,20 +153,31 @@ final class NoUpdatesCollectionViewCell: UICollectionViewCell
         
         self.button.setTitle("", for: .normal)
         self.button.setImage(image, for: .normal)
+        #if !os(tvOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceTransparencyChanged(_:)),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        #endif
     }
+
+    #if !os(tvOS)
+    @objc private func reduceTransparencyChanged(_ notification: Notification) {
+        guard window != nil else { return }
+        refreshTheme()
+    }
+    #endif
 
     func refreshTheme() {
         let config = ThemeManager.shared.configuration
-        if config == .standard {
+        cardMaterial.apply(to: blurView, configuration: config)
+        if config.isClassicAppearance && config.glassStyle == .system && !SideStoreChrome.usesOpaqueMaterial {
             blurView.backgroundColor = .altPrimary
             blurView.contentView.backgroundColor = UIColor(resource: .blurTint)
-            textLabel.textColor = .altPrimary
         } else {
-            let opacity: CGFloat = UIAccessibility.isReduceTransparencyEnabled ? 1 : CGFloat(config.materialOpacity)
             blurView.backgroundColor = nil
-            blurView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(opacity)
-            textLabel.textColor = .themeText
+            blurView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(SideStoreChrome.materialTintOpacity)
         }
+        // Color classification ignores the material style itself.
+        textLabel.textColor = config.isClassicAppearance ? .altPrimary : .themeText
         button.tintColor = .themeSecondary
     }
 }

@@ -1,0 +1,22 @@
+name: Glass appearance model
+on:
+  push:
+    branches:
+      - audit/glass-model
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Existing theme native model regressions
+        run: |
+          swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/theme-core/main.swift -o "$RUNNER_TEMP/theme-core"
+          "$RUNNER_TEMP/theme-core"
+      - name: Glass and News model compatibility regressions
+        run: |
+          swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/glass-model/main.swift -o "$RUNNER_TEMP/glass-model"
+          "$RUNNER_TEMP/glass-model"

@@ -24,23 +24,33 @@ final class NewsCollectionViewCell: UICollectionViewCell
 
     func refreshTheme() {
         guard let articleTint else { return }
-        if ThemeManager.shared.configuration == .standard {
-            // Preserve the original publisher-colored story card in Classic.
+        let configuration = ThemeManager.shared.configuration
+        if configuration.isClassicAppearance {
+            // Preserve the original publisher-filled story card in Classic.
             contentBackgroundView.backgroundColor = articleTint
-            contentBackgroundView.layer.borderWidth = 0
-            contentBackgroundView.layer.borderColor = nil
             titleLabel.textColor = .white
             captionLabel.textColor = .white
             captionLabel.alpha = 0.75
         } else {
             contentBackgroundView.backgroundColor = .themeCard
-            // Keep the publisher's color visible without painting it behind arbitrary user-selected text.
-            contentBackgroundView.layer.borderWidth = 1
-            contentBackgroundView.layer.borderColor = articleTint.cgColor
             titleLabel.textColor = .themeText
             captionLabel.textColor = .themeSecondaryText
             captionLabel.alpha = 1
         }
+
+        // The source-colored stroke is decorative, not part of the artwork,
+        // palette, or status indicators. Always clear both layer properties
+        // when disabled so reused cells cannot retain a previous source tint.
+        let showBorder = !configuration.isClassicAppearance && configuration.showsNewsColorBorders
+        contentBackgroundView.layer.borderWidth = showBorder ? 1 : 0
+        contentBackgroundView.layer.borderColor = showBorder ? articleTint.cgColor : nil
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        articleTint = nil
+        contentBackgroundView.layer.borderWidth = 0
+        contentBackgroundView.layer.borderColor = nil
     }
 
     func updateTitleFont() {

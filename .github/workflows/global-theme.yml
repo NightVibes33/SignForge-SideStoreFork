@@ -1,7 +1,7 @@
 name: Global SideStore appearance and reliability
 on:
   push:
-    branches: [audit/global-theme, audit/theme-expiry-color, audit/favorites-candidate]
+    branches: [audit/global-theme, audit/theme-expiry-color, audit/favorites-candidate, audit/glass-candidate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,11 +37,22 @@ jobs:
           "$RUNNER_TEMP/theme-model-tests"
           python3 scripts/ci/theme-regression/run.py
       - name: Favorites model persistence and identity regressions
-        if: github.ref_name == 'audit/favorites-candidate'
+        if: github.ref_name == 'audit/favorites-candidate' || github.ref_name == 'audit/glass-candidate'
         run: |
           swiftc SideStore/Core/Favorites/FavoritesModel.swift scripts/ci/favorites-model/main.swift -o "$RUNNER_TEMP/favorites-model-tests"
           "$RUNNER_TEMP/favorites-model-tests"
           python3 scripts/ci/test_favorites_routing.py
+      - name: Liquid Glass and live header regression suites
+        if: github.ref_name == 'audit/glass-candidate'
+        run: |
+          swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/glass-model/main.swift -o "$RUNNER_TEMP/glass-model"
+          "$RUNNER_TEMP/glass-model"
+          swiftc SideStore/Views/SplashIconCatalog.swift scripts/ci/test_splash_icon_catalog.swift -o "$RUNNER_TEMP/splash-icon-tests"
+          "$RUNNER_TEMP/splash-icon-tests"
+          python3 scripts/ci/test_glass_chrome.py
+          python3 scripts/ci/test_settings_live_theme.py
+          python3 Tests/UIReliability/news_border.py
+          python3 Tests/UIReliability/myapps_heading.py
       - name: Shipping Browse query against a synthetic 120-source SQLite catalog
         run: python3 nightly-browse-fix/test-catalog-query.py
       - name: Source refresh, source export and storage regressions

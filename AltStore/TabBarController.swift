@@ -717,8 +717,17 @@ private extension TabBarController
         
         let key = ObjectIdentifier(root)
         let current = root.navigationItem.largeTitleDisplayMode
+        let ownsMyAppsHeading = root is MyAppsViewController
         
-        if showing
+        if ownsMyAppsHeading
+        {
+            // My Apps renders its own collection heading and inline title. Never
+            // restore its storyboard large title when the grouped sidebar closes.
+            // Keep the existing navigation-bar preference for pushed children.
+            let desiredPrefers = showing ? false : (self.originalPrefersLargeTitles[ObjectIdentifier(navigationController)] ?? true)
+            guard current != .never || navigationController.navigationBar.prefersLargeTitles != desiredPrefers else { return }
+        }
+        else if showing
         {
             guard current != .never || navigationController.navigationBar.prefersLargeTitles else { return }
             if self.originalTitleModes[key] == nil { self.originalTitleModes[key] = current }
@@ -757,9 +766,13 @@ private extension TabBarController
         {
             guard let root = navigationController.viewControllers.first else { continue }
             let key = ObjectIdentifier(root)
+            let ownsMyAppsHeading = root is MyAppsViewController
             
-            if let scrollView = Self.scrollView(of: root), scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 2
-            {
+            if ownsMyAppsHeading {
+                // Its collection heading owns its scroll position, not the native
+                // large-title correction used by the other tabs.
+                self.needsTopSnap.remove(key)
+            } else if let scrollView = Self.scrollView(of: root), scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 2 {
                 self.needsTopSnap.insert(key)
             }
             
@@ -774,12 +787,12 @@ private extension TabBarController
                 navigationController.navigationBar.prefersLargeTitles = desiredPrefers
             }
             
-            if self.originalTitleModes[key] == nil
+            if !ownsMyAppsHeading, self.originalTitleModes[key] == nil
             {
                 self.originalTitleModes[key] = root.navigationItem.largeTitleDisplayMode
             }
             
-            let desired: UINavigationItem.LargeTitleDisplayMode = sidebarShowing ? .never : (self.originalTitleModes[key] ?? .automatic)
+            let desired: UINavigationItem.LargeTitleDisplayMode = (sidebarShowing || ownsMyAppsHeading) ? .never : (self.originalTitleModes[key] ?? .automatic)
             if root.navigationItem.largeTitleDisplayMode != desired
             {
                 root.navigationItem.largeTitleDisplayMode = desired

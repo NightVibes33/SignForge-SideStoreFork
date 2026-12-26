@@ -75,6 +75,127 @@ enum BackupExportStaging {
 }
 // MARK: - End backup UI ownership
 
+// MARK: - Owned My Apps heading geometry (Foundation only)
+private enum MyAppsHeadingGeometry {
+    static func showsInline(relativeOffset: CGFloat, headerHeight: CGFloat) -> Bool {
+        headerHeight <= 0 || relativeOffset >= headerHeight - 0.5
+    }
+
+    /// Keep the same content position when the sidebar removes or restores the
+    /// scrolling title. A user at the top stays at the top, rather than being
+    /// unexpectedly scrolled past the title.
+    static func adjustedRelativeOffset(_ offset: CGFloat, oldHeight: CGFloat, newHeight: CGFloat) -> CGFloat {
+        guard offset > 0, oldHeight != newHeight else { return offset }
+        if oldHeight > 0 && offset < oldHeight {
+            return offset / oldHeight * newHeight
+        }
+        return max(0, offset + newHeight - oldHeight)
+    }
+}
+// MARK: - End owned My Apps heading geometry
+
+/// A public, app-owned title and status indicator. Never inserted into or
+/// measured against private UINavigationBar subviews.
+@MainActor
+private final class MyAppsHeadingContentView: UIView {
+    private let headingLabel = UILabel()
+    private let statusDot = UIView()
+    private let isLarge: Bool
+    private var dotSize: CGFloat { isLarge ? 7 : 6 }
+    private let spacing: CGFloat = 6
+
+    static func font(isLarge: Bool, traits: UITraitCollection) -> UIFont {
+        #if os(tvOS)
+        let textStyle: UIFont.TextStyle = .headline
+        #else
+        let textStyle: UIFont.TextStyle = isLarge ? .largeTitle : .headline
+        #endif
+        let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: textStyle, compatibleWith: traits)
+        let weight = isLarge ? (descriptor.withSymbolicTraits(.traitBold) ?? descriptor) : descriptor
+        return UIFont(descriptor: weight, size: 0)
+    }
+
+    init(isLarge: Bool) {
+        self.isLarge = isLarge
+        super.init(frame: .zero)
+        headingLabel.translatesAutoresizingMaskIntoConstraints = false
+        headingLabel.text = NSLocalizedString("My Apps", comment: "")
+        headingLabel.font = Self.font(isLarge: isLarge, traits: traitCollection)
+        headingLabel.adjustsFontForContentSizeCategory = true
+        headingLabel.adjustsFontSizeToFitWidth = true
+        headingLabel.minimumScaleFactor = 0.65
+        headingLabel.numberOfLines = 1
+        headingLabel.textAlignment = .natural
+        headingLabel.isAccessibilityElement = true
+        headingLabel.accessibilityTraits.insert(.header)
+        headingLabel.accessibilityIdentifier = isLarge ? "myapps.heading.large" : "myapps.heading.inline"
+        headingLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.layer.cornerRadius = dotSize / 2
+        statusDot.isAccessibilityElement = false
+        isAccessibilityElement = false
+
+        addSubview(headingLabel)
+        addSubview(statusDot)
+        NSLayoutConstraint.activate([
+            headingLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headingLabel.topAnchor.constraint(equalTo: topAnchor),
+            headingLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+            statusDot.leadingAnchor.constraint(equalTo: headingLabel.trailingAnchor, constant: spacing),
+            statusDot.trailingAnchor.constraint(equalTo: trailingAnchor),
+            statusDot.centerYAnchor.constraint(equalTo: headingLabel.centerYAnchor),
+            statusDot.widthAnchor.constraint(equalToConstant: dotSize),
+            statusDot.heightAnchor.constraint(equalToConstant: dotSize),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: CGSize {
+        let labelSize = headingLabel.intrinsicContentSize
+        return CGSize(width: labelSize.width + spacing + dotSize,
+                      height: max(labelSize.height, dotSize))
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            headingLabel.font = Self.font(isLarge: isLarge, traits: traitCollection)
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    func apply(textColor: UIColor, connectionReady: Bool) {
+        headingLabel.textColor = textColor
+        statusDot.backgroundColor = connectionReady ? .systemGreen : .systemRed
+        headingLabel.accessibilityValue = connectionReady
+            ? NSLocalizedString("Connection ready", comment: "My Apps connection status")
+            : NSLocalizedString("Connection not ready", comment: "My Apps connection status")
+    }
+}
+
+@MainActor
+private final class MyAppsHeadingHeaderView: UICollectionReusableView {
+    let heading = MyAppsHeadingContentView(isLarge: true)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        insetsLayoutMarginsFromSafeArea = false
+        preservesSuperviewLayoutMargins = false
+        heading.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(heading)
+        NSLayoutConstraint.activate([
+            heading.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
+            heading.trailingAnchor.constraint(lessThanOrEqualTo: layoutMarginsGuide.trailingAnchor),
+            heading.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heading.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
+            heading.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
 private let maximumCollapsedUpdatesCount = 2
 
 extension MyAppsViewController
@@ -116,7 +237,8 @@ class MyAppsViewController: UICollectionViewController
     private var isCheckingForUpdates = false
     private var didChangeActiveApps = false
     private var previousInactiveAppsCount = 0
-    private var statusDotView: UIView?
+    private var appliedHeadingHeight: CGFloat?
+    private var lastAdjustedHorizontalInsets: [CGFloat]?
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
     private var isReconcilingLayout = false
@@ -154,6 +276,11 @@ class MyAppsViewController: UICollectionViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        // My Apps supplies its own scrolling large heading and native inline
+        // titleView. The UIKit large-title label must not participate.
+        #if !os(tvOS)
+        self.navigationItem.largeTitleDisplayMode = .never
+        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         // Allows us to intercept delegate callbacks.
@@ -174,6 +301,7 @@ class MyAppsViewController: UICollectionViewController
         self.prototypeUpdateCell.contentView.translatesAutoresizingMaskIntoConstraints = false
         
         self.collectionView.register(UpdateCollectionViewCell.nib, forCellWithReuseIdentifier: "UpdateCell")
+        self.collectionView.register(MyAppsHeadingHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "MyAppsOwnedHeading")
         self.collectionView.register(UpdatesCollectionHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "UpdatesHeader")
         self.collectionView.register(InstalledAppsCollectionHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "ActiveAppsHeader")
         self.collectionView.register(InstalledAppsCollectionHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "InactiveAppsHeader")
@@ -260,7 +388,23 @@ class MyAppsViewController: UICollectionViewController
     
     override func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView)
     {
-        self.collectionView.collectionViewLayout.invalidateLayout()
+        guard isViewLoaded, let collectionView = self.collectionView, collectionView === scrollView else { return }
+        // The permanent inline navigation item no longer changes feed geometry
+        // during normal vertical scrolling. Only horizontal inset changes need
+        // a new width-dependent collection layout.
+        let horizontal = [scrollView.adjustedContentInset.left, scrollView.adjustedContentInset.right]
+        if horizontal != self.lastAdjustedHorizontalInsets {
+            self.lastAdjustedHorizontalInsets = horizontal
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+        self.refreshHeadingVisibility()
+    }
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView)
+    {
+        // UIScrollViewDelegate callbacks are optional; do not call a missing
+        // superclass Objective-C implementation.
+        self.refreshHeadingVisibility()
     }
 
     override func viewDidLayoutSubviews()
@@ -268,7 +412,7 @@ class MyAppsViewController: UICollectionViewController
         super.viewDidLayoutSubviews()
         self.applyPhoneTitleMargin()
         
-        self.refreshStatusDotIfNeeded()
+        self.reconcileHeadingLayout()
         
         // Sidebar show/hide and rotation change the margins without recreating cells, so reapply them.
         let margins = [self.view.layoutMargins.left, self.view.layoutMargins.right]
@@ -341,156 +485,80 @@ class MyAppsViewController: UICollectionViewController
     }
     
     private var statusDotIsReady = false
-    private var inlineTitleView: UIView?
-    private var inlineStatusDot: UIView?
-    private var statusDotSidebarLayout: Bool?
-    
-    /// iPad with the sidebar showing: the sidebar adds a leading safe-area inset of roughly 330 pt.
-    private var isSidebarLayout: Bool
-    {
-        return UIDevice.current.userInterfaceIdiom == .pad && self.view.safeAreaInsets.left > 50
+    private lazy var inlineHeading = MyAppsHeadingContentView(isLarge: false)
+
+    /// iPad with a visible sidebar retains its original compact centered title.
+    private var isSidebarLayout: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && self.view.safeAreaInsets.left > 50
     }
-    
-    /// Minimuxer status (green = ready, red = not ready, e.g. the VPN is off) drawn next to the "My Apps" title.
-    /// Tab bar layout: a dot inside the large title view. Sidebar layout: the title is inline and centered, and the
-    /// dot is part of a custom titleView, so it moves with the title instead of chasing private views.
-    private func updateStatusDot(isReady: Bool)
-    {
+
+    private var desiredHeadingHeight: CGFloat {
+        #if os(tvOS)
+        return 0
+        #else
+        guard !isSidebarLayout else { return 0 }
+        let font = MyAppsHeadingContentView.font(isLarge: true, traits: traitCollection)
+        return ceil(font.lineHeight) + 16
+        #endif
+    }
+
+    /// Real Minimuxer connectivity remains the same existing red/green status.
+    /// Update both owned titles directly without searching UIKit's view tree.
+    private func updateStatusDot(isReady: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.statusDotIsReady = isReady
-            self.applyStatusDot()
+            if self.isViewLoaded { self.refreshMyAppsHeading() }
         }
     }
-    
-    private func refreshStatusDotIfNeeded()
-    {
-        let sidebar = self.isSidebarLayout
-        let attached = sidebar ? (self.inlineStatusDot?.window != nil) : (self.statusDotView?.window != nil)
-        guard sidebar != self.statusDotSidebarLayout || !attached else { return }
-        self.applyStatusDot()
+
+    private func refreshHeadingVisibility() {
+        guard isViewLoaded, let collectionView = self.collectionView,
+              self.navigationItem.titleView === self.inlineHeading else { return }
+        let position = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let height = self.appliedHeadingHeight ?? self.desiredHeadingHeight
+        let showInline = MyAppsHeadingGeometry.showsInline(relativeOffset: position, headerHeight: height)
+        let alpha: CGFloat = showInline ? 1 : 0
+        if self.inlineHeading.alpha != alpha { self.inlineHeading.alpha = alpha }
+        self.inlineHeading.accessibilityElementsHidden = !showInline
     }
-    
-    private func findView(in root: UIView, where predicate: (UIView) -> Bool) -> UIView?
-    {
-        if predicate(root) { return root }
-        for subview in root.subviews
-        {
-            if let match = self.findView(in: subview, where: predicate) { return match }
-        }
-        return nil
-    }
-    
-    private func applyStatusDot()
-    {
-        let sidebar = self.isSidebarLayout
-        self.statusDotSidebarLayout = sidebar
-        
-        let targetColor: UIColor = self.statusDotIsReady ? .systemGreen : .systemRed
-        
-        if sidebar
-        {
-            self.statusDotView?.removeFromSuperview()
-            self.statusDotView = nil
-            
-            if self.inlineTitleView == nil
-            {
-                let label = UILabel()
-                label.translatesAutoresizingMaskIntoConstraints = false
-                label.text = NSLocalizedString("My Apps", comment: "")
-                label.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
-                label.textColor = SideStoreChrome.navigationTitleColor(for: self.traitCollection)
-                
-                let dot = UIView()
-                dot.translatesAutoresizingMaskIntoConstraints = false
-                dot.layer.cornerRadius = 3
-                dot.backgroundColor = targetColor
-                
-                let container = UIView()
-                container.addSubview(label)
-                container.addSubview(dot)
-                NSLayoutConstraint.activate([
-                    label.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                    label.topAnchor.constraint(equalTo: container.topAnchor),
-                    label.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                    container.trailingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
-                    dot.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 3),
-                    dot.topAnchor.constraint(equalTo: label.topAnchor, constant: 2),
-                    dot.widthAnchor.constraint(equalToConstant: 6),
-                    dot.heightAnchor.constraint(equalToConstant: 6)
-                ])
-                
-                self.inlineTitleView = container
-                self.inlineStatusDot = dot
-            }
-            
-            if self.navigationItem.titleView !== self.inlineTitleView
-            {
-                self.navigationItem.titleView = self.inlineTitleView
-            }
-            
-            if let dot = self.inlineStatusDot, dot.backgroundColor != targetColor
-            {
-                UIView.animate(withDuration: 0.25) { dot.backgroundColor = targetColor }
-            }
-            return
-        }
-        
-        // Tab bar layout: original behavior, a dot inside the large title view.
-        if self.navigationItem.titleView === self.inlineTitleView, self.inlineTitleView != nil
-        {
-            self.navigationItem.titleView = nil
-        }
-        
-        guard let navigationBar = self.navigationController?.navigationBar,
-              let largeTitleView = self.findView(in: navigationBar, where: { NSStringFromClass(type(of: $0)).contains("LargeTitle") })
-        else { return }
-        
-        if let existingDot = self.statusDotView, existingDot.superview == largeTitleView
-        {
-            if existingDot.backgroundColor != targetColor
-            {
-                UIView.animate(withDuration: 0.25, delay: 0.0, options: [.beginFromCurrentState, .curveEaseInOut]) {
-                    existingDot.backgroundColor = targetColor
-                    existingDot.transform = CGAffineTransform(scaleX: 1.25, y: 1.25)
-                } completion: { _ in
-                    UIView.animate(withDuration: 0.15, delay: 0.0, options: .curveEaseInOut) {
-                        existingDot.transform = .identity
-                    }
+
+    private func reconcileHeadingLayout() {
+        let height = desiredHeadingHeight
+        if let oldHeight = appliedHeadingHeight, abs(oldHeight - height) > 0.5 {
+            // Preserve the user's position below the header when its height
+            // changes for a sidebar transition or Dynamic Type. Active touch
+            // and scroll momentum are never overridden.
+            let position = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+            appliedHeadingHeight = height
+            UIView.performWithoutAnimation {
+                collectionView.collectionViewLayout.invalidateLayout()
+                collectionView.layoutIfNeeded()
+                guard !collectionView.isTracking, !collectionView.isDragging, !collectionView.isDecelerating,
+                      position >= 0 else { return }
+                let relative = MyAppsHeadingGeometry.adjustedRelativeOffset(position, oldHeight: oldHeight, newHeight: height)
+                let minimum = -collectionView.adjustedContentInset.top
+                let maximum = max(minimum, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+                let target = min(maximum, max(minimum, minimum + relative))
+                if abs(collectionView.contentOffset.y - target) > 0.5 {
+                    collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: target), animated: false)
                 }
             }
-            return
+        } else if appliedHeadingHeight == nil {
+            appliedHeadingHeight = height
         }
-        
-        self.statusDotView?.removeFromSuperview()
-        
-        let titleText = NSLocalizedString("My Apps", comment: "")
-        let font = UIFont.systemFont(ofSize: 34, weight: .bold)
-        let textWidth = titleText.size(withAttributes: [.font: font]).width
-        let leftMargin: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 24 : 20
-        
-        let dot = UIView()
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.layer.cornerRadius = 3.5
-        dot.transform = CGAffineTransform(scaleX: 0.01, y: 0.01)
-        dot.alpha = 0.0
-        dot.backgroundColor = targetColor
-        largeTitleView.addSubview(dot)
-        self.statusDotView = dot
-        
-        NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: largeTitleView.leadingAnchor, constant: leftMargin + textWidth - 2),
-            dot.bottomAnchor.constraint(equalTo: largeTitleView.bottomAnchor, constant: -32),
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7)
-        ])
-        
-        UIView.animate(withDuration: 0.35, delay: 0.1, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.8, options: [], animations: {
-            dot.transform = .identity
-            dot.alpha = 1.0
-        }, completion: nil)
+        refreshHeadingVisibility()
     }
-    
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard isViewLoaded, self.collectionView != nil else { return }
+        refreshMyAppsHeading()
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            view.setNeedsLayout()
+        }
+    }
+
     override func prepare(for segue: UIStoryboardSegue, sender: Any?)
     {
         guard let identifier = segue.identifier else { return }
@@ -524,18 +592,36 @@ class MyAppsViewController: UICollectionViewController
         return !installedApp.isSideloaded
     }
     
-    /// A palette change is purely visual: do not reload cells, refetch icons or reset an active refresh.
-    // Keep the native large/inline title intact and protect it from a palette
-    // update that occurred while this tab was offscreen. No private UIKit
-    // labels, new overlays, or collection-view reloads are needed.
+    private func largeHeadingTextColor() -> UIColor {
+        let palette = ThemeManager.shared.configuration.effectivePalette(dark: traitCollection.userInterfaceStyle == .dark)
+        if ThemeRGB.contrast(palette[.text], palette[.background]) >= 4.5 {
+            return UIColor(hex: palette[.text]) ?? .label
+        }
+        return UIColor.themeLegibleForeground(on: .themeBackground, traits: traitCollection)
+    }
+
+    /// A palette change is purely visual: do not reload cells, refetch icons,
+    /// touch private navigation labels, or reset active refresh operations.
     private func refreshMyAppsHeading() {
         if self.navigationItem.title?.isEmpty != false {
             self.navigationItem.title = NSLocalizedString("My Apps", comment: "")
         }
-        guard let bar = self.navigationController?.navigationBar else { return }
-        SideStoreChrome.apply(to: bar)
-        let titleColor = SideStoreChrome.navigationTitleColor(for: bar.traitCollection)
-        self.inlineTitleView?.subviews.compactMap { $0 as? UILabel }.forEach { $0.textColor = titleColor }
+        #if !os(tvOS)
+        if self.navigationItem.largeTitleDisplayMode != .never {
+            self.navigationItem.largeTitleDisplayMode = .never
+        }
+        #endif
+        if self.navigationItem.titleView !== self.inlineHeading {
+            self.navigationItem.titleView = self.inlineHeading
+        }
+
+        let navTraits = self.navigationController?.navigationBar.traitCollection ?? self.traitCollection
+        self.inlineHeading.apply(textColor: SideStoreChrome.navigationTitleColor(for: navTraits), connectionReady: self.statusDotIsReady)
+        let largeColor = self.largeHeadingTextColor()
+        for case let header as MyAppsHeadingHeaderView in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader) {
+            header.heading.apply(textColor: largeColor, connectionReady: self.statusDotIsReady)
+        }
+        self.refreshHeadingVisibility()
     }
 
     @objc private func refreshTheme() {
@@ -547,9 +633,7 @@ class MyAppsViewController: UICollectionViewController
         #endif
         sideloadingProgressView?.progressTintColor = .themePrimary
         sideloadingProgressView?.trackTintColor = .themeSeparator
-        if viewIfLoaded?.window != nil, navigationController?.topViewController === self {
-            refreshMyAppsHeading()
-        }
+        refreshMyAppsHeading()
         for cell in collectionView.visibleCells {
             (cell as? NoUpdatesCollectionViewCell)?.refreshTheme()
             (cell as? UpdateCollectionViewCell)?.refreshTheme()
@@ -2266,6 +2350,14 @@ extension MyAppsViewController
         
         switch section
         {
+        case .noUpdates where kind == UICollectionView.elementKindSectionHeader:
+            // This first section always exists, including when updates make
+            // its ordinary cell count zero. No extra data-source item or
+            // section index is introduced.
+            let header = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "MyAppsOwnedHeading", for: indexPath) as! MyAppsHeadingHeaderView
+            header.applyHorizontalMargins(from: self.view)
+            header.heading.apply(textColor: self.largeHeadingTextColor(), connectionReady: self.statusDotIsReady)
+            return header
         case .noUpdates: return UICollectionReusableView()
         case .updates:
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "UpdatesHeader", for: indexPath) as! UpdatesCollectionHeaderView
@@ -2787,7 +2879,7 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
         let section = Section.allCases[section]
         switch section
         {
-        case .noUpdates: return .zero
+        case .noUpdates: return CGSize(width: collectionView.bounds.width, height: self.desiredHeadingHeight)
         case .updates:
             let height: CGFloat = (self.updatesDataSource.fetchedResultsController.fetchedObjects?.count ?? 0 > maximumCollapsedUpdatesCount) ? 26 : 0
             return CGSize(width: collectionView.bounds.width, height: height)
