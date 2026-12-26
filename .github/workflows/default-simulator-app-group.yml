@@ -1,0 +1,119 @@
+name: Default Xcode Simulator app-group capability and real UI
+on:
+  push:
+    branches: [audit/simulator-default-group]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  supported-simulator:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Create a disposable supported iPhone
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/sim-runtimes.json"
+          xcrun simctl list devicetypes -j > "$RUNNER_TEMP/sim-types.json"
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim-devices.json"
+          python3 scripts/tests/theme-simulator/select-disposable.py
+      - name: Ephemeral UI test target, unchanged app entitlements
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-results
+          if ! ruby -e 'require "xcodeproj"'; then
+            gem install --user-install xcodeproj --no-document
+          fi
+          ruby scripts/tests/theme-simulator/add-test-target.rb
+          xcrun simctl boot "$SMOKE_UDID"
+          xcrun simctl bootstatus "$SMOKE_UDID" -b
+      - name: Inspect default Simulator build settings and build-for-testing
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/created-smoke-uuid")" = "$SMOKE_UDID"
+          # Do not override signing/team/entitlements or request provisioning updates.
+          # Xcode selects its standard local Simulator build configuration.
+          xcodebuild -showBuildSettings -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
+            -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
+            | grep -E '^Build settings for|^[[:space:]]+(CODE_SIGNING_ALLOWED|CODE_SIGNING_REQUIRED|CODE_SIGN_ENTITLEMENTS|CODE_SIGN_IDENTITY|APP_GROUP_IDENTIFIER|PRODUCT_BUNDLE_IDENTIFIER|SDKROOT) = ' \
+            | tee smoke-results/default-build-settings.txt
+          xcodebuild build-for-testing -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
+            -parallel-testing-enabled NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
+            2>&1 | tee smoke-results/build-for-testing.log
+          app="$RUNNER_TEMP/sim-ui/Build/Products/Release-iphonesimulator/SideStore.app"
+          test -d "$app"
+          # Read only the produced app's existing signature; never re-sign it.
+          codesign -d --entitlements :- "$app" > smoke-results/default-entitlements.txt 2> smoke-results/signature-info.txt || true
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          p=Path("smoke-results/default-entitlements.txt")
+          try:
+              obj=plistlib.loads(p.read_bytes())
+              print("Generated App Groups claim:",obj.get("com.apple.security.application-groups",[]))
+          except Exception:
+              print("No plist signature entitlement dump exposed; actual normal launch/relaunch remains the authority.")
+          PY
+      - name: Prove ordinary launch and process relaunch using default build
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
+            -resultBundlePath smoke-results/DefaultLaunch.xcresult -parallel-testing-enabled NO \
+            -only-testing:DisposableThemeSmoke/DisposableThemeSmoke/testDefaultSimulatorNormalLaunchAndRelaunch \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
+            2>&1 | tee smoke-results/default-launch.log
+          xcrun xcresulttool get test-results summary --path smoke-results/DefaultLaunch.xcresult > smoke-results/default-launch-summary.json
+          python3 - <<'PY'
+          import json
+          x=json.load(open('smoke-results/default-launch-summary.json'))
+          print(x)
+          assert x['passedTests']==1 and x['failedTests']==0 and x['skippedTests']==0
+          PY
+      - name: Run complete existing theme UI test only after successful normal relaunch
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
+            -resultBundlePath smoke-results/Theme.xcresult -parallel-testing-enabled NO \
+            -only-testing:DisposableThemeSmoke/DisposableThemeSmoke/testThemeEditorUpdatesTabsAndPersists \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
+            2>&1 | tee smoke-results/theme-test.log
+          xcrun xcresulttool get test-results summary --path smoke-results/Theme.xcresult > smoke-results/theme-summary.json
+          python3 - <<'PY'
+          import json
+          x=json.load(open('smoke-results/theme-summary.json'))
+          print(x)
+          assert x['passedTests']==1 and x['failedTests']==0 and x['skippedTests']==0
+          PY
+      - name: Collect only disposable simulator diagnostics and delete it
+        if: always()
+        run: |
+          mkdir -p smoke-results
+          if [ -f "$RUNNER_TEMP/created-smoke-uuid" ]; then
+            udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
+            xcrun simctl io "$udid" screenshot smoke-results/final-screen.png || true
+            xcrun simctl spawn "$udid" log show --last 4m --predicate 'process == "SideStore" AND (eventMessage CONTAINS[c] "App Group Container Inaccessible" OR eventMessage CONTAINS[c] "shared App Group container" OR eventMessage CONTAINS[c] "Unable to Launch")' --style compact > smoke-results/startup-diagnostic.log 2>&1 || true
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl delete "$udid" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: default-simulator-capability-evidence
+          path: smoke-results/
+          if-no-files-found: warn

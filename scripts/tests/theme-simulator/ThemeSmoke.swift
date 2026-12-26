@@ -3,6 +3,64 @@ import UIKit
 import CoreGraphics
 
 final class DisposableThemeSmoke: XCTestCase {
+    func testDefaultSimulatorNormalLaunchAndRelaunch() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(en)","-AppleLocale","en_US"]
+        let receipt = addUIInterruptionMonitor(withDescription:"SideStore notification permission") { alert in
+            guard alert.label.contains("SideStore") && alert.label.contains("Notifications") else { return false }
+            let button = alert.buttons["Don’t Allow"]
+            guard button.exists else { return false }
+            button.tap(); return true
+        }
+        defer { removeUIInterruptionMonitor(receipt) }
+        func evidence(_ name: String) {
+            let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            a.name = name; a.lifetime = .keepAlways; add(a)
+        }
+        func requireNoGroupFailure(_ stage: String) {
+            let alert = app.alerts["App Group Container Inaccessible"]
+            if alert.exists { evidence("App Group unavailable – \(stage)") }
+            XCTAssertFalse(alert.exists,"Default Xcode simulator build did not get its declared shared App Group at \(stage). \(app.debugDescription)")
+        }
+        app.launch()
+        Thread.sleep(forTimeInterval:2)
+        requireNoGroupFailure("first launch")
+        let browse = app.tabBars.buttons["Browse"]
+        if !browse.exists {
+            let start = app.buttons["Get Started"]
+            XCTAssertTrue(start.waitForExistence(timeout:30),"Normal onboarding not available")
+            requireNoGroupFailure("before onboarding")
+            start.tap()
+            for step in ["Pairing File","LocalDevVPN","Apple ID"] {
+                let later = app.buttons["Set Up Later"]
+                XCTAssertTrue(later.waitForExistence(timeout:15),"Normal defer action unavailable: \(step)")
+                requireNoGroupFailure(step)
+                later.tap()
+                Thread.sleep(forTimeInterval:0.8)
+            }
+            let open = app.buttons["Open SideStore"]
+            XCTAssertTrue(open.waitForExistence(timeout:15))
+            requireNoGroupFailure("before opening SideStore")
+            open.tap()
+        }
+        XCTAssertTrue(browse.waitForExistence(timeout:45),"Normal interface never opened")
+        requireNoGroupFailure("main interface")
+        evidence("Normal first launch with default Simulator build")
+        app.terminate()
+        app.launch()
+        let ready = browse.waitForExistence(timeout:45)
+        evidence("Actual normal relaunch with default Simulator build")
+        requireNoGroupFailure("relaunch")
+        XCTAssertTrue(ready,"Relaunch did not restore main interface: \(app.debugDescription)")
+        XCTAssertEqual(app.state,.runningForeground)
+        print("PASS: actual first launch and actual process relaunch using default Xcode Simulator build; no shared-container error, no account/signing/pairing override.")
+        #else
+        throw XCTSkip("Disposable iOS Simulator capability test only")
+        #endif
+    }
+
     func testThemeEditorUpdatesTabsAndPersists() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
