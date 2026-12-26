@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - audit/favorites-routing
+      - audit/favorites-live-routing
   workflow_dispatch:
 jobs:
   source-checks:
