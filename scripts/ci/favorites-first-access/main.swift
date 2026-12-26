@@ -98,8 +98,8 @@ struct FavoritesFirstAccessRegression {
         // Make sure shipping Banner observers cannot bind before the singleton
         // is fully initialized, even independently of the silent load.
         let banner = try String(contentsOfFile: "AltStore/Components/AppBannerView.swift", encoding: .utf8)
-        guard let initialize = banner.range(of: "let manager = FavoritesManager.shared"),
-              let bind = banner.range(of: "name: FavoritesManager.changedNotification, object: manager") else {
+        guard let initialize = banner.range(of: "_ = FavoritesManager.shared"),
+              let bind = banner.range(of: "name: FavoritesManager.changedNotification, object: nil") else {
             preconditionFailure("Expected guarded favorite observer setup")
         }
         precondition(initialize.lowerBound < bind.lowerBound)
