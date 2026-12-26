@@ -9,6 +9,8 @@ import threading
 ROOT = Path(__file__).resolve().parents[3]
 OPS = ROOT / "SideStore/Core/Operations"
 dl = (OPS / "StandaloneOperations/DownloadAppOperation.swift").read_text()
+sourceFetch = (OPS / "StandaloneOperations/FetchSourceOperation.swift").read_text()
+sourceTransfer = sourceFetch[sourceFetch.index("final class SourceFetchTransfer:"):]
 runner = (OPS / "PipelineRunner.swift").read_text()
 base = (OPS / "AsyncOperation.swift").read_text()
 manager = (ROOT / "AltStore/Managing Apps/AppManager.swift").read_text()
@@ -157,6 +159,27 @@ checks = r"""
         try await wait("slow-dependency"); slow2.cancel()
         do { _ = try await b.value; fatalError("operation cancellation ignored") } catch is CancellationError {}
         print("PASS real loopback URLSession requests: 200/404, pre-start cancel, in-flight primary and dependency cancellation")
+        let net = URLSession(configuration: .ephemeral)
+        defer { net.invalidateAndCancel() }
+        let feed = SourceFetchTransfer()
+        let (bytes2, res2) = try await feed.data(for: URLRequest(url:url("good")), using:net)
+        precondition(bytes2 == Data("fixture".utf8) && (res2 as? HTTPURLResponse)?.statusCode == 200)
+        let never = SourceFetchTransfer()
+        never.cancel()
+        do { _ = try await never.data(for: URLRequest(url:url("pre-source")),using:net); fatalError("pre-cancel ignored") }
+        catch is CancellationError {}
+        precondition(!FileManager.default.fileExists(atPath: signals.appendingPathComponent("pre-source").path))
+        for cancelTask in [true,false] {
+            let ft = SourceFetchTransfer(), key = cancelTask ? "slow-source-task" : "slow-source-operation"
+            let f = Task { try await ft.data(for: URLRequest(url:url(key)),using:net) }
+            try await wait(key)
+            let start = ProcessInfo.processInfo.systemUptime
+            if cancelTask { f.cancel() } else { ft.cancel() }
+            do { _ = try await f.value; fatalError("canceled source succeeded") } catch is CancellationError {}
+            precondition(ProcessInfo.processInfo.systemUptime-start < 8, "did not interrupt active transport")
+        }
+        print("PASS real source HTTP, cancel before registration, active parent task cancel and explicit operation cancel")
+
     }
 }
 """
@@ -165,6 +188,10 @@ assert "var isCancelled: Bool { lock.withLock { cancelled } }" in base
 assert "lock.withLock { cancelled = true }" in base
 assert "super.cancel()\n        self.transfers.cancel()" in dl
 assert "try await downloadDependencyFile(from: dependency.downloadURL)" in dl
+assert 'try await executeFetch(parentProgress: parentProgress)' in sourceFetch
+assert 'self.transfer.cancel()' in between(sourceFetch, '    override func cancel()', '    override func execute(')
+assert 'try await self.transfer.data(for: request, using: session)' in sourceFetch
+assert 'try self.transfer.checkCancellation()\n            try childContext.save()' in sourceFetch
 assert runner.count("backgroundLease.takeForEnding()") == 2
 perform = between(runner, "    func perform(_ operations:", "    func performOperation(for")
 assert perform.index("progress.reserveProgress(") < perform.index("await MainActor.run")
@@ -177,7 +204,7 @@ with tempfile.TemporaryDirectory() as temp:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             key = self.path.lstrip("/")
-            if key not in {"good", "not-found", "should-not-run", "slow-primary", "slow-dependency"}:
+            if key not in {"good", "not-found", "should-not-run", "slow-primary", "slow-dependency", "pre-source", "slow-source-task", "slow-source-operation"}:
                 self.send_error(400); return
             body = b"fixture"
             self.send_response(404 if key == "not-found" else 200)
@@ -190,7 +217,7 @@ with tempfile.TemporaryDirectory() as temp:
                 threading.Event().wait(15)
         def log_message(self, *_): pass
     source = folder / "T.swift"
-    source.write_text("\n".join([preamble, closure, host, check, methods, "}", lease, delegate, registry, checks]))
+    source.write_text("\n".join([preamble, closure, host, check, methods, "}", lease, delegate, registry, sourceTransfer, checks]))
     binary = folder / "run"
     subprocess.run(["swiftc", "-parse-as-library", str(source), "-o", str(binary)], check=True, timeout=120)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:

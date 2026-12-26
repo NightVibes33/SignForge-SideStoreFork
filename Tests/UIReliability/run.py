@@ -56,3 +56,5 @@ with tempfile.TemporaryDirectory() as temp:
 print("Confirmed destructive file promotion only occurs inside the confirm action.")
 
 subprocess.run(["python3", str(root / "Tests/UIReliability/news_reuse.py")], check=True, timeout=90)
+
+subprocess.run(["python3", str(root / "Tests/UIReliability/interface_state.py")], check=True, timeout=120)

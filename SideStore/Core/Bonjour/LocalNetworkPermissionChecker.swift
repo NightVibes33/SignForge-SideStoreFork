@@ -14,7 +14,7 @@ final class LocalNetworkPermissionChecker: NSObject {
     static let shared = LocalNetworkPermissionChecker()
     
     private var service: NetService?
-    private var waiters: [CheckedContinuation<Bool, Never>] = []
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private var timer: Timer?
     private var activeTicks = 0
     private var probeID: UUID?
@@ -25,38 +25,61 @@ final class LocalNetworkPermissionChecker: NSObject {
 
     /// All callers await the same live probe and receive the permission result from the OS.
     func checkPermission() async -> Bool {
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-            guard service == nil else { return }
-
-            let id = UUID()
-            probeID = id
-            activeTicks = 0
-            let probe = NetService(domain: "local.", type: "_altserver._tcp.", name: "LocalNetworkPrivacy", port: 1100)
-            service = probe
-            probe.delegate = self
-            timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.probeID == id,
-                          UIApplication.shared.applicationState == .active else { return }
-                    self.activeTicks += 1
-                    if self.activeTicks >= 2 {
-                        self.finish(false)
-                    }
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: false)
+                    return
                 }
+                waiters[waiterID] = continuation
+                guard service == nil else { return }
+                startProbe()
             }
-            probe.publish()
+        } onCancel: {
+            Task { @MainActor in self.cancelWaiter(waiterID) }
         }
     }
 
-    private func finish(_ result: Bool) {
+    /// Cancellation is per caller. A second live caller still owns the shared probe.
+    private func cancelWaiter(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        if waiters.isEmpty { stopProbe() }
+        waiter.resume(returning: false)
+    }
+
+    private func startProbe() {
+        let id = UUID()
+        probeID = id
+        activeTicks = 0
+        let probe = NetService(domain: "local.", type: "_altserver._tcp.", name: "LocalNetworkPrivacy", port: 1100)
+        service = probe
+        probe.delegate = self
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.probeID == id,
+                      UIApplication.shared.applicationState == .active else { return }
+                self.activeTicks += 1
+                if self.activeTicks >= 2 {
+                    self.finish(false)
+                }
+            }
+        }
+        probe.publish()
+    }
+
+    private func stopProbe() {
         timer?.invalidate()
         timer = nil
         probeID = nil
         service?.delegate = nil
         service?.stop()
         service = nil
-        let pending = waiters
+    }
+
+    private func finish(_ result: Bool) {
+        stopProbe()
+        let pending = waiters.values
         waiters.removeAll()
         pending.forEach { $0.resume(returning: result) }
     }

@@ -112,7 +112,8 @@ final class AuditService: NSObject, @unchecked Sendable {
     weak var delegate: AuditServiceDelegate?
     init(domain: String, type: String, name: String, port: Int) {}
     func publish() { Self.publications.append(self) }
-    func stop() {}
+    var stopCount = 0
+    func stop() { stopCount += 1 }
 }
 @MainActor enum AuditApplication {
     enum State { case active }
@@ -291,6 +292,40 @@ CHECKS = """
         let three=await third.value
         precondition(!three && probe.auditWaiters == 0)
         print("PASS overlapping permission callers, later permission denial and stale callback isolation (framework doubles)")
+        // Ensure the first cancel does not close the OS probe for another consumer.
+        let keep = Task { await probe.checkPermission() }
+        let drop = Task { await probe.checkPermission() }
+        await waitFor { probe.auditWaiters == 2 }
+        let shared = AuditService.publications.last!
+        drop.cancel()
+        await waitFor { probe.auditWaiters == 1 }
+        let dropped = await drop.value
+        precondition(!dropped && shared.stopCount == 0)
+        probe.netServiceDidPublish(shared)
+        let kept = await keep.value
+        precondition(kept && shared.stopCount == 1)
+        let last = Task { await probe.checkPermission() }
+        await waitFor { probe.auditWaiters == 1 }
+        let cancelledService = AuditService.publications.last!
+        last.cancel()
+        await waitFor { probe.auditWaiters == 0 }
+        let lastValue = await last.value
+        precondition(!lastValue && cancelledService.stopCount == 1)
+        let fresh = Task { await probe.checkPermission() }
+        await waitFor { probe.auditWaiters == 1 }
+        let newest = AuditService.publications.last!
+        precondition(newest !== cancelledService)
+        probe.netServiceDidPublish(cancelledService)
+        probe.netService(newest, didNotPublish:[:])
+        let freshValue = await fresh.value
+        precondition(!freshValue && newest.stopCount == 1)
+        let before = AuditService.publications.count
+        let early = Task { @MainActor in await probe.checkPermission() }
+        early.cancel() // main actor held until the first await below
+        let earlyValue = await early.value
+        precondition(!earlyValue && AuditService.publications.count == before)
+        print("PASS canceled coalesced waiter, last waiter teardown, abandoned callback and pre-canceled permission check")
+
     }
 }
 """

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import io
 import plistlib
+import struct
 import unittest
 import warnings
 import zipfile
@@ -18,13 +19,17 @@ def zipped(members):
     data.seek(0)
     return data
 
+def macho_fixture(cpu=0x0100000c, filetype=2, platform=2):
+    command = struct.pack("<6I", 0x32, 24, platform, 0, 0, 0)
+    return struct.pack("<8I", 0xfeedfacf, cpu, 0, filetype, 1, len(command), 0, 0) + command
+
 def components(prefix, ident, executable, kind):
     info = {"CFBundleIdentifier": ident, "CFBundlePackageType": kind,
             "CFBundleExecutable": executable, "CFBundleVersion": "0700",
             "CFBundleShortVersionString": VER, "CFBundleSupportedPlatforms": ["iPhoneOS"]}
     if kind == "XPC!":
         info["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
-    return [(prefix + "Info.plist", plistlib.dumps(info)), (prefix + executable, b"fixture executable")]
+    return [(prefix + "Info.plist", plistlib.dumps(info)), (prefix + executable, macho_fixture())]
 
 class PayloadChecks(unittest.TestCase):
     def setUp(self):
@@ -69,6 +74,42 @@ class PayloadChecks(unittest.TestCase):
                             (zipped(self.backup[:-1]).getvalue(), KeyError)]:
             with self.subTest(error=error), self.assertRaises(error):
                 verify(self.archive(backup=data), SHA, 37)
+
+    def test_reject_wrong_binary_despite_correct_plist(self):
+        for blob in [b"text fixture", macho_fixture(cpu=0x01000007),
+                     macho_fixture(filetype=6), macho_fixture(platform=7),
+                     macho_fixture(platform=1), macho_fixture()[:-1],
+                     macho_fixture()[:36] + struct.pack("<I", 1) + macho_fixture()[40:]]:
+            with self.subTest(blob=blob), self.assertRaises(ValueError):
+                verify(self.archive(members=[self.main[0], (self.main[1][0], blob)] + self.widget), SHA, 37)
+
+    def test_nested_device_check(self):
+        for which in ["widget", "backup"]:
+            with self.subTest(which=which), self.assertRaises(ValueError):
+                if which == "backup":
+                    verify(self.archive(backup=zipped([self.backup[0], (self.backup[1][0], macho_fixture(platform=7))]).getvalue()), SHA, 37)
+                else:
+                    verify(self.archive(members=self.main + [self.widget[0], (self.widget[1][0], b"x" * 128)]), SHA, 37)
+
+    def test_universal_arm64_slice(self):
+        arm = macho_fixture()
+        fat = struct.pack(">7I", 0xcafebabe, 1, 0x0100000c, 0, 32, len(arm), 2) + bytes(4) + arm
+        self.assertEqual(verify(self.archive(members=self.main + [self.widget[0], (self.widget[1][0], fat)]), SHA, 37), VER)
+        with self.assertRaises(ValueError):
+            verify(self.archive(members=self.main + [self.widget[0], (self.widget[1][0], fat[:-1])]), SHA, 37)
+
+    def test_missing_build_or_malformed_platform(self):
+        for field in ("CFBundleVersion", "CFBundleSupportedPlatforms"):
+            members = []
+            for path, data in self.main + self.widget:
+                if path.endswith("Info.plist"):
+                    obj = plistlib.loads(data)
+                    if field == "CFBundleVersion": del obj[field]
+                    else: obj[field] = "NotiPhoneOS"
+                    data = plistlib.dumps(obj)
+                members.append((path, data))
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify(self.archive(members=members), SHA, 37)
 
     def test_duplicate_member(self):
         with warnings.catch_warnings():

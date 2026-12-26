@@ -1,0 +1,16 @@
+name: V7 storage integrity
+on:
+  push:
+    branches: [audit/v7-storage-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/v7-storage/run.py

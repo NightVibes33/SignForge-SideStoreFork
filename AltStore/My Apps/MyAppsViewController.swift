@@ -542,9 +542,10 @@ private extension MyAppsViewController
     {
         let dynamicDataSource = DynamicCollectionViewDataSource<InstalledApp>()
         dynamicDataSource.numberOfSectionsHandler = { 1 }
-        dynamicDataSource.numberOfItemsHandler = { _ in self.updatesDataSource.itemCount == 0 ? 1 : 0 }
+        dynamicDataSource.numberOfItemsHandler = { [weak self] _ in self?.updatesDataSource.itemCount == 0 ? 1 : 0 }
         dynamicDataSource.cellIdentifierHandler = { _ in "NoUpdatesCell" }
-        dynamicDataSource.dynamicCellConfigurationHandler = { (cell, indexPath) in
+        dynamicDataSource.dynamicCellConfigurationHandler = { [weak self] (cell, indexPath) in
+            guard let self = self else { return }
             let cell = cell as! NoUpdatesCollectionViewCell
             cell.applyHorizontalMargins(from: self.view)
             
@@ -672,7 +673,8 @@ private extension MyAppsViewController
         
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<InstalledApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellIdentifierHandler = { _ in "AppCell" }
-        dataSource.cellConfigurationHandler = { (cell, installedApp, indexPath) in
+        dataSource.cellConfigurationHandler = { [weak self] (cell, installedApp, indexPath) in
+            guard let self = self else { return }
             let tintColor = installedApp.storeApp?.tintColor ?? .altPrimary
             
             let cell = cell as! InstalledAppCollectionViewCell
@@ -763,7 +765,8 @@ private extension MyAppsViewController
         
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<InstalledApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellIdentifierHandler = { _ in "AppCell" }
-        dataSource.cellConfigurationHandler = { (cell, installedApp, indexPath) in
+        dataSource.cellConfigurationHandler = { [weak self] (cell, installedApp, indexPath) in
+            guard let self = self else { return }
             let tintColor = installedApp.storeApp?.tintColor ?? .altPrimary
             
             let cell = cell as! InstalledAppCollectionViewCell
@@ -935,10 +938,12 @@ private extension MyAppsViewController
         // Reloading collection view when not visible can mess with cell margins.
         guard self.isViewLoaded && self.view.window != nil else { return }
         
-        if !self.isCheckingForUpdates && !self.isRefreshingAllApps
+        if !self.isCheckingForUpdates && !self.isRefreshingAllApps && self.updatesDataSource.itemCount == 0
         {
             let indexPath = IndexPath(row: 0, section: Section.noUpdates.rawValue)
-            self.collectionView.reconfigureItems(at: [indexPath])
+            if self.collectionView.cellForItem(at: indexPath) is NoUpdatesCollectionViewCell {
+                self.collectionView.reconfigureItems(at: [indexPath])
+            }
         }
     }
     
@@ -1183,23 +1188,25 @@ private extension MyAppsViewController
             return
         }
         
-        let progress = AppManager.shared.update(installedApp, presentingViewController: self) { (result) in
-            DispatchQueue.main.async {
-                switch result
-                {
-                case .failure(let error) where error is CancellationError:
-                    self.collectionView.reloadItems(at: [indexPath])
-                    
-                case .failure(let error):
-                    ToastView(error: error, opensLog: true).show(in: self)
-                    
-                    self.collectionView.reloadItems(at: [indexPath])
-                    
-                case .success:
-                    debugLog("Updated app: \(installedApp.bundleIdentifier)")
-                    // No need to reload, since the the update cell is gone now.
+        let selectedID = installedApp.bundleIdentifier
+        let progress = AppManager.shared.update(installedApp, presentingViewController: self) { [weak self] result in
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                if case .failure(let error) = result {
+                    if !(error is CancellationError) {
+                        ToastView(error: error, opensLog: true).show(in: self)
+                    }
+                    // The original index path may no longer exist. Rebind only buttons
+                    // still representing the selected app, using current operation state.
+                    let current = installedApp.managedObjectContext == nil || installedApp.isDeleted
+                        ? nil : AppManager.shared.installationProgress(for: installedApp)
+                    for case let cell as UpdateCollectionViewCell in self.collectionView.visibleCells
+                    where cell.bundleIdentifier == selectedID {
+                        cell.bannerView.button.progress = current.flatMap {
+                            !$0.isCancelled && $0.fractionCompleted < 1 ? $0 : nil
+                        }
+                    }
                 }
-                
                 self.update()
             }
         }

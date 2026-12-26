@@ -139,6 +139,8 @@ jobs:
           vars.ENABLE_TESTS == '1' &&
           vars.ENABLE_TESTS_RUN == '1'
         env:
+          # This job uses a fresh hosted Mac; only its disposable simulator may reset the app.
+          TEST_RUNNER_SIDESTORE_DISPOSABLE_UI_TEST_RESET: '1'
           BUILD_LOG_ZIP_PASSWORD: ${{ secrets.BUILD_LOG_ZIP_PASSWORD }}
         run: |
           python3 scripts/ci/workflow.py tests-run "iPhone 17 Pro"; STATUS=$?

@@ -225,3 +225,8 @@ with tempfile.TemporaryDirectory() as directory:
     file = pathlib.Path(directory) / "main.swift"
     file.write_text(fixture)
     subprocess.run([os.environ.get("SWIFT", "swift"), str(file)], check=True)
+
+# macOS/Apple Combine: exercise production demand limits, result ordering and cancellation.
+if os.uname().sysname == "Darwin":
+    import sys
+    subprocess.run([sys.executable, str(root / "nightly-browse-fix/test-add-source-batch.py")], check=True, timeout=130)

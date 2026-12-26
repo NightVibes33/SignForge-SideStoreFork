@@ -9,6 +9,21 @@
 import XCTest
 import Foundation
 
+// This legacy suite explicitly deletes the installed app between tests.
+enum DisposableUITestResetPolicy {
+    static func permits(isSimulator: Bool, environment: [String: String]) -> Bool {
+        isSimulator && environment["SIDESTORE_DISPOSABLE_UI_TEST_RESET"] == "1"
+    }
+
+    static var runningInSimulator: Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }
+}
+
 final class UITests: XCTestCase {
     
     // Handle to the homescreen UI
@@ -37,6 +52,16 @@ final class UITests: XCTestCase {
     }
     
     override func setUpWithError() throws {
+        try super.setUpWithError()
+        guard DisposableUITestResetPolicy.permits(
+            isSimulator: DisposableUITestResetPolicy.runningInSimulator,
+            environment: ProcessInfo.processInfo.environment
+        ) else {
+            // Fail closed before touching SpringBoard (including app removal).
+            throw NSError(domain: "SideStore.UITests", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "This reset suite requires a disposable simulator and explicit SIDESTORE_DISPOSABLE_UI_TEST_RESET=1 opt-in."
+            ])
+        }
         // ensure the swizzle only happens once
         if !Self.mockIdlingPrivateApiToNoOp {
             let original = class_getInstanceMethod(
