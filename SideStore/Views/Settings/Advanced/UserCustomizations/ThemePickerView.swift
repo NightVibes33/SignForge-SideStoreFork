@@ -283,9 +283,11 @@ struct ThemePickerView: View {
                 }
             }
             .foregroundColor(actionInk)
-            .disabled(trimmedName.isEmpty || trimmedName.count > 64)
+            .disabled(trimmedName.isEmpty || trimmedName.count > 64 || trimmedName.utf8.count > 512)
             .accessibilityIdentifier("theme.saved.save")
-            if trimmedName.count > 64 { caption("Use a name of 64 characters or fewer.") }
+            if trimmedName.count > 64 || trimmedName.utf8.count > 512 {
+                caption("Use a name of 64 characters or fewer (up to 512 UTF-8 bytes).")
+            }
             ForEach(theme.savedThemes, id: \.id) { saved in
                 Divider()
                 HStack {
@@ -391,14 +393,7 @@ private struct ThemeColorInput: View {
         _draft = State(initialValue: hex)
     }
 
-    private var normalized: String? {
-        var value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("#") { value.removeFirst() }
-        guard value.utf8.count == 6, value.utf8.allSatisfy({
-            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
-        }) else { return nil }
-        return "#" + value.uppercased()
-    }
+    private var normalized: String? { ThemeRGB.normalized(draft) }
 
     private func apply() {
         if let candidate = normalized, commit(candidate) { draft = candidate }
@@ -554,25 +549,17 @@ private func themeColor(_ hex: String) -> Color { Color(uiColor: UIColor(hex: he
 
 private func rgbHex(_ color: UIColor) -> String? {
     var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-    guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+    guard color.getRed(&r, green: &g, blue: &b, alpha: &a),
+          r.isFinite, g.isFinite, b.isFinite else { return nil }
     func byte(_ component: CGFloat) -> Int { Int((min(1, max(0, component)) * 255).rounded()) }
-    return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+    return ThemeRGB.normalized(String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b)))
 }
 
 // WCAG sRGB relative luminance, used only for the editor's recovery controls.
 // The preview remains literal so a poor custom color pair is visible and fixable.
 private func editorInk(_ foreground: String, on background: String) -> Color {
-    func luminance(_ hex: String) -> Double {
-        guard let rgb = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) else { return 0 }
-        func lin(_ channel: UInt32) -> Double {
-            let s = Double(channel & 255) / 255
-            return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * lin(rgb >> 16) + 0.7152 * lin(rgb >> 8) + 0.0722 * lin(rgb)
-    }
-    let fg = luminance(foreground), bg = luminance(background)
-    if (max(fg, bg) + 0.05) / (min(fg, bg) + 0.05) >= 4.5 { return themeColor(foreground) }
-    return (bg + 0.05) / 0.05 >= 1.05 / (bg + 0.05) ? .black : .white
+    if ThemeRGB.contrast(foreground, background) >= 4.5 { return themeColor(foreground) }
+    return ThemeRGB.contrast("#000000", background) >= ThemeRGB.contrast("#FFFFFF", background) ? .black : .white
 }
 
 #if !os(tvOS)
@@ -582,7 +569,7 @@ private struct ThemeJSONDocument: FileDocument {
 
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws {
-        guard let value = configuration.file.regularFileContents, value.count <= 65_536
+        guard let value = configuration.file.regularFileContents, value.count <= ThemeConfiguration.maximumFileBytes
         else { throw CocoaError(.fileReadCorruptFile) }
         self.data = value
     }
@@ -613,7 +600,7 @@ private func readThemeFile(_ url: URL) throws -> Data {
         fileResult = Result {
             let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             guard info.isRegularFile == true else { throw ThemeFileError.notFile }
-            let limit = 65_536
+            let limit = ThemeConfiguration.maximumFileBytes
             if let size = info.fileSize, size > limit { throw ThemeFileError.tooLarge }
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
