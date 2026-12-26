@@ -33,6 +33,7 @@ custom = read("SideStore/Views/Settings/Advanced/UserCustomizations/UserCustomiz
 for token in ("appearance.openThemeEditor", "appearance.dismissThemeEditor", "ThemePickerView()", "sideStoreThemedContent()"):
     assert token in custom
 assert "NavigationLink(destination: ThemePickerView())" not in custom
+assert ".padding(.vertical, 14)\n                        .contentShape(Rectangle())\n                    }\n                    .buttonStyle(.plain)\n                    .accessibilityIdentifier(\"appearance.openThemeEditor\")" in custom
 assert "Color.white.opacity" not in custom
 assert "cell.successLabel.textColor = .refreshRed" in read("AltStore/Settings/RefreshAttemptsViewController.swift")
 assert "self.titleLabel.textColor = .systemOrange" in read("SideStore/Views/Settings/Auth/AccountVerificationRow.swift")
