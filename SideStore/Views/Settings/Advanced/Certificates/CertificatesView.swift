@@ -48,6 +48,7 @@ struct CertificatesView: View {
     var body: some View {
         ZStack {
             List {
+                Group {
                 ActiveCertSectionView(
                     viewModel: viewModel,
                     hasCopiedActiveSerial: $hasCopiedActiveSerial,
@@ -74,7 +75,10 @@ struct CertificatesView: View {
                     },
                     onDelete: { certificateToDelete = $0; showDeleteConfirmation = true }
                 )
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             .refreshable {
                 await withCheckedContinuation { continuation in
                     viewModel.loadCertificates(presentingViewController: presentingViewController, isPullToRefresh: true) {
@@ -171,12 +175,16 @@ struct CertificatesView: View {
         .sheet(isPresented: $viewModel.showFailuresAlert) {
             NavigationView {
                 List {
+                    Group {
                     ForEach(viewModel.failedImportsList, id: \.self) { failure in
                         Text(failure)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.red)
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 .navigationTitle("Import Failures")
                 #if !os(tvOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -286,10 +294,9 @@ struct CertificatesView: View {
             requestedDate: cert.requestedDate,
             serialNumDecimal: cert.serialNumDecimal
         )
-        let detailVC = UIHostingController(rootView: CertificateDetailView(certificate: cert, portalMetadata: metadata, viewModel: viewModel))
+        let detailVC = UIHostingController(rootView: CertificateDetailView(certificate: cert, portalMetadata: metadata, viewModel: viewModel).sideStoreThemedContent())
         #if !os(tvOS)
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithDefaultBackground()
+        let appearance = SideStoreChrome.navigationAppearance()
         detailVC.navigationItem.scrollEdgeAppearance = appearance
         detailVC.navigationItem.standardAppearance   = appearance
         #endif
@@ -368,9 +375,9 @@ private struct LoadingOverlay: View {
             ProgressView()
                 .padding(20)
                 #if !os(tvOS)
-                .background(Color(.secondarySystemBackground))
+                .background(Color(uiColor: .themeCard))
                 #else
-                .background(Color.white.opacity(0.1))
+                .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                 #endif
                 .cornerRadius(10)
         }
@@ -396,6 +403,7 @@ private struct CreateCertificateSheetView: View {
     var body: some View {
         NavigationView {
             Form {
+                Group {
                 Section(
                     header: Text("Certificate Information"),
                     footer: Text(isPaidWarningVisible
@@ -410,7 +418,10 @@ private struct CreateCertificateSheetView: View {
 
                     TextField("Machine Name", text: $machineName)
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             .navigationTitle("New Certificate")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

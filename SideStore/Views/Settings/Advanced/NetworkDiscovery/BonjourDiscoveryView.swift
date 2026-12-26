@@ -25,7 +25,7 @@ struct BonjourDiscoveryView: View {
     var body: some View {
         ZStack {
             #if !os(tvOS)
-            Color(.systemGroupedBackground)
+            Color(uiColor: .themeBackground)
                 .ignoresSafeArea()
             #else
             Color.clear
@@ -142,13 +142,13 @@ struct BonjourDiscoveryView: View {
         VStack(spacing: 16) {
             Image(systemName: "network")
                 .font(.system(size: 48))
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text("No Domains Found")
                 .font(.headline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text("Make sure you're connected to a local network.")
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             
@@ -163,12 +163,12 @@ struct BonjourDiscoveryView: View {
             VStack(spacing: 8) {
                 Text("Ensure **Local Network Access** is provided otherwise this function may not work as intended since it is based on L N A...")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                 
                 Text("**Settings -> apps -> SideStore -> LocalNetworkAccess = toggle on**")
                     .font(.caption.bold())
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
             }
             .padding(.top, 12)
@@ -178,6 +178,7 @@ struct BonjourDiscoveryView: View {
     
     private var domainsList: some View {
         List {
+            Group {
             ForEach(viewModel.processedDomains) { section in
                 Section(header: Text(section.title)) {
                     ForEach(section.items, id: \.self) { domain in
@@ -186,7 +187,7 @@ struct BonjourDiscoveryView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "globe")
-                                    .foregroundColor(.accentColor)
+                                    .foregroundColor(Color(uiColor: .themePrimary))
                                     .frame(width: 28)
                                 Text(domain)
                                     .font(.body)
@@ -196,7 +197,10 @@ struct BonjourDiscoveryView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(.insetGrouped)
         #else
@@ -227,7 +231,7 @@ struct ServiceTypesView: View {
     var body: some View {
         ZStack {
             #if !os(tvOS)
-            Color(.systemGroupedBackground)
+            Color(uiColor: .themeBackground)
                 .ignoresSafeArea()
             #else
             Color.clear
@@ -350,13 +354,13 @@ struct ServiceTypesView: View {
         VStack(spacing: 16) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 48))
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text("No Services Found")
                 .font(.headline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text("No Bonjour services are currently advertised in this domain.")
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             
@@ -371,12 +375,12 @@ struct ServiceTypesView: View {
             VStack(spacing: 8) {
                 Text("Ensure **Local Network Access** is provided otherwise this function may not work as intended since it is based on L N A...")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                 
                 Text("**Settings -> apps -> SideStore -> LocalNetworkAccess = toggle on**")
                     .font(.caption.bold())
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
             }
             .padding(.top, 12)
@@ -386,6 +390,7 @@ struct ServiceTypesView: View {
     
     private var serviceTypesList: some View {
         List {
+            Group {
             ForEach(viewModel.processedServiceTypes) { section in
                 Section(
                     header: Text(section.title),
@@ -412,7 +417,7 @@ struct ServiceTypesView: View {
                                             .lineLimit(1)
                                         Text(typeInfo.rawType)
                                             .font(.caption)
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                                             .lineLimit(1)
                                     } else {
                                         Text(typeInfo.rawType)
@@ -427,7 +432,10 @@ struct ServiceTypesView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(.insetGrouped)
         #else
@@ -446,7 +454,7 @@ struct ServiceTypesView: View {
                     .scaleEffect(0.8)
                 Text("Searching…")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
         }
     }
@@ -473,7 +481,7 @@ struct ServiceInstancesView: View {
     var body: some View {
         ZStack {
             #if !os(tvOS)
-            Color(.systemGroupedBackground)
+            Color(uiColor: .themeBackground)
                 .ignoresSafeArea()
             #else
             Color.clear
@@ -596,13 +604,13 @@ struct ServiceInstancesView: View {
         VStack(spacing: 16) {
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
                 .font(.system(size: 48))
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text("No Instances Found")
                 .font(.headline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text("No devices are currently advertising this service.")
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             
@@ -617,12 +625,12 @@ struct ServiceInstancesView: View {
             VStack(spacing: 8) {
                 Text("Ensure **Local Network Access** is provided otherwise this function may not work as intended since it is based on L N A...")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                 
                 Text("**Settings -> apps -> SideStore -> LocalNetworkAccess = toggle on**")
                     .font(.caption.bold())
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
             }
             .padding(.top, 12)
@@ -632,6 +640,7 @@ struct ServiceInstancesView: View {
     
     private var instancesList: some View {
         List {
+            Group {
             ForEach(viewModel.processedInstances) { section in
                 Section(
                     header: Text(section.title),
@@ -643,7 +652,7 @@ struct ServiceInstancesView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "desktopcomputer")
-                                    .foregroundColor(.accentColor)
+                                    .foregroundColor(Color(uiColor: .themePrimary))
                                     .frame(width: 28)
                                 
                                 Text(instance.name)
@@ -656,7 +665,10 @@ struct ServiceInstancesView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(.insetGrouped)
         #else
@@ -675,7 +687,7 @@ struct ServiceInstancesView: View {
                     .scaleEffect(0.8)
                 Text("Searching…")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
         }
     }
@@ -704,7 +716,7 @@ struct ServiceDetailView: View {
     var body: some View {
         ZStack {
             #if !os(tvOS)
-            Color(.systemGroupedBackground)
+            Color(uiColor: .themeBackground)
                 .ignoresSafeArea()
             #else
             Color.clear
@@ -811,7 +823,7 @@ struct ServiceDetailView: View {
                 .scaleEffect(1.2)
             Text("Resolving service…")
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
         }
     }
     
@@ -822,10 +834,10 @@ struct ServiceDetailView: View {
                 .foregroundColor(.orange)
             Text("Resolution Failed")
                 .font(.headline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Text(message)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             
@@ -855,12 +867,13 @@ struct ServiceDetailView: View {
     
     private func resolvedContent(_ resolved: ResolvedServiceInfo) -> some View {
         List {
+            Group {
             // Service Name Header
             Section {
                 VStack(alignment: .center, spacing: 8) {
                     Image(systemName: "bonjour")
                         .font(.system(size: 36))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(Color(uiColor: .themePrimary))
                     
                     Text(resolved.name)
                         .font(.headline)
@@ -869,7 +882,7 @@ struct ServiceDetailView: View {
                     if let purpose = BonjourDiscoveryManager.friendlyName(for: resolved.type) {
                         Text(purpose)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 8)
                     }
@@ -884,7 +897,7 @@ struct ServiceDetailView: View {
                         
                         Text(BonjourDiscoveryViewModel.portCategory(for: resolved.port))
                             .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             #if !os(tvOS)
@@ -920,14 +933,14 @@ struct ServiceDetailView: View {
                     ForEach(service.interfaces, id: \.index) { iface in
                         HStack {
                             Image(systemName: iconForInterfaceType(iface.type))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .frame(width: 24)
                             Text(iface.name)
                                 .font(.body)
                             Spacer()
                             Text(nameForInterfaceType(iface.type))
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                         .contentShape(Rectangle())
                         #if !os(tvOS)
@@ -969,10 +982,10 @@ struct ServiceDetailView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(record.key)
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                             Text(record.value)
                                 .font(.system(.caption, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .lineLimit(nil)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1001,10 +1014,10 @@ struct ServiceDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(rec.recordType)
                             .font(.caption.weight(.bold))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(Color(uiColor: .themePrimary))
                         Text(rec.content)
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .lineLimit(nil)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1062,7 +1075,10 @@ struct ServiceDetailView: View {
                     Label("Copy Details as JSON", systemImage: "curlybraces")
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(.insetGrouped)
         #else
@@ -1096,7 +1112,7 @@ struct ServiceDetailView: View {
     private var copiedBanner: some View {
         Text("Copied to Clipboard")
             .font(.subheadline.weight(.medium))
-            .foregroundColor(.white)
+            .foregroundColor(Color(uiColor: .sideStoreOnAccent))
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             .background(
@@ -1122,11 +1138,11 @@ private struct DetailRow: View {
             HStack(spacing: 6) {
                 Text(label)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 if let tag = tag, !tag.isEmpty {
                     Text(tag)
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         #if !os(tvOS)

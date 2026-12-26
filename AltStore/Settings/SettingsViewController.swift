@@ -162,7 +162,7 @@ final class SettingsViewController: UITableViewController
     
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .lightContent
+        return .default
     }
     #endif
     
@@ -307,16 +307,11 @@ final class SettingsViewController: UITableViewController
     {
         super.viewDidLoad()
         
-        #if !os(tvOS)
-        // --- iOS 26 fix ---
-        if #available(iOS 26.0, *) {
-            let appearance = UINavigationBarAppearance()
-            appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-            navigationController?.navigationBar.standardAppearance = appearance
-            navigationController?.navigationBar.scrollEdgeAppearance = appearance       // required for iOS 26, maybe enforce it in storyboard?
-        }
-        #endif 
+        tableView.backgroundColor = .themeBackground
+        tableView.tintColor = .themePrimary
+        tableView.separatorColor = .themeSeparator
+        if let footer = tableView.tableFooterView { SideStoreChrome.styleSettingsLabels(in: footer) }
+        if let bar = navigationController?.navigationBar { SideStoreChrome.apply(to: bar) }
         let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
         self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
         
@@ -343,13 +338,6 @@ final class SettingsViewController: UITableViewController
         
         self.update()
         
-        #if !os(tvOS)
-        if let appearance = self.tabBarController?.tabBar.standardAppearance
-        {
-            appearance.stackedLayoutAppearance.normal.badgeBackgroundColor = .altPrimary
-            self.navigationController?.tabBarItem.scrollEdgeAppearance = appearance
-        }
-        #endif
         
         // We can only configure the contentMode for a button's background image from Interface Builder.
         // This works, but it means buttons don't visually highlight because there's no foreground image.
@@ -394,10 +382,7 @@ final class SettingsViewController: UITableViewController
                 segue.identifier == "certificateManagement" || 
                 segue.identifier == "diagnostics"
             {
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()
-                appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-                appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+                let appearance = SideStoreChrome.navigationAppearance()
                 controller.navigationItem.largeTitleDisplayMode = .always
                 controller.navigationItem.standardAppearance = appearance
                 controller.navigationItem.scrollEdgeAppearance = appearance
@@ -433,7 +418,7 @@ private extension SettingsViewController
             string: appVersion,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 14),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .foregroundColor: UIColor.themeSecondaryText,
                 .paragraphStyle: paragraphStyle
             ]
         )
@@ -442,7 +427,7 @@ private extension SettingsViewController
             string: "\n" + iosVersion,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 12),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.5),
+                .foregroundColor: UIColor.themeSecondaryText,
                 .paragraphStyle: paragraphStyle
             ]
         )
@@ -466,7 +451,7 @@ private extension SettingsViewController
             string: "Copied! ",
             attributes: [
                 .font: UIFont.systemFont(ofSize: 14),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .foregroundColor: UIColor.themeSecondaryText,
                 .paragraphStyle: paragraphStyle
             ]
         )
@@ -1124,6 +1109,11 @@ extension SettingsViewController
             effectiveIndexPath = indexPath
         }
         let cell = super.tableView(tableView, cellForRowAt: effectiveIndexPath)
+        SideStoreChrome.styleSettingsLabels(in: cell.contentView)
+        if Section.allCases[indexPath.section] == .advancedSettings,
+           AdvancedSettingsRow.allCases[indexPath.row] == .userCustomizations {
+            cell.accessibilityIdentifier = "settings.userCustomizations"
+        }
         
         if Section.allCases[indexPath.section] == .account {
             if indexPath.row == 2 {
@@ -1257,11 +1247,10 @@ extension SettingsViewController
             {
             case .healthCheck:
                 let healthCheckView = HealthCheckView()
-                let vc = UIHostingController(rootView: healthCheckView)
+                let vc = UIHostingController(rootView: healthCheckView.sideStoreThemedContent())
                 
                 #if !os(tvOS)
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()
+                let appearance = SideStoreChrome.navigationAppearance()
                 vc.navigationItem.scrollEdgeAppearance = appearance
                 vc.navigationItem.standardAppearance = appearance
                 #endif
@@ -1282,11 +1271,11 @@ extension SettingsViewController
                     if let url = url {
                         verboseLog("[SettingsVC] Creating DirectoryExplorerView for: \(url.path)")
                         let view = DirectoryExplorerView(url: url, onSelectFolder: onSelectFolder)
-                        return UIHostingController(rootView: view)
+                        return UIHostingController(rootView: view.sideStoreThemedContent())
                     } else {
                         verboseLog("[SettingsVC] Creating root StorageExplorerView")
                         let view = StorageExplorerView(onSelectFolder: onSelectFolder)
-                        return UIHostingController(rootView: view)
+                        return UIHostingController(rootView: view.sideStoreThemedContent())
                     }
                 }
                 let vc = makeExplorerVC()
@@ -1365,10 +1354,9 @@ extension SettingsViewController
                 
             case .refreshSideJITServer:
                 let jitConfigView = SideJITServerConfigView()
-                let vc = UIHostingController(rootView: jitConfigView)
+                let vc = UIHostingController(rootView: jitConfigView.sideStoreThemedContent())
                 #if !os(tvOS)
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()
+                let appearance = SideStoreChrome.navigationAppearance()
                 vc.navigationItem.scrollEdgeAppearance = appearance
                 vc.navigationItem.standardAppearance = appearance
                 #endif
@@ -1377,10 +1365,9 @@ extension SettingsViewController
                 
             case .pairingFileManagement:
                 let pairingView = PairingFileManagementView()
-                let vc = UIHostingController(rootView: pairingView)
+                let vc = UIHostingController(rootView: pairingView.sideStoreThemedContent())
                 #if !os(tvOS)
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()
+                let appearance = SideStoreChrome.navigationAppearance()
                 vc.navigationItem.scrollEdgeAppearance = appearance
                 vc.navigationItem.standardAppearance = appearance
                 #endif
@@ -1397,16 +1384,15 @@ extension SettingsViewController
                     }
                 )
                 
-                let vc = UIHostingController(rootView: anisetteServersView)
+                let vc = UIHostingController(rootView: anisetteServersView.sideStoreThemedContent())
                 self.prepare(for: UIStoryboardSegue(identifier: "anisetteServers", source: self, destination: vc), sender: nil)
 
             case .connectionConfig:
                 let connectionConfigView = ConnectionConfigView()
-                let vc = UIHostingController(rootView: connectionConfigView)
+                let vc = UIHostingController(rootView: connectionConfigView.sideStoreThemedContent())
 
                 #if !os(tvOS)
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()   // gives solid background
+                let appearance = SideStoreChrome.navigationAppearance()
                 vc.navigationItem.scrollEdgeAppearance = appearance
                 vc.navigationItem.standardAppearance = appearance
                 #endif
@@ -1415,37 +1401,37 @@ extension SettingsViewController
 
             case .networkDiscovery:
                 let discoveryView = BonjourDiscoveryView()
-                let vc = UIHostingController(rootView: discoveryView)
-                vc.view.backgroundColor = .settingsBackground
+                let vc = UIHostingController(rootView: discoveryView.sideStoreThemedContent())
+                vc.view.backgroundColor = .themeBackground
                 vc.title = NSLocalizedString("Network Discovery", comment: "")
                 self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
 
             case .developerServices:
                 let developerServicesView = DeveloperServicesView(presentingViewController: self)
-                let vc = UIHostingController(rootView: developerServicesView)
+                let vc = UIHostingController(rootView: developerServicesView.sideStoreThemedContent())
                 self.prepare(for: UIStoryboardSegue(identifier: "developerServices", source: self, destination: vc), sender: nil)
 
             case .profileManagement:
                 let profileManagementView = ProfileManagementView(presentingViewController: self)
-                let vc = UIHostingController(rootView: profileManagementView)
+                let vc = UIHostingController(rootView: profileManagementView.sideStoreThemedContent())
                 self.prepare(for: UIStoryboardSegue(identifier: "profileManagement", source: self, destination: vc), sender: nil)
 
             case .certificateManagement:
                 let certificateManagementView = CertificatesView(presentingViewController: self)
-                let vc = UIHostingController(rootView: certificateManagementView)
+                let vc = UIHostingController(rootView: certificateManagementView.sideStoreThemedContent())
                 self.prepare(for: UIStoryboardSegue(identifier: "certificateManagement", source: self, destination: vc), sender: nil)
                 
             case .backupAndRestore:
                 let backupView = BackupAndRestoreView()
-                let vc = UIHostingController(rootView: backupView)
-                vc.view.backgroundColor = .settingsBackground
+                let vc = UIHostingController(rootView: backupView.sideStoreThemedContent())
+                vc.view.backgroundColor = .themeBackground
                 vc.title = NSLocalizedString("Backup & Restore", comment: "")
                 self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
                 
             case .userCustomizations:
                 let userCustomizationsView = UserCustomizationsView()
-                let vc = UIHostingController(rootView: userCustomizationsView)
-                vc.view.backgroundColor = .settingsBackground
+                let vc = UIHostingController(rootView: userCustomizationsView.sideStoreThemedContent())
+                vc.view.backgroundColor = .themeBackground
                 vc.title = NSLocalizedString("User Customizations", comment: "")
                 self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
                 
@@ -1457,14 +1443,14 @@ extension SettingsViewController
             switch row {
             case .developerOptions:
                 let developerOptionsView = DeveloperOptionsView()
-                let hostingController = UIHostingController(rootView: developerOptionsView)
-                hostingController.view.backgroundColor = .settingsBackground
+                let hostingController = UIHostingController(rootView: developerOptionsView.sideStoreThemedContent())
+                hostingController.view.backgroundColor = .themeBackground
                 hostingController.title = NSLocalizedString("Developer Options", comment: "")
                 self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: hostingController), sender: nil)
             case .experimentalFeatures:
                 let experimentalFeaturesView = ExperimentalFeaturesView()
-                let hostingController = UIHostingController(rootView: experimentalFeaturesView)
-                hostingController.view.backgroundColor = .settingsBackground
+                let hostingController = UIHostingController(rootView: experimentalFeaturesView.sideStoreThemedContent())
+                hostingController.view.backgroundColor = .themeBackground
                 hostingController.title = NSLocalizedString("Experimental Features", comment: "")
                 self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: hostingController), sender: nil)
             }

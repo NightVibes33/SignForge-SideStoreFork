@@ -33,6 +33,7 @@ struct ProfilesListView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("Provisioning Profiles (\(viewModel.profiles.count))"), footer: Text("Deleting profiles on the developer portal allows Apple to issue fresh profiles with updated certificates and unflagged UUIDs.")) {
                 if filteredProfiles.isEmpty {
                     if viewModel.isLoading {
@@ -44,7 +45,7 @@ struct ProfilesListView: View {
                         .padding(.vertical, 8)
                     } else {
                         Text(searchText.isEmpty ? "No Provisioning Profiles found on Developer Portal." : "No matching Provisioning Profiles found.")
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .font(.subheadline)
                     }
                 } else {
@@ -89,7 +90,10 @@ struct ProfilesListView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search Profiles")
@@ -180,7 +184,7 @@ private struct ProfileRow: View {
                 if let bundleID = profile.bundleIdentifier {
                     Text(bundleID)
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 Spacer()
                 if let type = profile.profileType {
@@ -190,7 +194,7 @@ private struct ProfileRow: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.secondary.opacity(0.12))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .cornerRadius(6)
                 }
                 if let isTeam = profile.isTeamProfile {

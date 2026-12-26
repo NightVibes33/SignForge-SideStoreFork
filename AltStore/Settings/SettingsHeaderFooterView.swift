@@ -21,6 +21,9 @@ final class SettingsHeaderFooterView: UITableViewHeaderFooterView
     {
         super.awakeFromNib()
         
+        primaryLabel.textColor = .themeText
+        secondaryLabel.textColor = .themeSecondaryText
+        button.tintColor = .themePrimary
         self.contentView.layoutMargins = .zero
         self.contentView.preservesSuperviewLayoutMargins = true
         

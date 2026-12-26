@@ -23,6 +23,7 @@ struct CertificatePortalDetailView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("Certificate Details")) {
                 InfoRow(label: "Name", value: certificate.name)
                 InfoRow(label: "Serial Number", value: certificate.serialNumber)
@@ -77,7 +78,10 @@ struct CertificatePortalDetailView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         #else

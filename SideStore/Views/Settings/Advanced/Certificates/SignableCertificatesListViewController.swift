@@ -43,7 +43,7 @@ struct SignableCertificateRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(cert.machineName ?? cert.name)
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(Color(uiColor: .themeText))
                 
                 let certName = cert.name
                 if cert.machineName != nil {
@@ -51,21 +51,21 @@ struct SignableCertificateRowView: View {
                         Text("Name: ").font(.system(size: 10))
                         + Text(certName).font(.system(size: 10))
                     )
-                    .foregroundColor(Color(uiColor: .lightGray))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 
                 (
                     Text("Serial: ").font(.system(size: 11))
                     + Text(cert.serialNumber).font(.system(size: 11, design: .monospaced))
                 )
-                .foregroundColor(Color(uiColor: .lightGray))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 
                 if let ident = cert.identifier, !ident.isEmpty {
                     (
                         Text("ID: ").font(.system(size: 10))
                         + Text(ident).font(.system(size: 10, design: .monospaced))
                     )
-                    .foregroundColor(Color(uiColor: .lightGray))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 
                 if let brief = briefInfo {
@@ -73,13 +73,13 @@ struct SignableCertificateRowView: View {
                         Text("Type: ").font(.system(size: 10))
                         + Text(brief.type).font(.system(size: 10))
                     )
-                    .foregroundColor(Color(uiColor: .lightGray))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     
                     (
                         Text("Validity: ").font(.system(size: 10))
                         + Text("\(brief.validFrom) - \(brief.validUntil)").font(.system(size: 10))
                     )
-                    .foregroundColor(Color(uiColor: .lightGray))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 
                 if let req = cert.requesterEmail, !req.isEmpty {
@@ -87,14 +87,14 @@ struct SignableCertificateRowView: View {
                         Text("Requester: ").font(.system(size: 10))
                         + Text(req).font(.system(size: 10))
                     )
-                    .foregroundColor(Color(uiColor: .lightGray))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 
                 (
                     Text("Keys: ").font(.system(size: 10))
                     + Text("public + private").font(.system(size: 10))
                 )
-                .foregroundColor(Color(uiColor: .lightGray))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 
                 if let status = statusText {
                     (
@@ -144,20 +144,17 @@ final class SignableCertificatesListViewController: UITableViewController {
         self.title = NSLocalizedString("Set Certificate", comment: "")
         self.certificates = viewModel.loadAllSignableLocalCertificates()
         
-        self.view.backgroundColor = .settingsBackground
-        self.tableView.backgroundColor = .settingsBackground
+        self.view.backgroundColor = .themeBackground
+        self.tableView.backgroundColor = .themeBackground
         
         #if !os(tvOS)
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = .settingsBackground
-        appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+        let appearance = SideStoreChrome.navigationAppearance()
         self.navigationItem.standardAppearance = appearance
         self.navigationItem.scrollEdgeAppearance = appearance
         #endif
         
         self.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancelTapped))
-        self.navigationItem.leftBarButtonItem?.tintColor = .white
+        self.navigationItem.leftBarButtonItem?.tintColor = .themePrimary
         
         self.tableView.register(UITableViewCell.self, forCellReuseIdentifier: "CertCell")
     }
@@ -209,7 +206,7 @@ final class SignableCertificatesListViewController: UITableViewController {
             cell.contentConfiguration = UIHostingConfiguration {
                 SignableCertificateRowView(cert: cert, appName: installedApp.name, appCertSerial: installedApp.certificateSerialNumber, viewModel: viewModel)
             }
-            .background(Color.white.opacity(0.15))
+            .background(Color(uiColor: .themeSecondaryText).opacity(0.15))
         } else {
             let certName = cert.name
             let machineName = cert.machineName ?? "N/A"
@@ -227,9 +224,9 @@ final class SignableCertificatesListViewController: UITableViewController {
             Requester: \(cert.requesterEmail ?? "N/A")
             Keys: public + private
             """
-            cell.textLabel?.textColor = .white
+            cell.textLabel?.textColor = .themeText
             cell.textLabel?.font = .systemFont(ofSize: 12, weight: .regular)
-            cell.backgroundColor = UIColor.white.withAlphaComponent(0.15)
+            cell.backgroundColor = .themeCard
             cell.accessoryType = isCurrent ? .checkmark : .none
             cell.tintColor = .green
         }

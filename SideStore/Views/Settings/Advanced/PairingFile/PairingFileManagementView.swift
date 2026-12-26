@@ -11,8 +11,8 @@ import UniformTypeIdentifiers
 import MinimuxerCommon
 
 private extension Color {
-    static let settingsRowBackground = Color.white.opacity(0.15)
-    static let settingsDivider = Color.white.opacity(0.15)
+    static var settingsRowBackground: Color { Color(uiColor: .themeCard) }
+    static var settingsDivider: Color { Color(uiColor: .themeSeparator) }
 }
 
 struct PairingFileManagementView: View {
@@ -30,7 +30,7 @@ struct PairingFileManagementView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
+        .background(Color(uiColor: .themeBackground).ignoresSafeArea())
         .navigationTitle("Pairing File Management")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -96,14 +96,14 @@ struct PairingFileManagementView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("ACTIVE PROTOCOL")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
                 HStack {
                     Text("Active Protocol")
                         .font(.system(size: 16))
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
 
                     Spacer()
 
@@ -115,7 +115,7 @@ struct PairingFileManagementView: View {
 
                         Text(activeProtocolTagText(for: viewModel.activeProtocol))
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(uiColor: .themeText))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -131,7 +131,7 @@ struct PairingFileManagementView: View {
                 HStack {
                     Text("Preferred Protocol")
                         .font(.system(size: 16))
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
 
                     Spacer()
 
@@ -143,7 +143,7 @@ struct PairingFileManagementView: View {
 
                         Text(viewModel.preferredProtocol != nil ? activeProtocolTagText(for: viewModel.preferredProtocol!) : "None")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(uiColor: .themeText))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -170,7 +170,7 @@ struct PairingFileManagementView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("PAIRING FILES")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .padding(.horizontal, 4)
 
             VStack(spacing: 12) {
@@ -325,7 +325,7 @@ struct PairingFileManagementView: View {
 
             Text(proto == .rppairing ? "Remote Pairing File" : "Lockdown Pairing File")
                 .font(.system(size: 16, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(Color(uiColor: .themeText))
 
             Spacer()
 
@@ -349,7 +349,7 @@ struct PairingFileManagementView: View {
 
             Image(systemName: "chevron.right")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.3))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
         }
         .padding(.horizontal, 16)
         .frame(height: 56)
@@ -359,11 +359,11 @@ struct PairingFileManagementView: View {
         HStack(spacing: 12) {
             Image(systemName: proto == .rppairing ? "bolt.horizontal.circle" : "lock.shield")
                 .font(.system(size: 22))
-                .foregroundColor(Color.white.opacity(0.3))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
 
             Text(proto == .rppairing ? "Remote Pairing File" : "Lockdown Pairing File")
                 .font(.system(size: 16, weight: .bold))
-                .foregroundColor(Color.white.opacity(0.8))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
 
             Spacer()
 
@@ -377,7 +377,7 @@ struct PairingFileManagementView: View {
 
             Image(systemName: "square.and.arrow.down")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.accentColor)
+                .foregroundColor(Color(uiColor: .themePrimary))
         }
         .padding(.horizontal, 16)
         .frame(height: 56)
@@ -393,11 +393,11 @@ struct PairingFileManagementView: View {
             HStack {
                 Text(label)
                     .font(.system(size: 14))
-                    .foregroundColor(Color.white.opacity(0.6))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 Spacer()
                 Text(displayValue)
                     .font(.system(size: 13, weight: .medium, design: isRevealed ? .monospaced : .default))
-                    .foregroundColor(Color.white.opacity(0.9))
+                    .foregroundColor(Color(uiColor: .themeText))
             }
             .padding(.horizontal, 16)
             .frame(height: 40)
@@ -409,11 +409,11 @@ struct PairingFileManagementView: View {
         HStack {
             Text(label)
                 .font(.system(size: 14))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Spacer()
             Text(value)
                 .font(.system(size: 13, weight: .medium, design: isMonospaced ? .monospaced : .default))
-                .foregroundColor(Color.white.opacity(0.85))
+                .foregroundColor(Color(uiColor: .themeText))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -426,7 +426,7 @@ struct PairingFileManagementView: View {
         HStack {
             Text("Status")
                 .font(.system(size: 14))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
 
             Spacer()
 
@@ -440,7 +440,7 @@ struct PairingFileManagementView: View {
 
                         Text("Active")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(uiColor: .themeText))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -456,7 +456,7 @@ struct PairingFileManagementView: View {
 
                         Text("Preferred")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(uiColor: .themeText))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -472,7 +472,7 @@ struct PairingFileManagementView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("PAIRING METHODS")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -480,14 +480,14 @@ struct PairingFileManagementView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(uiColor: .themeText))
                         Text("Wireless Pairing")
                             .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(uiColor: .themeText))
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(Color.white.opacity(0.4))
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                     .padding(.horizontal, 16)
                     .frame(height: 50)
@@ -502,7 +502,7 @@ struct PairingFileManagementView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("MANAGEMENT")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -527,7 +527,7 @@ struct PairingFileManagementView: View {
 
             Text("Resetting pairing files removes stored Lockdown and Remote Pairing credentials. You will need to re-pair or re-import a pairing file and restart SideStore.")
                 .font(.system(size: 12))
-                .foregroundColor(Color.white.opacity(0.5))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .padding(.horizontal, 4)
                 .padding(.top, 4)
         }

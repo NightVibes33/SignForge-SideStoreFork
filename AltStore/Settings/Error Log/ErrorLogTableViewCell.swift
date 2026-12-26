@@ -30,6 +30,15 @@ final class ErrorLogTableViewCell: UITableViewCell
     
     @IBOutlet var menuButton: UIButton!
     
+    override func awakeFromNib() {
+        super.awakeFromNib()
+        backgroundColor = .themeCard
+        dateLabel.textColor = .themeSecondaryText
+        errorCodeLabel.textColor = .themeSecondaryText
+        errorDescriptionTextView.textColor = .themeText
+        menuButton.tintColor = .themePrimary
+    }
+
     private var didLayoutSubviews = false
     
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView?

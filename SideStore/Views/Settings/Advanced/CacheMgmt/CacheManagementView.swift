@@ -19,10 +19,11 @@ struct CacheManagementView: View {
                     .scaleEffect(1.1)
             } else {
                 List {
+                    Group {
                     Section(header: Text("Internal App Cache"), footer: Text("Cached unzipped app bundles stored in SideStore's private container. These are used during automatic background refreshes and resigns.")) {
                         if viewModel.internalApps.isEmpty {
                             Text("No cached internal apps.")
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .italic()
                                 .padding(.vertical, 4)
                         } else {
@@ -45,7 +46,7 @@ struct CacheManagementView: View {
                     Section(header: Text("Exported Resigned Apps"), footer: Text("Copies of signed app bundles exported to your Documents folder. These can be shared or retrieved via the Files app.")) {
                         if viewModel.resignedApps.isEmpty {
                             Text("No exported resigned apps.")
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .italic()
                                 .padding(.vertical, 4)
                         } else {
@@ -63,7 +64,10 @@ struct CacheManagementView: View {
                             }
                         }
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 #if !os(tvOS)
                 .listStyle(InsetGroupedListStyle())
                 #else
@@ -78,7 +82,7 @@ struct CacheManagementView: View {
                 ProgressView()
                     .padding()
                     #if !os(tvOS)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color(.systemBackground)))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color(uiColor: .themeBackground)))
                     #else
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.8)))
                     #endif
@@ -140,7 +144,7 @@ struct CacheItemRow: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 40, height: 40)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .padding(4)
                     #if !os(tvOS)
                     .background(Color(.systemGray6))
@@ -159,7 +163,7 @@ struct CacheItemRow: View {
                 if let bundleID = item.bundleIdentifier {
                     Text(bundleID)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .lineLimit(1)
                 }
             }
@@ -168,7 +172,7 @@ struct CacheItemRow: View {
             
             Text(item.sizeString)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
         }
         .padding(.vertical, 4)
         .contextMenu {

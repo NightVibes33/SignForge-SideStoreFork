@@ -86,7 +86,7 @@ class AltAppIconsViewController: UICollectionViewController
         let collectionViewLayout = self.makeLayout()
         self.collectionView.collectionViewLayout = collectionViewLayout
         
-        self.collectionView.backgroundColor = UIColor(resource: .settingsBackground)
+        self.collectionView.backgroundColor = .themeBackground
         
         do
         {
@@ -117,7 +117,7 @@ class AltAppIconsViewController: UICollectionViewController
             var configuration = UIListContentConfiguration.cell()
             configuration.text = section.localizedName
             configuration.textProperties.font = font
-            configuration.textProperties.color = .white.withAlphaComponent(0.8)
+            configuration.textProperties.color = .themeSecondaryText
             headerView.contentConfiguration = configuration
             
             headerView.backgroundConfiguration = .clear()
@@ -159,7 +159,7 @@ private extension AltAppIconsViewController
             var config = cell.defaultContentConfiguration()
             config.text = icon.name
             config.textProperties.font = font
-            config.textProperties.color = .label
+            config.textProperties.color = .themeText
 
             let image = UIImage(named: icon.imageName)
             config.image = image
@@ -173,7 +173,7 @@ private extension AltAppIconsViewController
 
             if isSelected
             {
-                cell.accessories = [.checkmark(options: .init(tintColor: .white))]
+                cell.accessories = [.checkmark(options: .init(tintColor: .themePrimary))]
             }
             else
             {
@@ -184,16 +184,15 @@ private extension AltAppIconsViewController
             backgroundConfiguration.backgroundColorTransformer = UIConfigurationColorTransformer { [weak cell] c in
                 if let state = cell?.configurationState, state.isHighlighted 
                 {
-                    // Highlighted, so use darker white for background.
-                    return .white.withAlphaComponent(0.4)
+                    // Keep selection visible against both light and dark cards.
+                    return .themeSecondary.withAlphaComponent(0.24)
                 }
                 
-                return .white.withAlphaComponent(0.25)
+                return .themeCard
             }
             cell.backgroundConfiguration = backgroundConfiguration
                         
-            // Ensure text is legible on green background.
-            cell.overrideUserInterfaceStyle = .dark
+            cell.overrideUserInterfaceStyle = .unspecified
         }
         
         return dataSource

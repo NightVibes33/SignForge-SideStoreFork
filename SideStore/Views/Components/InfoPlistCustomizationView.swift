@@ -85,7 +85,7 @@ extension InfoPlistCustomizationView {
                 }
             )
 
-            let controller = UIHostingController(rootView: AnyView(coreView))
+            let controller = UIHostingController(rootView: AnyView(coreView.sideStoreThemedContent()))
             controller.modalPresentationStyle = .overFullScreen
             controller.modalTransitionStyle = .crossDissolve
             controller.view.backgroundColor = .clear

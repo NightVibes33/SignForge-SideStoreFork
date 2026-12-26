@@ -24,7 +24,7 @@ struct SplashView: View {
     var body: some View {
         ZStack {
             #if !os(tvOS)
-                Color(.systemBackground)
+                Color(uiColor: .themeBackground)
                     .ignoresSafeArea()
             #else
                 Color.black
@@ -51,14 +51,14 @@ struct SplashView: View {
 
                 Text(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "SideStore")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
 
                 Spacer()
 
                 if !viewModel.status.isEmpty {
                     Text(viewModel.status)
                         .font(.system(size: 14))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .transition(.opacity)
                 }
             }

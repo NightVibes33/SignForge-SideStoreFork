@@ -267,7 +267,7 @@ public struct InfoPlistCustomizationCoreView: View {
             ScrollView {
                 scrollContent
             }
-            .background(Color(UIColor.systemGroupedBackground))
+            .background(Color(uiColor: .themeBackground))
             .simultaneousGesture(
                 DragGesture().onChanged { _ in
                     hideKeyboard()
@@ -326,11 +326,11 @@ public struct InfoPlistCustomizationCoreView: View {
                 actionBar
             }
             .frame(maxWidth: 480, maxHeight: 640)
-            .background(Color(UIColor.systemGroupedBackground))
+            .background(Color(uiColor: .themeBackground))
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    .stroke(Color(uiColor: .themeSeparator), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.4), radius: 24, x: 0, y: 12)
             .padding(.horizontal, 20)
@@ -384,7 +384,7 @@ public struct InfoPlistCustomizationCoreView: View {
                         HStack(spacing: 6) {
                             Text(currentTarget.name)
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
 
                             Text(currentTarget.isExtension ? "Extension" : "Main App")
                                 .font(.system(size: 10, weight: .semibold))
@@ -392,12 +392,12 @@ public struct InfoPlistCustomizationCoreView: View {
                                 .padding(.vertical, 2)
                                 .background(Color.secondary.opacity(0.15))
                                 .clipShape(Capsule())
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
 
                         Text(selectedTargetID)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .lineLimit(1)
                     }
 
@@ -405,11 +405,11 @@ public struct InfoPlistCustomizationCoreView: View {
 
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
@@ -477,17 +477,17 @@ public struct InfoPlistCustomizationCoreView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Customize Info.plist")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
                 Text("Review and adjust app metadata before installing")
                     .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
 
             Spacer()
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .background(Color(uiColor: .themeCard))
     }
 
     private var resolvedEffectiveBundleID: String {
@@ -516,15 +516,15 @@ public struct InfoPlistCustomizationCoreView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Bundle Identifier")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                         Text(bundleID)
                             .font(.system(size: 14, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 8)
                         Text("Extension bundle identifier is managed relative to the main application.")
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -532,7 +532,7 @@ public struct InfoPlistCustomizationCoreView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Bundle Identifier")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                         SuffixEnforcedTextField(
                             text: $bundleID,
                             placeholder: "com.example.app",
@@ -566,7 +566,7 @@ public struct InfoPlistCustomizationCoreView: View {
                         HStack {
                             Text("Append Team ID to Bundle Identifier")
                                 .font(.system(size: 14, weight: .regular))
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                             Spacer()
                             Image(systemName: appendTeamID ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 20))
@@ -584,7 +584,7 @@ public struct InfoPlistCustomizationCoreView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Display Name")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     TextField("My App", text: $displayName)
                         .font(.system(size: 15))
                         .autocapitalization(.words)
@@ -595,7 +595,7 @@ public struct InfoPlistCustomizationCoreView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .background(Color(uiColor: .themeCard))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             if let existingName = matchingExistingAppName {
@@ -612,7 +612,7 @@ public struct InfoPlistCustomizationCoreView: View {
             } else {
                 Text("If the bundle ID is not present in the database, it will install as a separate app.")
                     .font(.footnote)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .padding(.horizontal, 4)
                     .padding(.top, 2)
             }
@@ -628,7 +628,7 @@ public struct InfoPlistCustomizationCoreView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Version")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                         TextField("1.0.0", text: $versionString)
                             .font(.system(size: 15))
                             .autocapitalization(.none)
@@ -644,7 +644,7 @@ public struct InfoPlistCustomizationCoreView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Build")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                         TextField("1", text: $buildNumber)
                             .font(.system(size: 15))
                             .autocapitalization(.none)
@@ -662,7 +662,7 @@ public struct InfoPlistCustomizationCoreView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Minimum iOS Version")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     TextField("15.0", text: $minimumOSVersion)
                         .font(.system(size: 15))
                         .autocapitalization(.none)
@@ -673,7 +673,7 @@ public struct InfoPlistCustomizationCoreView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .background(Color(uiColor: .themeCard))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
@@ -687,10 +687,10 @@ public struct InfoPlistCustomizationCoreView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Enable iTunes File Sharing")
                             .font(.system(size: 15))
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                         Text("Exposes Documents directory via Finder/iTunes")
                             .font(.footnote)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                 }
                 .toggleStyle(SwitchToggleStyle(tint: .blue))
@@ -703,17 +703,17 @@ public struct InfoPlistCustomizationCoreView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Open Documents In Place")
                             .font(.system(size: 15))
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                         Text("Allows Files app to edit documents directly")
                             .font(.footnote)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                 }
                 .toggleStyle(SwitchToggleStyle(tint: .blue))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
             }
-            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .background(Color(uiColor: .themeCard))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
@@ -745,7 +745,7 @@ public struct InfoPlistCustomizationCoreView: View {
                         HStack {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 14))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             TextField("Filter keys...", text: $rawSearchQuery)
                                 .font(.system(size: 14))
                                 .submitLabel(.done)
@@ -754,13 +754,13 @@ public struct InfoPlistCustomizationCoreView: View {
                                 SwiftUI.Button(action: { rawSearchQuery = "" }) {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.system(size: 13))
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                             }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Color(UIColor.tertiarySystemGroupedBackground))
+                        .background(Color(uiColor: .themeCard))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                         SwiftUI.Button(action: { isShowingAddKeySheet = true }) {
@@ -784,7 +784,7 @@ public struct InfoPlistCustomizationCoreView: View {
                         Divider().padding(.leading, 16)
                         Text("No matching keys found")
                             .font(.footnote)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 16)
                     } else {
@@ -795,7 +795,7 @@ public struct InfoPlistCustomizationCoreView: View {
                         }
                     }
                 }
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
@@ -807,7 +807,7 @@ public struct InfoPlistCustomizationCoreView: View {
             HStack {
                 Text(item.key)
                     .font(.system(size: 13, weight: .medium, design: .monospaced))
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
                     .lineLimit(isExpanded ? nil : 1)
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -853,7 +853,7 @@ public struct InfoPlistCustomizationCoreView: View {
                         .font(.system(size: 13, design: .monospaced))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Color(UIColor.tertiarySystemGroupedBackground))
+                        .background(Color(uiColor: .themeCard))
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .submitLabel(.done)
                         .onSubmit { hideKeyboard() }
@@ -871,8 +871,8 @@ public struct InfoPlistCustomizationCoreView: View {
                     .font(.system(size: 16, weight: .medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground))
-                    .foregroundColor(.secondary)
+                    .background(Color(uiColor: .themeCard))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -890,12 +890,13 @@ public struct InfoPlistCustomizationCoreView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .background(Color(uiColor: .themeCard))
     }
 
     private var addKeySheet: some View {
         NavigationView {
             Form {
+                Group {
                 Section(header: Text("Key Name")) {
                     TextField("e.g. CFBundleURLTypes", text: $newKeyName)
                         .autocapitalization(.none)
@@ -922,7 +923,10 @@ public struct InfoPlistCustomizationCoreView: View {
                             .autocapitalization(.none)
                     }
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             .navigationTitle("Add Plist Key")
             .navigationBarItems(
                 leading: SwiftUI.Button("Cancel") {
@@ -953,7 +957,7 @@ public struct InfoPlistCustomizationCoreView: View {
                 .font(.caption)
                 .fontWeight(.semibold)
         }
-        .foregroundColor(.secondary)
+        .foregroundColor(Color(uiColor: .themeSecondaryText))
         .padding(.leading, 4)
     }
 

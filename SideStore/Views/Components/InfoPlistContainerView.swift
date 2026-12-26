@@ -113,7 +113,7 @@ struct InfoPlistContainerView: View {
             .pickerStyle(.segmented)
             .padding()
             #if !os(tvOS)
-            .background(Color(.systemGroupedBackground))
+            .background(Color(uiColor: .themeBackground))
             #else
             .background(Color.clear)
             #endif
@@ -177,10 +177,14 @@ struct InfoPlistTreeView: View {
     
     var body: some View {
         List {
+            Group {
             ForEach(rootNodes) { node in
                 PlistNodeRow(node: node)
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         #else
@@ -221,11 +225,11 @@ struct PlistNodeRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(node.key)
                         .font(.subheadline)
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .bold()
                     Text(node.typeInfo)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .contextMenu {
                     SwiftUI.Button {
@@ -256,12 +260,12 @@ struct PlistNodeRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(node.key)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .bold()
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(node.value ?? "N/A")
                         .font(.subheadline)
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -359,9 +363,9 @@ struct InfoPlistRawXMLView: View {
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         #if !os(tvOS)
-                        .background(Color(.secondarySystemBackground))
+                        .background(Color(uiColor: .themeCard))
                         #else
-                        .background(Color.white.opacity(0.1))
+                        .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                         #endif
                         .cornerRadius(8)
                         .padding(.horizontal)
@@ -371,9 +375,9 @@ struct InfoPlistRawXMLView: View {
                             .font(.system(size: 11, design: .monospaced))
                             .padding()
                             #if !os(tvOS)
-                            .background(Color(.secondarySystemBackground))
+                            .background(Color(uiColor: .themeCard))
                             #else
-                            .background(Color.white.opacity(0.1))
+                            .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                             #endif
                             .cornerRadius(8)
                     }
@@ -450,9 +454,9 @@ struct InfoPlistRawView: View {
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         #if !os(tvOS)
-                        .background(Color(.secondarySystemBackground))
+                        .background(Color(uiColor: .themeCard))
                         #else
-                        .background(Color.white.opacity(0.1))
+                        .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                         #endif
                         .cornerRadius(8)
                         .padding(.horizontal)
@@ -462,9 +466,9 @@ struct InfoPlistRawView: View {
                             .font(.system(size: 11, design: .monospaced))
                             .padding()
                             #if !os(tvOS)
-                            .background(Color(.secondarySystemBackground))
+                            .background(Color(uiColor: .themeCard))
                             #else
-                            .background(Color.white.opacity(0.1))
+                            .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                             #endif
                             .cornerRadius(8)
                     }
@@ -587,6 +591,7 @@ struct InfoPlistSemanticView: View {
     
     var body: some View {
         List {
+            Group {
             // General Info — only show if app metadata is actually present in plist
             if hasAppMetadata {
                 Section(header: Text("General Info")) {
@@ -621,7 +626,7 @@ struct InfoPlistSemanticView: View {
                     ForEach(backgroundModes, id: \.self) { mode in
                         HStack {
                             Image(systemName: getBackgroundModeIcon(mode))
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(Color(uiColor: .themePrimary))
                                 .frame(width: 24)
                             Text(mode)
                                 .font(.subheadline)
@@ -656,7 +661,10 @@ struct InfoPlistSemanticView: View {
                     CopyableValueRow(key: key, value: val)
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         #else
@@ -690,11 +698,11 @@ struct SemanticValueRow: View {
         HStack {
             Text(label)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.primary)
+                .foregroundColor(Color(uiColor: .themeText))
                 .multilineTextAlignment(.trailing)
                 .lineLimit(2)
         }
@@ -719,11 +727,11 @@ struct LocalCopyableDescriptionRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(key)
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .bold()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.primary)
+                .foregroundColor(Color(uiColor: .themeText))
         }
         .padding(.vertical, 4)
         .contextMenu {
@@ -776,13 +784,13 @@ struct CopyableValueRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(key)
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .bold()
             
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(formatValue(value))
                     .font(.subheadline)
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
                     .multilineTextAlignment(.leading)
             }
         }
@@ -841,7 +849,7 @@ struct SearchBarView: View {
     var body: some View {
         HStack {
             Image(systemName: "magnifyingglass")
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             
             TextField("Search keys", text: $text)
                 .textFieldStyle(PlainTextFieldStyle())
@@ -851,16 +859,16 @@ struct SearchBarView: View {
                     self.text = ""
                 }) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(8)
         #if !os(tvOS)
-        .background(Color(.secondarySystemBackground))
+        .background(Color(uiColor: .themeCard))
         #else
-        .background(Color.white.opacity(0.1))
+        .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
         #endif
         .cornerRadius(8)
     }

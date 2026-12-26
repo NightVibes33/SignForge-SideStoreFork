@@ -55,6 +55,7 @@ struct CreateManualProfileView: View {
     var body: some View {
         NavigationView {
             Form {
+                Group {
                 Section(footer: Text(isManualConfiguration
                     ? "Manually select which signing certificates and test devices are authorized."
                     : "Apple automatically provisions active certificates and devices for this App ID and platform.")) {
@@ -68,7 +69,7 @@ struct CreateManualProfileView: View {
                             }
                         } else {
                             Text("No App IDs found. Create an App ID first.")
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                     } else {
                         Picker("App ID", selection: $selectedAppIDIdentifier) {
@@ -129,7 +130,7 @@ struct CreateManualProfileView: View {
                                 }
                             } else {
                                 Text("No certificates found on this team.")
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     .font(.subheadline)
                             }
                         } else {
@@ -146,10 +147,10 @@ struct CreateManualProfileView: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(cert.commonName ?? cert.name)
                                                 .font(.subheadline)
-                                                .foregroundColor(.primary)
+                                                .foregroundColor(Color(uiColor: .themeText))
                                             Text("Serial: \(cert.serialNumber)")
                                                 .font(.caption2)
-                                                .foregroundColor(.secondary)
+                                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                             let hasKey = ProfileManager.shared.hasPrivateKey(for: cert)
                                             HStack(spacing: 4) {
                                                 Text("Type: \(hasKey ? "public + private" : "public only")")
@@ -165,7 +166,7 @@ struct CreateManualProfileView: View {
                                         Spacer()
                                         if selectedCertificateIDs.contains(certID) {
                                             Image(systemName: "checkmark")
-                                                .foregroundColor(.accentColor)
+                                                .foregroundColor(Color(uiColor: .themePrimary))
                                         }
                                     }
                                 }
@@ -198,7 +199,7 @@ struct CreateManualProfileView: View {
                                     }
                                 } else {
                                     Text("No registered \(selectedProfileType.displayName) devices found on this team.")
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                         .font(.subheadline)
                                 }
                             } else {
@@ -217,12 +218,12 @@ struct CreateManualProfileView: View {
                                                     .font(.subheadline)
                                                 Text(device.identifier)
                                                     .font(.caption2)
-                                                    .foregroundColor(.secondary)
+                                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                             }
                                             Spacer()
                                             if selectedDeviceIDs.contains(devID) {
                                                 Image(systemName: "checkmark")
-                                                    .foregroundColor(.accentColor)
+                                                    .foregroundColor(Color(uiColor: .themePrimary))
                                             }
                                         }
                                     }
@@ -232,7 +233,10 @@ struct CreateManualProfileView: View {
                         }
                     }
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             .navigationTitle("New Profile")
             .navigationBarItems(
                 leading: SwiftUI.Button("Cancel") {

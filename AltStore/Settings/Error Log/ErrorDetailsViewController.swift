@@ -17,6 +17,9 @@ class ErrorDetailsViewController: UIViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        view.backgroundColor = .themeBackground
+        textView.backgroundColor = .themeBackground
+        textView.textColor = .themeText
 
         if let error = self.loggedError?.error
         {

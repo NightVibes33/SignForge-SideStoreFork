@@ -11,8 +11,8 @@ import MinimuxerCommon
 import CryptoKit
 
 private extension Color {
-    static let settingsRowBackground = Color.white.opacity(0.15)
-    static let settingsDivider = Color.white.opacity(0.15)
+    static var settingsRowBackground: Color { Color(uiColor: .themeCard) }
+    static var settingsDivider: Color { Color(uiColor: .themeSeparator) }
 }
 
 struct PairingFileDetailView: View {
@@ -86,7 +86,7 @@ struct PairingFileDetailView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
+        .background(Color(uiColor: .themeBackground).ignoresSafeArea())
         .navigationTitle(titleText)
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -133,7 +133,7 @@ struct PairingFileDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("FILE INFORMATION")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.6))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -165,13 +165,13 @@ struct PairingFileDetailView: View {
             HStack {
                 Text(isEditing ? "EDIT RAW XML" : "RAW XML CONTENT")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color.white.opacity(0.6))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 Spacer()
                 let displayed = isEditing ? editedContent : rawContent
                 if !displayed.isEmpty {
                     Text("\(displayed.count) bytes")
                         .font(.system(size: 12))
-                        .foregroundColor(Color.white.opacity(0.4))
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
             .padding(.horizontal, 4)
@@ -179,25 +179,25 @@ struct PairingFileDetailView: View {
             if isEditing {
                 TextEditor(text: $editedContent)
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundColor(.white)
-                    .background(Color.black.opacity(0.3))
+                    .foregroundColor(Color(uiColor: .themeText))
+                    .background(Color(uiColor: .themeBackground))
                     .cornerRadius(12)
                     .frame(minHeight: 380)
             } else if !rawContent.isEmpty {
                 ScrollView([.horizontal, .vertical]) {
                     Text(rawContent)
                         .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .foregroundColor(Color.white.opacity(0.9))
+                        .foregroundColor(Color(uiColor: .themeText))
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(Color.black.opacity(0.3))
+                .background(Color(uiColor: .themeBackground))
                 .cornerRadius(12)
                 .frame(minHeight: 300, maxHeight: 500)
             } else {
                 Text("No pairing file installed.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color.white.opacity(0.5))
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .background(Color.settingsRowBackground)
@@ -206,11 +206,11 @@ struct PairingFileDetailView: View {
         }
     }
 
-    private func metadataRow(label: String, value: String, valueColor: Color = .white) -> some View {
+    private func metadataRow(label: String, value: String, valueColor: Color = Color(uiColor: .themeText)) -> some View {
         HStack {
             Text(label)
                 .font(.system(size: 15))
-                .foregroundColor(Color.white.opacity(0.7))
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Spacer()
             Text(value)
                 .font(.system(size: 15, weight: .medium))

@@ -53,12 +53,13 @@ struct ProfileManagementView: View {
     var body: some View {
         ZStack {
             List {
+                Group {
                 Section(header: Text("Overview")) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Total")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text("\(viewModel.profiles.count)")
                                 .font(.title2)
                                 .fontWeight(.bold)
@@ -67,7 +68,7 @@ struct ProfileManagementView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Ready")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text("\(viewModel.readyCount)")
                                 .font(.title2)
                                 .fontWeight(.bold)
@@ -77,7 +78,7 @@ struct ProfileManagementView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Portal")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text("\(viewModel.portalCount)")
                                 .font(.title2)
                                 .fontWeight(.bold)
@@ -87,7 +88,7 @@ struct ProfileManagementView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Missing Cert")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text("\(viewModel.profiles.count - viewModel.readyCount)")
                                 .font(.title2)
                                 .fontWeight(.bold)
@@ -111,7 +112,7 @@ struct ProfileManagementView: View {
                             .padding(.vertical, 8)
                         } else {
                             Text(searchText.isEmpty ? "No provisioning profiles installed. Tap '+' to import or pull to refresh." : "No matching provisioning profiles found.")
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .font(.subheadline)
                         }
                     } else {
@@ -170,7 +171,10 @@ struct ProfileManagementView: View {
                         }
                     }
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             #if !os(tvOS)
             .listStyle(InsetGroupedListStyle())
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search Profiles")
@@ -186,7 +190,7 @@ struct ProfileManagementView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(Color(.systemGray6))
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .cornerRadius(20)
                         .shadow(radius: 6)
                         .padding(.bottom, 20)
@@ -467,7 +471,7 @@ private struct ProfileManagementRowView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.15))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .cornerRadius(6)
                 }
 
@@ -507,21 +511,21 @@ private struct ProfileManagementRowView: View {
             HStack {
                 Text(profile.bundleIdentifier)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 Spacer()
                 Text(profile.teamName)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
 
             if let cert = matchingCert {
                 HStack(spacing: 4) {
                     Image(systemName: "key.fill")
                         .font(.system(size: 9))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text("Signer: \(cert.name)")
                         .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .lineLimit(1)
                 }
             }

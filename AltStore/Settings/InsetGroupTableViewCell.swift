@@ -58,18 +58,13 @@ class InsetGroupTableViewCell: UITableViewCell
         self.selectionStyle = .none
         
         self.separatorView.translatesAutoresizingMaskIntoConstraints = false
-        self.separatorView.backgroundColor = UIColor.white.withAlphaComponent(0.25)
+        self.separatorView.backgroundColor = .themeSeparator
         self.addSubview(self.separatorView)
         
         self.insetView.layer.masksToBounds = true
         self.insetView.layer.cornerRadius = 16
         
-        // Get the preferred background color from Interface Builder if set.
-        if let bgColor = self.backgroundColor, bgColor != .clear {
-            self.insetView.backgroundColor = bgColor
-        } else {
-            self.insetView.backgroundColor = UIColor.white.withAlphaComponent(0.25)
-        }
+        self.insetView.backgroundColor = .themeCard
         self.backgroundColor = nil
         
         // Pin to the safe area, not the cell edges: the cell spans the full table width, which on iPad
@@ -150,11 +145,11 @@ private extension InsetGroupTableViewCell
         
         if self.isSelectable && (self.isHighlighted || self.isSelected)
         {
-            self.insetView.backgroundColor = UIColor.white.withAlphaComponent(0.55)
+            self.insetView.backgroundColor = .themeSecondary.withAlphaComponent(0.24)
         }
         else
         {
-            self.insetView.backgroundColor = UIColor.white.withAlphaComponent(0.25)
+            self.insetView.backgroundColor = .themeCard
         }
     }
 }

@@ -45,40 +45,7 @@ class NavigationBar: UINavigationBar
     
     private func initialize()
     {
-        #if !os(tvOS)
-        let standardAppearance = UINavigationBarAppearance()
-        standardAppearance.configureWithDefaultBackground()
-        standardAppearance.shadowColor = nil
-        
-        let edgeAppearance = UINavigationBarAppearance()
-        edgeAppearance.configureWithOpaqueBackground()
-        edgeAppearance.backgroundColor = self.barTintColor
-        edgeAppearance.shadowColor = nil
-        
-        if let tintColor = self.barTintColor
-        {
-            let textAttributes = [NSAttributedString.Key.foregroundColor: UIColor.white]
-            
-            standardAppearance.backgroundColor = tintColor
-            standardAppearance.titleTextAttributes = textAttributes
-            standardAppearance.largeTitleTextAttributes = textAttributes
-            
-            edgeAppearance.titleTextAttributes = textAttributes
-            edgeAppearance.largeTitleTextAttributes = textAttributes
-        }
-        else
-        {
-            standardAppearance.backgroundColor = nil
-        }
-        
-        self.scrollEdgeAppearance = edgeAppearance
-        self.standardAppearance = standardAppearance
-        #else
-        if let tintColor = self.barTintColor {
-            self.barTintColor = tintColor
-            self.titleTextAttributes = [NSAttributedString.Key.foregroundColor: UIColor.white]
-        }
-        #endif
+        SideStoreChrome.apply(to: self)
     }
     
     override func layoutSubviews()

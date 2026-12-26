@@ -1,0 +1,22 @@
+name: Theme surface syntax and routing
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/theme-settings-global]
+permissions:
+  contents: read
+jobs:
+  appearance-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check theme routing and scope
+        run: python3 scripts/ci/test_theme_surfaces.py
+      - name: Parse Swift view and appearance sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc --version
+          while IFS= read -r -d '' file; do swiftc -frontend -parse "$file"; done < <(find AltStore/Settings SideStore/Views -name '*.swift' -print0)
+          for file in AltStore/SceneDelegate.swift AltStore/TabBarController.swift AltStore/Extensions/UINavigationBarAppearance+TintColor.swift AltStore/Components/{NavigationBar,ForwardingNavigationController,PlaceholderView,ToastView}.swift; do swiftc -frontend -parse "$file"; done

@@ -245,7 +245,7 @@ public struct ConsoleLogView: View {
            HStack(spacing: 12) {
                Text(viewModel.activeHeaderTitle)
                    .font(.system(size: 22, weight: .semibold))
-                   .foregroundColor(.white)
+                   .foregroundColor(Color(uiColor: .themeText))
                    .lineLimit(1)
                Spacer()
                
@@ -254,7 +254,7 @@ public struct ConsoleLogView: View {
                        searchBarState.toggle()
                    }) {
                        Image(systemName: "magnifyingglass")
-                           .foregroundColor(.white)
+                           .foregroundColor(Color(uiColor: .themeText))
                            .imageScale(.large)
                    }
                }
@@ -263,7 +263,7 @@ public struct ConsoleLogView: View {
                     fontSize = max(6, fontSize - 1)
                 }) {
                     Image(systemName: "minus")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .imageScale(.medium)
                 }
                 
@@ -271,7 +271,7 @@ public struct ConsoleLogView: View {
                     fontSize = min(30, fontSize + 1)
                 }) {
                     Image(systemName: "plus")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .imageScale(.medium)
                 }
                 
@@ -279,7 +279,7 @@ public struct ConsoleLogView: View {
                     showTimestamp.toggle()
                 }) {
                     Image(systemName: showTimestamp ? "clock.fill" : "clock")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .font(.system(size: 19))
                 }
 
@@ -293,7 +293,7 @@ public struct ConsoleLogView: View {
                     #endif
                 }) {
                     Image(systemName: "square.and.arrow.up")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .font(.system(size: 19))
                 }
                 
@@ -351,7 +351,7 @@ public struct ConsoleLogView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .imageScale(.large)
                 } primaryAction: {
                     scrollToBottom.toggle()
@@ -361,7 +361,7 @@ public struct ConsoleLogView: View {
                     showTvMenu = true
                 }) {
                     Image(systemName: "ellipsis")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .imageScale(.large)
                 }
                 #endif
@@ -369,7 +369,7 @@ public struct ConsoleLogView: View {
            .padding(15)
            .padding(.top, 5)
            .padding(.bottom, 2.5)
-           .background(Color.black.opacity(0.9))
+           .background(Color(uiColor: .themeNavigation))
            .overlay(
                Rectangle()
                    .frame(height: 1)
@@ -445,7 +445,7 @@ public struct ConsoleLogView: View {
                             let displayLine = showTimestamp ? line : stripTimestamp(from: line)
                              Text(displayLine)
                                  .font(.system(size: fontSize, design: .monospaced))
-                                 .foregroundColor(.white)
+                                 .foregroundColor(Color(uiColor: .themeText))
                                  #if !os(tvOS)
                                  .textSelection(.enabled)
                                  #endif
@@ -480,7 +480,7 @@ public struct ConsoleLogView: View {
                 }
             }
         }
-        .background(Color.black)  // Set background color to mimic QL's dark theme
+        .background(Color(uiColor: .themeBackground))
         .edgesIgnoringSafeArea(.all)
         #if !os(tvOS)
         .sheet(isPresented: $showShareSheet) {

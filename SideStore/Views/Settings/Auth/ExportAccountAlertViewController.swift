@@ -51,7 +51,7 @@ class ExportAccountAlertViewController: UIViewController {
         #if !os(tvOS)
         passwordTextField.backgroundColor = .tertiarySystemFill
         #else
-        passwordTextField.backgroundColor = UIColor.white.withAlphaComponent(0.15)
+        passwordTextField.backgroundColor = .themeCard
         #endif
         passwordTextField.layer.cornerRadius = 14
         passwordTextField.layer.masksToBounds = true

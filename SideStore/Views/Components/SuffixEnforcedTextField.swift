@@ -45,12 +45,12 @@ public struct SuffixEnforcedTextField: UIViewRepresentable {
         verboseLog("[SuffixEnforcedTextField] applyAttributedText: text='\(current)', suffix='\(suffix)', isSuffixEnforced=\(isSuffixEnforced)")
         let attr = NSMutableAttributedString(string: current, attributes: [
             .font: UIFont.systemFont(ofSize: 15),
-            .foregroundColor: UIColor.label
+            .foregroundColor: UIColor.themeText
         ])
         if isSuffixEnforced && !suffix.isEmpty && current.hasSuffix(suffix) {
             let baseLength = current.count - suffix.count
             let suffixRange = NSRange(location: baseLength, length: suffix.count)
-            attr.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: suffixRange)
+            attr.addAttribute(.foregroundColor, value: UIColor.themeSecondaryText, range: suffixRange)
         }
 
         let selectedRange = textField.selectedTextRange
@@ -65,7 +65,7 @@ public struct SuffixEnforcedTextField: UIViewRepresentable {
         let tf = UITextField()
         tf.placeholder = placeholder
         tf.font = .systemFont(ofSize: 15)
-        tf.textColor = .label
+        tf.textColor = .themeText
         tf.autocapitalizationType = autocapitalization
         tf.autocorrectionType = .no
         tf.returnKeyType = .done

@@ -37,11 +37,11 @@ struct ProfileRowItemView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(profile.name)
                         .font(.headline)
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
 
                     Text(profile.bundleIdentifier)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
 
                 Spacer()
@@ -79,10 +79,10 @@ struct ProfileRowItemView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "key.fill")
                         .font(.system(size: 9))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text("Cert: \(cert.name)")
                         .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .lineLimit(1)
                 }
             }
@@ -118,14 +118,11 @@ final class SelectProfileViewController: UITableViewController {
             Self.isProfileCompatible($0, for: self.installedApp)
         }
 
-        self.view.backgroundColor = .settingsBackground
-        self.tableView.backgroundColor = .settingsBackground
+        self.view.backgroundColor = .themeBackground
+        self.tableView.backgroundColor = .themeBackground
 
         #if !os(tvOS)
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = .settingsBackground
-        appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
+        let appearance = SideStoreChrome.navigationAppearance()
         self.navigationItem.standardAppearance = appearance
         self.navigationItem.scrollEdgeAppearance = appearance
         #endif

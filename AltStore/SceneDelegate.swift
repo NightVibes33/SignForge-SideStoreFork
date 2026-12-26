@@ -12,6 +12,53 @@
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate
 {
     var window: UIWindow?
+    private var themeUpdateScheduled = false
+    private var paletteRevision = 0
+    private var lastConfiguration: ThemeConfiguration?
+    private var lastReducedTransparency: Bool?
+    private let styledWindows = NSHashTable<UIWindow>.weakObjects()
+
+    @objc private func scheduleThemeUpdate() {
+        guard !themeUpdateScheduled else { return }
+        themeUpdateScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+            guard let self else { return }
+            self.themeUpdateScheduled = false
+            self.applyCurrentTheme()
+        }
+    }
+
+    private func applyCurrentTheme() {
+        guard let window else { return }
+        let configuration = ThemeManager.shared.configuration
+        let reduced = UIAccessibility.isReduceTransparencyEnabled
+        let changed = lastConfiguration != configuration || lastReducedTransparency != reduced
+        lastConfiguration = configuration
+        lastReducedTransparency = reduced
+        if changed { paletteRevision &+= 1 }
+        let style: UIUserInterfaceStyle
+        switch configuration.appearance {
+        case .system: style = .unspecified
+        case .light: style = .light
+        case .dark, .amoled: style = .dark
+        }
+        for candidate in window.windowScene?.windows ?? [window] {
+            // Own scene window plus app-owned peer windows; never theme system keyboards/pickers.
+            let owned = candidate === window || candidate.rootViewController.map {
+                Bundle(for: type(of: $0)) == Bundle.main
+            } == true
+            guard owned, changed || !styledWindows.contains(candidate) else { continue }
+            styledWindows.add(candidate)
+            if candidate.overrideUserInterfaceStyle != style { candidate.overrideUserInterfaceStyle = style }
+            if #available(iOS 17.0, tvOS 17.0, *) {
+                candidate.traitOverrides[SideStorePaletteRevisionTrait.self] = paletteRevision
+            }
+            candidate.tintColor = .themePrimary
+            candidate.backgroundColor = .themeBackground
+            SideStoreChrome.updateVisibleChrome(candidate.rootViewController)
+        }
+    }
+
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions)
     {
@@ -21,6 +68,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         guard let _ = (scene as? UIWindowScene) else { return }
         
+        NotificationCenter.default.addObserver(self, selector: #selector(scheduleThemeUpdate), name: ThemeManager.themeDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(scheduleThemeUpdate), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(scheduleThemeUpdate), name: UIWindow.didBecomeVisibleNotification, object: nil)
+        applyCurrentTheme()
         handleIncomingContexts(connectionOptions.urlContexts)
     }
 
@@ -44,6 +95,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
     func sceneDidBecomeActive(_ scene: UIScene)
     {
         debugLog("[SceneDelegate] sceneDidBecomeActive() invoked")
+        applyCurrentTheme()
         defer {
             // dump sidebackup logs if any
             Task.detached { await AppDelegate.dumpSideBackupLogsIfNeeded() }

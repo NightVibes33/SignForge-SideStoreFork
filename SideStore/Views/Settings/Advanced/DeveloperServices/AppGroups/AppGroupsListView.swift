@@ -38,6 +38,7 @@ struct AppGroupsListView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("App Groups (\(viewModel.appGroups.count))"), footer: Text("App Groups enable data sharing across multiple apps and extensions within the same developer team. Tap a group to edit its name or delete it.")) {
                 if filteredGroups.isEmpty {
                     if viewModel.isLoading {
@@ -49,7 +50,7 @@ struct AppGroupsListView: View {
                         .padding(.vertical, 8)
                     } else {
                         Text(searchText.isEmpty ? "No App Groups found on Developer Portal." : "No matching App Groups found.")
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .font(.subheadline)
                     }
                 } else {
@@ -62,19 +63,19 @@ struct AppGroupsListView: View {
                                 HStack {
                                     Text(group.name.isEmpty ? "App Group" : group.name)
                                         .font(.headline)
-                                        .foregroundColor(.primary)
+                                        .foregroundColor(Color(uiColor: .themeText))
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                                 Text(group.groupIdentifier)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 HStack {
                                     Text("Group ID: \(group.identifier)")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     Spacer()
                                 }
                             }
@@ -122,7 +123,10 @@ struct AppGroupsListView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search App Groups")
@@ -147,13 +151,17 @@ struct AppGroupsListView: View {
         .sheet(isPresented: $showCreateSheet) {
             NavigationView {
                 Form {
+                    Group {
                     Section(header: Text("App Group Details"), footer: Text("Group identifier must start with 'group.' prefix (e.g. group.com.example.shared).")) {
                         TextField("Name (e.g. Shared Storage)", text: $newGroupName)
                         TextField("Group Identifier", text: $newGroupIdentifier)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 .navigationTitle("Create App Group")
                 .navigationBarItems(
                     leading: SwiftUI.Button("Cancel") {
@@ -180,13 +188,14 @@ struct AppGroupsListView: View {
         .sheet(item: $groupToEdit) { group in
             NavigationView {
                 Form {
+                    Group {
                     Section(header: Text("Description"), footer: Text("You cannot use special characters such as @, &, *, ', \", -, .")) {
                         TextField("Description", text: $editGroupName)
                     }
 
                     Section(header: Text("Identifier")) {
                         Text(group.groupIdentifier)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
 
                     Section {
@@ -202,7 +211,10 @@ struct AppGroupsListView: View {
                             }
                         }
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 .navigationTitle("Edit Identifier Configuration")
                 .navigationBarItems(
                     leading: SwiftUI.Button("Cancel") {

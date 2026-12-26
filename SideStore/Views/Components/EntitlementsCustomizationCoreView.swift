@@ -76,7 +76,7 @@ public struct EntitlementsCustomizationCoreView: View {
             ScrollView {
                 contentView
             }
-            .background(Color(UIColor.systemGroupedBackground))
+            .background(Color(uiColor: .themeBackground))
             .simultaneousGesture(
                 DragGesture().onChanged { _ in
                     hideKeyboard()
@@ -136,11 +136,11 @@ public struct EntitlementsCustomizationCoreView: View {
                 dialogActionBar
             }
             .frame(maxWidth: 500, maxHeight: 660)
-            .background(Color(UIColor.systemGroupedBackground))
+            .background(Color(uiColor: .themeBackground))
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    .stroke(Color(uiColor: .themeSeparator), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.4), radius: 24, x: 0, y: 12)
             .padding(.horizontal, 20)
@@ -155,12 +155,12 @@ public struct EntitlementsCustomizationCoreView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Customize Entitlements")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
 
                 if viewModel.targets.count <= 1 {
                     Text(viewModel.bundleID)
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .lineLimit(1)
                 }
             }
@@ -182,8 +182,8 @@ public struct EntitlementsCustomizationCoreView: View {
                     .font(.system(size: 16, weight: .medium))
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .background(Color(UIColor.secondarySystemGroupedBackground))
-                    .foregroundColor(.primary)
+                    .background(Color(uiColor: .themeCard))
+                    .foregroundColor(Color(uiColor: .themeText))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
@@ -194,8 +194,8 @@ public struct EntitlementsCustomizationCoreView: View {
                     .font(.system(size: 16, weight: .bold))
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .background(Color.accentColor)
-                    .foregroundColor(.white)
+                    .background(Color(uiColor: .themePrimary))
+                    .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
@@ -226,7 +226,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     if viewModel.targets.count <= 1 {
                         Text(viewModel.bundleID)
                             .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .lineLimit(1)
                     }
                     Spacer()
@@ -272,7 +272,7 @@ public struct EntitlementsCustomizationCoreView: View {
                         HStack(spacing: 6) {
                             Text(viewModel.currentTarget?.name ?? viewModel.selectedTargetID)
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
 
                             Text(viewModel.currentTarget?.isExtension == true ? "Extension" : "Main App")
                                 .font(.system(size: 10, weight: .semibold))
@@ -280,12 +280,12 @@ public struct EntitlementsCustomizationCoreView: View {
                                 .padding(.vertical, 2)
                                 .background(Color.secondary.opacity(0.15))
                                 .clipShape(Capsule())
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
 
                         Text(viewModel.selectedTargetID)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .lineLimit(1)
                     }
 
@@ -293,11 +293,11 @@ public struct EntitlementsCustomizationCoreView: View {
 
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .padding(.horizontal, 16)
@@ -307,7 +307,7 @@ public struct EntitlementsCustomizationCoreView: View {
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .font(.system(size: 14))
 
             TextField("Search entitlements...", text: $viewModel.searchQuery)
@@ -319,14 +319,14 @@ public struct EntitlementsCustomizationCoreView: View {
                     viewModel.searchQuery = ""
                 }) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .font(.system(size: 14))
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .background(Color(uiColor: .themeCard))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, 16)
     }
@@ -336,7 +336,7 @@ public struct EntitlementsCustomizationCoreView: View {
             HStack {
                 Text("ACTIVE ENTITLEMENTS (\(viewModel.filteredActiveEntries.count))")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
 
                 Spacer()
             }
@@ -346,14 +346,14 @@ public struct EntitlementsCustomizationCoreView: View {
                 VStack(spacing: 6) {
                     Text("No active entitlements")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text("Select additional entitlements below or tap '+' to add one.")
                         .font(.system(size: 12))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
             } else {
@@ -367,7 +367,7 @@ public struct EntitlementsCustomizationCoreView: View {
                         }
                     }
                 }
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
             }
@@ -384,7 +384,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     HStack(spacing: 6) {
                         Text(entry.key)
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                             .lineLimit(isKeyExpanded ? nil : 1)
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -425,7 +425,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     if let known = Entitlement.allKnown.first(where: { $0.id == entry.key }) {
                         Text(known.displayName)
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                 }
 
@@ -453,7 +453,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     .font(.system(size: 13, design: .monospaced))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground))
+                    .background(Color(uiColor: .themeCard))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .disabled(!isAllowed)
             } else if entry.type == .stringArray {
@@ -469,7 +469,7 @@ public struct EntitlementsCustomizationCoreView: View {
             if entry.arrayValue.isEmpty {
                 Text("No values (empty array)")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             } else {
                 ForEach(Array(entry.arrayValue.enumerated()), id: \.offset) { index, item in
                     let itemKey = "\(entry.id.uuidString)-arr-\(index)"
@@ -477,7 +477,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     HStack(spacing: 6) {
                         Text(item)
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                             .lineLimit(isItemExpanded ? nil : 1)
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -501,7 +501,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground))
+                    .background(Color(uiColor: .themeCard))
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
             }
@@ -512,7 +512,7 @@ public struct EntitlementsCustomizationCoreView: View {
                         .font(.system(size: 12, design: .monospaced))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(Color(UIColor.tertiarySystemGroupedBackground))
+                        .background(Color(uiColor: .themeCard))
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                     SwiftUI.Button(action: {
@@ -520,7 +520,7 @@ public struct EntitlementsCustomizationCoreView: View {
                     }) {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 18))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(Color(uiColor: .themePrimary))
                     }
                     .disabled(viewModel.newArrayItemText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -535,7 +535,7 @@ public struct EntitlementsCustomizationCoreView: View {
             HStack {
                 Text("AVAILABLE FOR YOUR ACCOUNT (\(available.count))")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
 
                 Spacer()
             }
@@ -544,7 +544,7 @@ public struct EntitlementsCustomizationCoreView: View {
             if available.isEmpty {
                 Text("All permitted account entitlements have been added.")
                     .font(.system(size: 13))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             } else {
@@ -558,7 +558,7 @@ public struct EntitlementsCustomizationCoreView: View {
                         }
                     }
                 }
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
             }
@@ -573,25 +573,25 @@ public struct EntitlementsCustomizationCoreView: View {
                 HStack(spacing: 6) {
                     Text(entitlement.displayName)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
 
                     Text(entitlement.valueType.rawValue)
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Color(UIColor.tertiarySystemGroupedBackground))
+                        .background(Color(uiColor: .themeCard))
                         .clipShape(Capsule())
                 }
 
                 Text(entitlement.rawValue)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .lineLimit(isEntExpanded ? nil : 1)
 
                 Text(entitlement.summary)
                     .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .lineLimit(isEntExpanded ? nil : 2)
             }
             .contentShape(Rectangle())
@@ -612,10 +612,10 @@ public struct EntitlementsCustomizationCoreView: View {
                     Text("Add")
                         .font(.system(size: 13, weight: .bold))
                 }
-                .foregroundColor(.white)
+                .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(Color.accentColor)
+                .background(Color(uiColor: .themePrimary))
                 .clipShape(Capsule())
             }
             .buttonStyle(BorderlessButtonStyle())
@@ -636,8 +636,8 @@ public struct EntitlementsCustomizationCoreView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 48)
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .foregroundColor(.accentColor)
+            .background(Color(uiColor: .themeCard))
+            .foregroundColor(Color(uiColor: .themePrimary))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(.horizontal, 16)
@@ -646,6 +646,7 @@ public struct EntitlementsCustomizationCoreView: View {
     private var addCustomKeySheet: some View {
         NavigationView {
             Form {
+                Group {
                 Section(header: Text("Entitlement Key")) {
                     TextField("e.g. com.apple.security.application-groups", text: $viewModel.newCustomKey)
                         .autocapitalization(.none)
@@ -676,7 +677,10 @@ public struct EntitlementsCustomizationCoreView: View {
                             .disableAutocorrection(true)
                     }
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             .navigationTitle("Add Entitlement")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarItems(

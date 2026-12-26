@@ -44,10 +44,11 @@ struct BundleResourceBrowserView: View {
 
     var body: some View {
         List {
+            Group {
             if filteredItems.isEmpty {
                 Text(items.isEmpty ? "Empty directory" : "No results")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             } else {
                 ForEach(filteredItems) { item in
                     BundleItemRow(
@@ -64,7 +65,10 @@ struct BundleResourceBrowserView: View {
                     )
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .navigationBarTitleDisplayMode(.inline)
@@ -181,10 +185,10 @@ struct BundleItemRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .font(.subheadline)
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
             Spacer()
 
@@ -372,7 +376,7 @@ struct IPAContentsView: View {
                         .scaleEffect(1.5)
                     Text("Extracting \(ipaURL.lastPathComponent)...")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(ipaURL.deletingPathExtension().lastPathComponent)
@@ -388,7 +392,7 @@ struct IPAContentsView: View {
                         .font(.headline)
                     Text(error)
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                 }
@@ -439,6 +443,7 @@ struct FullAppBundleView: View {
 
     var body: some View {
         List {
+            Group {
             // Header
             Section {
                 VStack(alignment: .leading, spacing: 4) {
@@ -447,7 +452,7 @@ struct FullAppBundleView: View {
                     if let bundleID = infoPlist?["CFBundleIdentifier"] as? String {
                         Text(bundleID)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                 }
                 .padding(.vertical, 8)
@@ -476,11 +481,11 @@ struct FullAppBundleView: View {
                             HStack {
                                 Text("Executable")
                                     .font(.subheadline)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Spacer()
                                 Text(exec)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     } else {
@@ -498,10 +503,10 @@ struct FullAppBundleView: View {
                                 .font(.subheadline)
                             Text("UUID: \(profile.uuid.uuidString)")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text("Expires: \(formatDate(profile.expirationDate))")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                     }
                 }
@@ -532,7 +537,7 @@ struct FullAppBundleView: View {
                                     .font(.subheadline)
                                 Text(extBundleID)
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     }
@@ -546,7 +551,10 @@ struct FullAppBundleView: View {
                         .font(.subheadline)
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .navigationBarTitleDisplayMode(.inline)
@@ -623,10 +631,10 @@ struct ResourceImageViewer: View {
                 VStack(spacing: 12) {
                     Image(systemName: "photo.slash")
                         .font(.system(size: 44))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text("Could not load image")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -734,7 +742,7 @@ struct ProvisioningProfileResourceViewer: View {
                         .font(.headline)
                     Text("Could not decode provisioning profile from \(url.lastPathComponent).")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                 }

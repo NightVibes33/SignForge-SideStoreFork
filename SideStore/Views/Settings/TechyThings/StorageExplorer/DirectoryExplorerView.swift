@@ -54,7 +54,7 @@ public struct DirectoryExplorerView: View {
                         .scaleEffect(1.2)
                     Text("Loading directory contents...")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .frame(maxWidth: .infinity)
                 
@@ -70,11 +70,11 @@ public struct DirectoryExplorerView: View {
                     VStack(spacing: 4) {
                         Text("Empty Directory")
                             .font(.title3.weight(.semibold))
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                         
                         Text("No files or subfolders found in this directory.")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .multilineTextAlignment(.center)
                     }
                 }
@@ -88,9 +88,13 @@ public struct DirectoryExplorerView: View {
                 Spacer()
             } else {
                 List {
+                    Group {
                     DirectoryItemListSectionView(viewModel: viewModel, clipboard: clipboard, onSelectFolder: onSelectFolder)
                     EmptyPasteAreaSectionView(viewModel: viewModel, clipboard: clipboard)
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 #if !os(tvOS)
                 .listStyle(.insetGrouped)
                 #else
@@ -393,7 +397,7 @@ private struct SelectionActionBarView: View {
         #if !os(tvOS)
         .background(Color(UIColor.tertiarySystemBackground))
         #else
-        .background(Color.white.opacity(0.08))
+        .background(Color(uiColor: .themeSecondaryText).opacity(0.08))
         #endif
         .onAppear {
             updateState()
@@ -426,10 +430,10 @@ private struct BottomInformationBarView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(folderSummaryString)
                     .font(.caption)
-                    .foregroundColor(.primary)
+                    .foregroundColor(Color(uiColor: .themeText))
                 Text("Available Space: \(freeDiskSpaceString)")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
             Spacer()
             
@@ -447,9 +451,9 @@ private struct BottomInformationBarView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         #if !os(tvOS)
-        .background(Color(UIColor.secondarySystemBackground))
+        .background(Color(uiColor: .themeCard))
         #else
-        .background(Color.white.opacity(0.1))
+        .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
         #endif
         .onAppear {
             updateState()
@@ -676,7 +680,7 @@ private struct ItemRow: View {
                     }
                 }
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
             
             Spacer()

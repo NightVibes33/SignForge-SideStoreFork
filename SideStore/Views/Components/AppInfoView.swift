@@ -89,6 +89,7 @@ struct AppInfoView: View {
     var body: some View {
         NavigationView {
             List {
+                Group {
                 // Header
                 Section {
                     HStack(spacing: 16) {
@@ -99,7 +100,7 @@ struct AppInfoView: View {
                                 .font(.headline)
                             Text(installedApp.bundleIdentifier)
                                 .font(.subheadline)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             
                             if installedApp.resignedBundleIdentifier != installedApp.bundleIdentifier {
                                 Text("Resigned: \(installedApp.resignedBundleIdentifier)")
@@ -132,11 +133,11 @@ struct AppInfoView: View {
                                 HStack {
                                     Text("Executable")
                                         .font(.subheadline)
-                                        .foregroundColor(.primary)
+                                        .foregroundColor(Color(uiColor: .themeText))
                                     Spacer()
                                     Text(execName)
                                         .font(.subheadline)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                             }
                         } else {
@@ -167,7 +168,7 @@ struct AppInfoView: View {
                                         .font(.subheadline)
                                     Text("UUID: \(profile.uuid.uuidString)")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                             }
                             #if !os(tvOS)
@@ -192,10 +193,10 @@ struct AppInfoView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(showResignedProfile ? "No Resigned Profile Cached" : "No Bundle Profile Found")
                                         .font(.subheadline)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     Text("Tap toggle to view \(showResignedProfile ? "bundle" : "resigned") profile")
                                         .font(.caption2)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                                 Spacer()
                                 SwiftUI.Button("Switch") {
@@ -248,10 +249,10 @@ struct AppInfoView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(showResignedInfoPlist ? "No Resigned Info.plist Cached" : "No Bundle Info.plist Found")
                                         .font(.subheadline)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     Text("Tap toggle to view \(showResignedInfoPlist ? "bundle" : "resigned") Info.plist")
                                         .font(.caption2)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                                 Spacer()
                                 SwiftUI.Button("Switch") {
@@ -273,7 +274,7 @@ struct AppInfoView: View {
                                         .font(.subheadline)
                                     Text(ext.bundleIdentifier)
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                             }
                         }
@@ -287,7 +288,10 @@ struct AppInfoView: View {
                             .font(.subheadline)
                     }
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             #if !os(tvOS)
             .listStyle(InsetGroupedListStyle())
             #else
@@ -342,6 +346,7 @@ struct ProvisioningProfileDetailView: View {
     
     var body: some View {
         List {
+            Group {
             Section(header: Text("Profile Metadata")) {
                 ProfileInfoRow(label: "Name", value: profile.name)
                 ProfileInfoRow(label: "UUID", value: profile.uuid.uuidString)
@@ -365,7 +370,7 @@ struct ProvisioningProfileDetailView: View {
                                     .font(.subheadline)
                                 Text("Serial: \(cert.serialNumber)")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     }
@@ -386,7 +391,10 @@ struct ProvisioningProfileDetailView: View {
                     EntitlementRow(key: entitlement, value: value)
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .toolbar {
@@ -437,7 +445,7 @@ struct AppIconView: View {
                     .overlay(
                         Image(systemName: "app")
                             .font(.system(size: 24))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     )
             }
         }
@@ -464,7 +472,7 @@ struct InfoRow: View {
         HStack {
             Text(label)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Spacer()
             Text(value)
                 .font(.subheadline)
@@ -483,7 +491,7 @@ struct ProfileInfoRow: View {
         HStack {
             Text(label)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
             Spacer()
             Text(value)
                 .font(.subheadline)
@@ -510,11 +518,11 @@ struct EntitlementRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(key)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .bold()
             Text(formatValue(value))
                 .font(.subheadline)
-                .foregroundColor(.primary)
+                .foregroundColor(Color(uiColor: .themeText))
         }
         .padding(.vertical, 4)
         #if !os(tvOS)
@@ -660,6 +668,7 @@ struct ExtensionInfoView: View {
 
     var body: some View {
         List {
+            Group {
             // General Metadata — sourced from the actual bundle, not CoreData
             Section(header: Text("Extension Metadata")) {
                 let plist = infoPlist
@@ -690,11 +699,11 @@ struct ExtensionInfoView: View {
                             HStack {
                                 Text("Executable")
                                     .font(.subheadline)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Spacer()
                                 Text(exec)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     } else {
@@ -730,10 +739,10 @@ struct ExtensionInfoView: View {
                                     .font(.subheadline)
                                 Text("UUID: \(profile.uuid.uuidString)")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 Text("Expires: \(formatDate(profile.expirationDate))")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                         #if !os(tvOS)
@@ -758,10 +767,10 @@ struct ExtensionInfoView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(showResignedProfile ? "No Resigned Profile Cached" : "No Bundle Profile Found")
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 Text("Tap toggle to view \(showResignedProfile ? "bundle" : "resigned") profile")
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                             Spacer()
                             SwiftUI.Button("Switch") {
@@ -814,10 +823,10 @@ struct ExtensionInfoView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(showResignedInfoPlist ? "No Resigned Info.plist Cached" : "No Bundle Info.plist Found")
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 Text("Tap toggle to view \(showResignedInfoPlist ? "bundle" : "resigned") Info.plist")
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                             Spacer()
                             SwiftUI.Button("Switch") {
@@ -844,13 +853,16 @@ struct ExtensionInfoView: View {
                                     .font(.subheadline)
                                 Text(subBundleID)
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .sheet(item: $shareSheetItem) { item in
@@ -917,6 +929,7 @@ struct BundleInspectorView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("Bundle Metadata")) {
                 InfoRow(label: "Name", value: displayName)
                 InfoRow(label: "Bundle ID", value: bundleID)
@@ -928,11 +941,11 @@ struct BundleInspectorView: View {
                             HStack {
                                 Text("Executable")
                                     .font(.subheadline)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Spacer()
                                 Text(execName)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     } else {
@@ -952,10 +965,10 @@ struct BundleInspectorView: View {
                                 .font(.subheadline)
                             Text("UUID: \(profile.uuid.uuidString)")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text("Expires: \(formatDate(profile.expirationDate))")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                     }
                 }
@@ -984,7 +997,7 @@ struct BundleInspectorView: View {
                                     .font(.subheadline)
                                 Text(subBundleID)
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     }
@@ -998,7 +1011,10 @@ struct BundleInspectorView: View {
                         .font(.subheadline)
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .navigationBarTitleDisplayMode(.inline)
