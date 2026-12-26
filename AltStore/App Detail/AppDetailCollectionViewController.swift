@@ -113,7 +113,8 @@ class AppDetailCollectionViewController: UICollectionViewController
             
             // Match parent table view section headers.
             configuration.textProperties.font = UIFont.systemFont(ofSize: 22, weight: .bold) // .boldSystemFont(ofSize:) returns *semi-bold* color smh.
-            configuration.textProperties.color = .label
+            configuration.textProperties.color = .themeText
+            configuration.secondaryTextProperties.color = .themeSecondaryText
             
             switch Section(rawValue: indexPath.section)!
             {
@@ -133,7 +134,7 @@ class AppDetailCollectionViewController: UICollectionViewController
                 }
                 
                 let helpButton = UIButton(primaryAction: action)
-                let customAccessory = UICellAccessory.customView(configuration: .init(customView: helpButton, placement: .trailing(), tintColor: self?.app.tintColor ?? .altPrimary))
+                let customAccessory = UICellAccessory.customView(configuration: .init(customView: helpButton, placement: .trailing(), tintColor: .themePrimary))
                 headerView.accessories = [customAccessory]
             }
                         
@@ -179,7 +180,7 @@ private extension AppDetailCollectionViewController
                 #if !os(tvOS)
                 configuration.showsSeparators = false
                 #endif
-                configuration.backgroundColor = .altBackground
+                configuration.backgroundColor = .themeBackground
                 
                 let layoutSection = NSCollectionLayoutSection.list(using: configuration, layoutEnvironment: layoutEnvironment)
                 layoutSection.contentInsets.top = 4
@@ -209,7 +210,7 @@ private extension AppDetailCollectionViewController
             cell.contentConfiguration = UIHostingConfiguration {
                 AppPermissionsCard(title: "Privacy",
                                    description: "\(self.app.name) may request access to the following:",
-                                   tintColor: Color(uiColor: self.app.tintColor ?? .altPrimary),
+                                   tintColor: Color(uiColor: .themePrimary),
                                    permissions: self.privacyPermissions)
             }
             .margins(.horizontal, 0)
@@ -235,12 +236,13 @@ private extension AppDetailCollectionViewController
         let dataSource = CompositeCollectionViewDataSource<AppPermission>(dataSources: [knownEntitlementsDataSource, unknownEntitlementsDataSource])
         dataSource.cellConfigurationHandler = { [weak self] (cell, appPermission, _) in
             let cell = cell as! UICollectionViewListCell
-            let tintColor = self?.app.tintColor ?? .altPrimary
+            let tintColor = UIColor.themeSecondary
             
             var content = cell.defaultContentConfiguration()
             content.text = appPermission.localizedDisplayName
             content.secondaryText = appPermission.permission.rawValue
-            content.secondaryTextProperties.color = .secondaryLabel
+            content.textProperties.color = .themeText
+            content.secondaryTextProperties.color = .themeSecondaryText
             
             if appPermission.isKnown
             {

@@ -81,7 +81,7 @@ final class AppViewController: UIViewController
         }
         
         self.contentViewControllerShadowView = UIView()
-        self.contentViewControllerShadowView.backgroundColor = .altBackground
+        self.contentViewControllerShadowView.backgroundColor = .themeBackground
         self.contentViewControllerShadowView.layer.cornerRadius = 38
         self.contentViewControllerShadowView.layer.shadowColor = UIColor.black.cgColor
         self.contentViewControllerShadowView.layer.shadowOffset = CGSize(width: 0, height: -1)
@@ -107,15 +107,16 @@ final class AppViewController: UIViewController
         self.bannerView.backgroundEffectView.backgroundColor = .clear
         self.bannerView.iconImageView.image = nil
         self.bannerView.iconImageView.tintColor = self.app.tintColor
-        self.bannerView.button.tintColor = self.app.tintColor
-        self.bannerView.tintColor = self.app.tintColor
+        self.bannerView.button.tintColor = .themePrimary
+        self.bannerView.tintColor = .themePrimary
         self.bannerView.accessibilityTraits.remove(.button)
         
         self.bannerView.button.addTarget(self, action: #selector(AppViewController.performAppAction(_:)), for: .primaryActionTriggered)
         
         self.backButtonContainerView.isHidden = true
         
-        self.navigationBarDownloadButton.tintColor = self.app.tintColor
+        self.navigationBarDownloadButton.tintColor = .themePrimary
+        self.navigationBarAppNameLabel.textColor = .themeText
         self.navigationBarAppNameLabel.text = self.app.name
         self.navigationBarAppIconImageView.tintColor = self.app.tintColor
         
@@ -432,7 +433,7 @@ private extension AppViewController
         
         for button in [self.bannerView.button!, self.navigationBarDownloadButton!]
         {
-            button.tintColor = self.app.tintColor
+            button.tintColor = .themePrimary
             button.isIndicatingActivity = false
         }
         
@@ -545,12 +546,12 @@ private extension AppViewController
         else
         {
             barAppearance.configureWithDefaultBackground()
+            barAppearance.backgroundColor = .themeNavigation
         }
         
         barAppearance.titleTextAttributes = [.foregroundColor: UIColor.clear]
         
-        let tintColor = self.app.tintColor ?? .altPrimary
-        barAppearance.configureWithTintColor(tintColor)
+        barAppearance.configureWithTintColor(.themePrimary)
         
         self.navigationItem.standardAppearance = barAppearance
         self.navigationItem.scrollEdgeAppearance = barAppearance

@@ -109,7 +109,7 @@ class PillButton: UIButton
                     var outgoing = incoming
                     outgoing.font = font
                     if let self = self {
-                        outgoing.foregroundColor = (self.progress == nil && !self.isIndicatingActivity) ? UIColor.white : UIColor.clear
+                        outgoing.foregroundColor = (self.progress == nil && !self.isIndicatingActivity) ? self.readableTitleColor : UIColor.clear
                     }
                     return outgoing
                 }
@@ -203,9 +203,10 @@ class PillButton: UIButton
         self.accessibilityTraits.formUnion([.updatesFrequently, .button])
         
         self.activityIndicatorView.style = .medium
-        self.activityIndicatorView.color = .white
+        self.activityIndicatorView.color = .themeText
         self.activityIndicatorView.isUserInteractionEnabled = false
         
+        NotificationCenter.default.addObserver(self, selector: #selector(paletteChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
         self.progressView.progress = 0
         self.progressView.trackImage = UIImage()
         self.progressView.isUserInteractionEnabled = false
@@ -321,14 +322,21 @@ extension PillButton {
 
 private extension PillButton
 {
+    var readableTitleColor: UIColor {
+        let background = self.tintColor ?? .themePrimary
+        return UIColor { traits in UIColor.themeLegibleForeground(on: background, traits: traits) }
+    }
+
+    @objc func paletteChanged(_ notification: Notification) { self.update() }
+
     func update()
     {
         if self.progress == nil && !self.isIndicatingActivity
         {
-            self.setTitleColor(.white, for: .normal)
+            self.setTitleColor(self.readableTitleColor, for: .normal)
             self.backgroundColor = self.tintColor
             self.progressView.progressTintColor = self.progressTintColor ?? self.tintColor
-            self.layer.borderColor = self.borderColor?.cgColor
+            self.layer.borderColor = self.borderColor?.resolvedColor(with: self.traitCollection).cgColor
             self.layer.borderWidth = self.borderWidth
         }
         else
@@ -366,7 +374,7 @@ private extension PillButton
                 var outgoing = incoming
                 outgoing.font = font
                 if let self = self {
-                    outgoing.foregroundColor = (self.progress == nil && !self.isIndicatingActivity) ? UIColor.white : UIColor.clear
+                    outgoing.foregroundColor = (self.progress == nil && !self.isIndicatingActivity) ? self.readableTitleColor : UIColor.clear
                 }
                 return outgoing
             }

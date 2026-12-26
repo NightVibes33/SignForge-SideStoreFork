@@ -16,12 +16,12 @@ class LargeIconCollectionViewCell: UICollectionViewCell
     override init(frame: CGRect)
     {
         self.textLabel.translatesAutoresizingMaskIntoConstraints = false
-        self.textLabel.textColor = .white
+        self.textLabel.textColor = .themeText
         self.textLabel.font = .preferredFont(forTextStyle: .headline)
         
         self.imageView.translatesAutoresizingMaskIntoConstraints = false
         self.imageView.contentMode = .center
-        self.imageView.tintColor = .white
+        self.imageView.tintColor = .themeSecondary
         self.imageView.alpha = 0.4
         self.imageView.preferredSymbolConfiguration = .init(pointSize: 80)
         
@@ -70,7 +70,7 @@ class IconButtonCollectionReusableView: UICollectionReusableView
         self.titleButton = UIButton(type: .system)
         self.titleButton.translatesAutoresizingMaskIntoConstraints = false
         self.titleButton.titleLabel?.font = content.textProperties.font
-        self.titleButton.setTitleColor(content.textProperties.color, for: .normal)
+        self.titleButton.setTitleColor(.themeText, for: .normal)
         
         self.stackView = UIStackView(arrangedSubviews: [self.iconButton, self.titleButton])
         self.stackView.translatesAutoresizingMaskIntoConstraints = false

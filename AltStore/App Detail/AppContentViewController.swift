@@ -57,6 +57,14 @@ final class AppContentViewController: UITableViewController
     override func viewDidLoad() {
         super.viewDidLoad()
         
+        self.tableView.backgroundColor = .themeBackground
+        #if !os(tvOS)
+        self.tableView.separatorColor = .themeSeparator
+        #endif
+        self.subtitleLabel.textColor = .themeText
+        self.versionLabel.textColor = .themeText
+        self.versionDateLabel.textColor = .themeSecondaryText
+        self.sizeLabel.textColor = .themeSecondaryText
         self.tableView.contentInset.bottom = 20
         
         self.subtitleLabel.text = self.app.subtitle
@@ -178,7 +186,8 @@ extension AppContentViewController
 {
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
-        cell.tintColor = self.app.tintColor
+        cell.tintColor = .themePrimary
+        cell.backgroundColor = .themeBackground
     }
     
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat

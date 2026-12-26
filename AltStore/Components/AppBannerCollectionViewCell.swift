@@ -80,7 +80,7 @@ class AppBannerCollectionViewCell: UICollectionViewListCell
     {
         let systemImageName = isSelected ? "checkmark.circle.fill" : "circle"
         self.checkmarkImageView.image = UIImage(systemName: systemImageName)
-        self.checkmarkImageView.tintColor = isSelected ? .altPrimary : .secondaryLabel
+        self.checkmarkImageView.tintColor = isSelected ? .themePrimary : .themeSecondaryText
         
         let changeConstraints = {
             if editing

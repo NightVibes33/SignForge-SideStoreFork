@@ -25,7 +25,7 @@ final class PermissionCollectionViewCell: UICollectionViewCell
         super.tintColorDidChange()
         
         self.button.backgroundColor = self.tintColor.withAlphaComponent(0.15)
-        self.textLabel.textColor = self.tintColor
+        self.textLabel.textColor = .themeText
     }
 }
 

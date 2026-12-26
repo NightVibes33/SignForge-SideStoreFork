@@ -42,6 +42,8 @@ class SourceHeaderView: NibView
         self.clipsToBounds = true
         self.layer.cornerRadius = 22
         
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
+        self.refreshTheme()
         self.iconImageView.clipsToBounds = true
         
         let fontDescriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .title3).withSymbolicTraits(.traitBold)!
@@ -66,6 +68,17 @@ class SourceHeaderView: NibView
         }
     }
     
+    @objc private func catalogThemeChanged(_ notification: Notification) { refreshTheme() }
+    private func refreshTheme() {
+        titleLabel.textColor = .themeText
+        subtitleLabel.textColor = .themeSecondaryText
+        websiteButton.tintColor = .themePrimary
+        let opacity = UIAccessibility.isReduceTransparencyEnabled ? 1.0 : ThemeManager.shared.configuration.materialOpacity
+        // Only the source header's own nib surface; leave publisher image pixels intact.
+        let surface = contentView?.subviews.compactMap { $0 as? UIVisualEffectView }.first
+        surface?.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(CGFloat(opacity))
+    }
+
     override func layoutSubviews()
     {
         super.layoutSubviews()

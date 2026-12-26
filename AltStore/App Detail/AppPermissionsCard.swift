@@ -35,6 +35,9 @@ extension AppPermissionsCard
 @available(iOS 16, tvOS 16, *)
 struct AppPermissionsCard<Permission: AppPermissionProtocol>: View
 {
+    @ObservedObject private var theme = ThemeManager.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     let title: LocalizedStringKey
     let description: LocalizedStringKey
     let tintColor: Color
@@ -131,9 +134,13 @@ struct AppPermissionsCard<Permission: AppPermissionProtocol>: View
                 }
             }
         }
-        .foregroundColor(.secondary) // Vibrancy
-        .background(.regularMaterial) // Blur background for auto-legibility correction.
-        .background(tintColor, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .tint(tintColor)
+        .foregroundColor(Color(uiColor: .themeText))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+            shape.fill(.regularMaterial)
+                .overlay(shape.fill(Color(uiColor: .themeCard)).opacity(reduceTransparency ? 1 : theme.configuration.materialOpacity))
+        }
     }
     
     @ViewBuilder
