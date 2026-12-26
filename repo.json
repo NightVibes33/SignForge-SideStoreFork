@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit b1d63e9d95be0749247883710c2b7a34c5facdca. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit c259808bc327921396ef91d8dcfd001edf9beb26. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -15,6 +15,22 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.droiddeck.ios-f31cbf245891.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "615ebeae4c7b5c854fb7d6d3936d3f729f064f35",
+          "date": "2026-12-26T14:19:53Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-615ebeae4c7b5c854fb7d6d3936d3f729f064f35-801f57c431d1.ipa",
+          "size": 5417735,
+          "buildVersion": "133",
+          "sha256": "801f57c431d1b406359e78aac4fd824e6d38470a2baec8729faa7993ec704eac"
+        },
+        {
+          "version": "e085fe7d1837dde9a90e6d5988a14c365fb49d8a",
+          "date": "2026-12-26T13:35:26Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-e085fe7d1837dde9a90e6d5988a14c365fb49d8a-8f77013fb1fc.ipa",
+          "size": 5416481,
+          "buildVersion": "132",
+          "sha256": "8f77013fb1fc9baec68055cfa8369135af91a48dce3eb679fb402e389edcea40"
+        },
         {
           "version": "v0.3.22",
           "date": "2026-12-26T11:46:56Z",
@@ -5044,6 +5060,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.ipaside.tetherless-460838b00ee7.png",
       "category": "Sideloading",
       "versions": [
+        {
+          "version": "v1.2.9",
+          "date": "2026-12-26T14:31:01Z",
+          "downloadURL": "https://github.com/pwnapplehat/TetherlessiOS/releases/download/v1.2.9/Tetherless-1.2.9-Legacy.ipa",
+          "size": 7246813,
+          "buildVersion": "99",
+          "sha256": "022c2e263de031d5aaa5240f4d0f2d3d8b314a030182f3dcd539aef02e9487cb"
+        },
         {
           "version": "v1.2.8",
           "date": "2026-12-21T05:01:49Z",
@@ -26222,6 +26246,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/org.emexlabs.nyxian-295fd286aa0e.png",
       "category": "Tools",
       "versions": [
+        {
+          "version": "d53b32d305aea4e42c1ef531e5014d37726e22a1",
+          "date": "2026-12-26T07:56:16Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/org-emexlabs-nyxian-c609773b-d53b32d305aea4e42c1ef531e5014d37726e22a1-dfc5022c8c69.ipa",
+          "size": 132628630,
+          "buildVersion": "20261226.190.RELEASE",
+          "sha256": "dfc5022c8c69e0d029656b99693c3e99dc5e0607289ccfbad5b56ce55a93e426"
+        },
         {
           "version": "9236c22f146a0f63bb597e629573e151ae4d4df7",
           "date": "2026-11-09T08:20:02Z",
