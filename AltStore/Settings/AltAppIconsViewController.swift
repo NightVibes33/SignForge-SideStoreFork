@@ -46,6 +46,7 @@ extension AltAppIconsViewController
     {
         case classic
         case modern
+        case themed
 //        case gradient
 //        case recessed
         
@@ -54,6 +55,7 @@ extension AltAppIconsViewController
             {
             case .classic: return NSLocalizedString("Classic", comment: "")
             case .modern: return NSLocalizedString("Modern", comment: "")
+            case .themed: return NSLocalizedString("Themed", comment: "Section heading for themed app icons")
 //            case .gradient: return NSLocalizedString("Gradient", comment: "")
 //            case .recessed: return NSLocalizedString("Recessed", comment: "")
             }
@@ -66,6 +68,10 @@ class AltAppIconsViewController: UICollectionViewController
     private lazy var dataSource = self.makeDataSource()
     
     private var iconsBySection = [Section: [AltIcon]]()
+    // Use the same populated section order for headers and data source rows.
+    private var populatedSections: [Section] {
+        Section.allCases.filter { self.iconsBySection[$0]?.isEmpty == false }
+    }
     
     private var headerRegistration: UICollectionView.SupplementaryRegistration<UICollectionViewListCell>!
     
@@ -102,8 +108,9 @@ class AltAppIconsViewController: UICollectionViewController
         self.collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         self.collectionView.register(UICollectionViewListCell.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: UICollectionView.elementKindSectionHeader)
                 
-        self.headerRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { (headerView, elementKind, indexPath) in
-            let section = Section.allCases[indexPath.section]
+        self.headerRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] (headerView, elementKind, indexPath) in
+            guard let self, self.populatedSections.indices.contains(indexPath.section) else { return }
+            let section = self.populatedSections[indexPath.section]
             
             let font = UIFont(descriptor: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .body).bolded(), size: 0.0)
             
@@ -137,7 +144,7 @@ private extension AltAppIconsViewController
     
     func makeDataSource() -> CompositeCollectionViewDataSource<AltIcon>
     {
-        let dataSources = Section.allCases.compactMap { self.iconsBySection[$0] }.filter { !$0.isEmpty }.map { icons in
+        let dataSources = self.populatedSections.compactMap { self.iconsBySection[$0] }.map { icons in
             let dataSource = ArrayCollectionViewDataSource<AltIcon>(items: icons)
             return dataSource
         }
