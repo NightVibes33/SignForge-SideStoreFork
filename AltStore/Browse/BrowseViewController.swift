@@ -235,7 +235,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     }
 
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        super.scrollViewDidScroll(scrollView)
+        // UIScrollViewDelegate's scroll callback is optional. The UIKit
+        // superclass does not necessarily implement it; do not forward to super.
         maybeLoadMore()
     }
 }

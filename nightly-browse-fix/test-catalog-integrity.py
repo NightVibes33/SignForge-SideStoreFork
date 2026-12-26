@@ -45,8 +45,10 @@ assert "card.configure(for: app, showSourceIcon: false)" in featured
 # Both screens must keep the source-query sentinel and append rather than replacing
 # the user's previous page. The UI never enables the old page navigation selectors.
 for controller in (browse, featured):
-    assert "override func scrollViewDidScroll" in controller
-    assert "maybeLoadMore()" in controller
+    callback = method(controller, "    override func scrollViewDidScroll(")
+    assert "maybeLoadMore()" in callback
+    assert "super.scrollViewDidScroll" not in callback, "Optional delegate superclass selector can crash at runtime"
+    assert "super.scrollViewDidScroll" not in controller
     assert "pageCursor.begin()" in controller and "pageCursor.owns(" in controller
     assert "pageCursor.accept(" in controller and "pageCursor.reject(" in controller
     assert "context.setQueryGenerationFrom(.current)" in controller
