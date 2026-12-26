@@ -38,6 +38,13 @@ extension SettingsViewController
         // case macDirtyCow
     }
     
+    // Matches the two static rows in both iOS and tvOS Settings storyboards.
+    private enum DisplayRow: Int, CaseIterable
+    {
+        case changeAppIcon
+        case favorites
+    }
+    
     private enum AppRefreshRow: Int, CaseIterable
     {
         case backgroundRefresh
@@ -617,11 +624,11 @@ private extension SettingsViewController
         case .display:
             if isHeader
             {
-                settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("DISPLAY", comment: "")
+                settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("DISPLAY & FAVORITES", comment: "")
             }
             else
             {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Personalize your SideStore experience by choosing an alternate app icon.", comment: "")
+                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Personalize your app icon or open your saved favorite apps.", comment: "")
             }
             
             
@@ -1110,6 +1117,10 @@ extension SettingsViewController
         }
         let cell = super.tableView(tableView, cellForRowAt: effectiveIndexPath)
         SideStoreChrome.styleSettingsLabels(in: cell.contentView)
+        if Section.allCases[indexPath.section] == .display,
+           indexPath.row == DisplayRow.favorites.rawValue {
+            cell.accessibilityIdentifier = "settings.favorites"
+        }
         if Section.allCases[indexPath.section] == .advancedSettings,
            AdvancedSettingsRow.allCases[indexPath.row] == .userCustomizations {
             cell.accessibilityIdentifier = "settings.userCustomizations"
@@ -1227,6 +1238,11 @@ extension SettingsViewController
                 tableView.deselectRow(at: indexPath, animated: true)
                 self.resolvePendingAccountActions()
             }
+        case .display:
+            guard indexPath.row == DisplayRow.favorites.rawValue else { break } // Change App Icon still uses its existing storyboard segue.
+            tableView.deselectRow(at: indexPath, animated: true)
+            let favorites = FavoritesViewController()
+            self.navigationController?.pushViewController(favorites, animated: true)
         case .appRefresh:
             let row = AppRefreshRow.allCases[indexPath.row]
             switch row
@@ -1457,7 +1473,7 @@ extension SettingsViewController
             
             
         // case .account, .patreon, .display, .instructions, .macDirtyCow: break
-        case .patreon, .display, .instructions, .betaTesting: break
+        case .patreon, .instructions, .betaTesting: break
         }
         
         

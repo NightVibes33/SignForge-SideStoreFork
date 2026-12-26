@@ -1,0 +1,16 @@
+name: Favorites navigation source checks
+on:
+  push:
+    branches:
+      - audit/favorites-routing
+  workflow_dispatch:
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Swift toolchain
+        run: swift --version
+      - name: Validate Favorites Settings and tab navigation
+        run: python3 scripts/ci/test_favorites_routing.py
