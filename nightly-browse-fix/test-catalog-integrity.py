@@ -40,7 +40,7 @@ title_icon = method(browse, "    func updateTitleIcon(")
 assert "if titleIconURL != url { clearTitleIcon() }" in title_icon
 assert "guard titleIconTask == nil" in title_icon and "!Task.isCancelled" in title_icon
 assert "self.titleIconURL == url" in title_icon
-assert "card.configure(for: app, showSourceIcon: false)" in featured
+assert "card.configure(for: app, showSourceIcon: false, showsFavorite: true)" in featured
 
 # Both screens must keep the source-query sentinel and append rather than replacing
 # the user's previous page. The UI never enables the old page navigation selectors.
