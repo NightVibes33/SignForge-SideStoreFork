@@ -64,6 +64,34 @@ private final class AppBannerFooterView: UICollectionReusableView
     }
 }
 
+// MARK: - News feed layout
+// News has one FRC section per article. The generic count accessor recomputes
+// the entire aggregate item count on every section query, making flow layout's
+// full traversal quadratic. Read the current FRC section count directly here;
+// let the base class perform an initial fetch if the sections aren't loaded.
+private final class NewsFeedDataSource: FetchedResultsCollectionViewPrefetchingDataSource<NewsItem, UIImage> {
+    override func contentView(_ contentView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        guard let sections = fetchedResultsController.sections else {
+            return super.contentView(contentView, numberOfItemsInSection: section)
+        }
+        guard sections.indices.contains(section) else { return 0 }
+        let count = sections[section].numberOfObjects
+        return liveFetchLimit > 0 ? min(count, liveFetchLimit) : count
+    }
+
+    override func isValidIndexPath(_ indexPath: IndexPath) -> Bool {
+        guard let sections = fetchedResultsController.sections else { return super.isValidIndexPath(indexPath) }
+        guard sections.indices.contains(indexPath.section), indexPath.item >= 0 else { return false }
+        let count = sections[indexPath.section].numberOfObjects
+        return indexPath.item < (liveFetchLimit > 0 ? min(count, liveFetchLimit) : count)
+    }
+}
+
+private struct NewsLayoutKey: Equatable {
+    let width, leftMargin, rightMargin, leftInset, rightInset: CGFloat
+    let textCategory: String
+}
+
 // MARK: - News size cache (Foundation only)
 private final class NewsSizingCache<Key: AnyObject> {
     struct Inputs: Equatable {
@@ -78,8 +106,7 @@ private final class NewsSizingCache<Key: AnyObject> {
         init(_ inputs: Inputs, _ size: CGSize) { self.inputs = inputs; self.size = size }
     }
     private let entries = NSCache<Key, Entry>()
-    init() { entries.countLimit = 256 }
-    func removeAll() { entries.removeAllObjects() }
+    init() { entries.countLimit = 2048 }
     func size(for key: Key, inputs: Inputs) -> CGSize? {
         guard let entry = entries.object(forKey: key), entry.inputs == inputs else { return nil }
         return entry.size
@@ -100,10 +127,13 @@ class NewsViewController: UICollectionViewController
     private var retryButton: UIButton!
     
     private var prototypeCell: NewsCollectionViewCell!
+    private var prototypeWidthConstraint: NSLayoutConstraint!
+    private var sizingGeometry: NewsLayoutKey?
     
     // Cache
     private let cachedCellSizes = NewsSizingCache<NSManagedObjectID>()
-    private var appliedHorizontalMargins = [CGFloat]()
+    private var appliedLayoutGeometry: NewsLayoutKey?
+    private var adjustedHorizontalInsets: [CGFloat]?
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
     private var isReconcilingLayout = false
@@ -150,6 +180,10 @@ class NewsViewController: UICollectionViewController
             self.prototypeCell.removeConstraint(constraint)
         }
         
+        // One width constraint per sizing cell, not an add/remove cycle per article.
+        self.prototypeWidthConstraint = self.prototypeCell.contentView.widthAnchor.constraint(equalToConstant: 1)
+        self.prototypeWidthConstraint.isActive = true
+
         self.collectionView.dataSource = self.dataSource
         self.collectionView.prefetchDataSource = self.dataSource
         self.dataSource.contentView = self.collectionView
@@ -231,7 +265,13 @@ class NewsViewController: UICollectionViewController
     
     override func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView)
     {
-        self.collectionView.collectionViewLayout.invalidateLayout()
+        // Large-title collapse and pull-to-refresh change the *vertical*
+        // adjusted inset on every animation frame. Article sizes depend only
+        // on width and horizontal geometry, so don't re-layout the feed.
+        let horizontal = [scrollView.adjustedContentInset.left, scrollView.adjustedContentInset.right]
+        guard adjustedHorizontalInsets != horizontal else { return }
+        adjustedHorizontalInsets = horizontal
+        self.viewIfLoaded?.setNeedsLayout()
     }
 
     override func viewDidLayoutSubviews()
@@ -239,38 +279,43 @@ class NewsViewController: UICollectionViewController
         super.viewDidLayoutSubviews()
         self.applyPhoneTitleMargin()
         
-        // Sidebar show/hide and rotation change the margins without recreating cells, so reapply them.
-        let margins = [self.view.layoutMargins.left, self.view.layoutMargins.right]
-        if margins != self.appliedHorizontalMargins { debugLog("[Margins] News: view margins \(margins), width \(self.view.bounds.width), safe left \(self.view.safeAreaInsets.left)") }
-        guard margins != self.appliedHorizontalMargins else
-        {
+        // Sidebar show/hide, rotation and Dynamic Type genuinely change cell
+        // dimensions. Apply those changes once rather than invalidating on
+        // every vertical safe-area adjustment while the title collapses.
+        let geometry = self.layoutGeometry()
+        guard !self.isReconcilingLayout else { return }
+        guard geometry != self.appliedLayoutGeometry else {
             self.reconcileCellMargins()
             return
         }
-        
-        let isInitialPass = self.appliedHorizontalMargins.isEmpty
-        self.appliedHorizontalMargins = margins
-        guard !isInitialPass else { return }
-        
-        // Apply the new layout instantly, then slide every view from where it was.
+
+        let isInitialPass = self.appliedLayoutGeometry == nil
+        self.appliedLayoutGeometry = geometry
+        if isInitialPass {
+            self.refreshHorizontalMargins()
+            return
+        }
+
         let snapshot = self.pendingPositionSnapshot ?? ViewPositionSnapshot(roots: self.collectionView.visibleLayoutRoots)
         self.pendingPositionSnapshot = nil
-        
-        self.cachedCellSizes.removeAll()
+
+        // Cached entries already check width, margins and Dynamic Type.
+        // Keep valid entries instead of dropping the entire cache.
+        self.isReconcilingLayout = true
         UIView.performWithoutAnimation {
             self.refreshHorizontalMargins()
             self.collectionView.collectionViewLayout.invalidateLayout()
             self.collectionView.layoutIfNeeded()
         }
+        self.isReconcilingLayout = false
         snapshot.animateToCurrent(label: "News")
     }
-    
+
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator)
     {
         super.viewWillTransition(to: size, with: coordinator)
         
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            self?.collectionView.collectionViewLayout.invalidateLayout()
             self?.view.setNeedsLayout()
         }
     }
@@ -285,11 +330,11 @@ class NewsViewController: UICollectionViewController
     {
         super.viewSafeAreaInsetsDidChange()
         
-        debugLog("[SidebarAnimation] News: safe area changed, left inset \(self.view.safeAreaInsets.left)")
-        guard self.viewIfLoaded?.window != nil, !self.appliedHorizontalMargins.isEmpty else { return }
+        guard self.viewIfLoaded?.window != nil, self.appliedLayoutGeometry != nil else { return }
         let left = self.view.safeAreaInsets.left
         guard abs(left - self.lastSnapshotLeftInset) > 0.5 else { return }
         self.lastSnapshotLeftInset = left
+        debugLog("[SidebarAnimation] News: horizontal safe area changed, left inset \(left)")
         self.pendingPositionSnapshot = ViewPositionSnapshot(roots: self.collectionView.visibleLayoutRoots)
     }
 }
@@ -303,31 +348,32 @@ private extension NewsViewController
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.view.setNeedsLayout() }
     }
     
-    /// Heals cells that kept margins from a transient layout: compares what each visible cell has with what it should have.
+    func layoutGeometry() -> NewsLayoutKey {
+        let (left, right) = UIView.contentMargins(from: self.view)
+        let inset = self.collectionView.adjustedContentInset
+        return NewsLayoutKey(width: self.collectionView.availableItemWidth, leftMargin: left,
+                             rightMargin: right, leftInset: inset.left, rightInset: inset.right,
+                             textCategory: self.traitCollection.preferredContentSizeCategory.rawValue)
+    }
+
+    /// A reused cell can retain old margins. Heal only that visible view:
+    /// animation-time width differences alone don't warrant a full layout.
     func reconcileCellMargins()
     {
-        guard !self.isReconcilingLayout else { return }
-        
         let (left, right) = UIView.contentMargins(from: self.view)
-        let expectedWidth = self.collectionView.availableItemWidth
-        let staleMargins = self.collectionView.visibleCells.contains {
-            abs($0.contentView.layoutMargins.left - left) > 0.5 || abs($0.contentView.layoutMargins.right - right) > 0.5
+        for cell in self.collectionView.visibleCells where
+            abs(cell.contentView.layoutMargins.left - left) > 0.5 ||
+            abs(cell.contentView.layoutMargins.right - right) > 0.5 {
+            cell.contentView.applyHorizontalMargins(from: self.view)
         }
-        let staleWidth = self.collectionView.visibleCells.contains { abs($0.bounds.width - expectedWidth) > 0.5 }
-        guard staleMargins || staleWidth else { return }
-        
-        debugLog("[Margins] stale cells healed (margins: \(staleMargins), width: \(staleWidth), expected width \(expectedWidth))")
-        self.isReconcilingLayout = true
-        defer { self.isReconcilingLayout = false }
-        
-        self.cachedCellSizes.removeAll()
-        UIView.performWithoutAnimation {
-            self.refreshHorizontalMargins()
-            self.collectionView.collectionViewLayout.invalidateLayout()
-            self.collectionView.layoutIfNeeded()
+
+        for footer in self.collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) where
+            abs(footer.layoutMargins.left - left) > 0.5 ||
+            abs(footer.layoutMargins.right - right) > 0.5 {
+            footer.applyHorizontalMargins(from: self.view)
         }
     }
-    
+
     func refreshHorizontalMargins()
     {
         for cell in self.collectionView.visibleCells
@@ -359,7 +405,10 @@ private extension NewsViewController
         // Use fetchedResultsController to split NewsItems up into sections.
         let fetchedResultsController = NSFetchedResultsController(fetchRequest: fetchRequest, managedObjectContext: context, sectionNameKeyPath: #keyPath(NewsItem.objectID), cacheName: nil)
         
-        let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<NewsItem, UIImage>(fetchedResultsController: fetchedResultsController)
+        let dataSource = NewsFeedDataSource(fetchedResultsController: fetchedResultsController)
+        // Nuke owns the shared persistent cache. Limit this additional decoded
+        // UIImage cache so scanning many news articles can't retain every image.
+        dataSource.prefetchItemCache.countLimit = 16
         dataSource.proxy = self
         dataSource.cellConfigurationHandler = { [weak self] (cell, newsItem, indexPath) in
             guard let self else { return }
@@ -396,9 +445,19 @@ private extension NewsViewController
                 cell.accessibilityTraits.remove(.button)
             }
         }
+        // The story card is a 3:2 preview. Decode an appropriately sized
+        // thumbnail directly (Nuke uses ImageIO downsampling), not the
+        // publisher's potentially enormous full-resolution image.
+        #if os(tvOS)
+        let maximumStoryPixels: Float = 2048
+        #else
+        let maximumStoryPixels: Float = UIDevice.current.userInterfaceIdiom == .pad ? 2048 : 1536
+        #endif
         dataSource.prefetchHandler = { (newsItem, indexPath) in
             guard let imageURL = newsItem.imageURL else { return nil }
-            return try await ImagePipeline.shared.image(for: imageURL)
+            var request = ImageRequest(url: imageURL)
+            request.thumbnail = .init(maxPixelSize: maximumStoryPixels)
+            return try await ImagePipeline.shared.image(for: request)
         }
         dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! NewsCollectionViewCell
@@ -623,7 +682,10 @@ extension NewsViewController
         
         footerView.bannerView.iconImageView.isIndicatingActivity = true
         let iconURL = storeApp.iconURL
-        footerView.iconRequest.start(load: { try await ImagePipeline.shared.image(for: iconURL) }) { [weak footerView] result in
+        var request = ImageRequest(url: iconURL, priority: .high)
+        request.thumbnail = .init(maxPixelSize: 256)
+        let iconRequest = request
+        footerView.iconRequest.start(load: { try await ImagePipeline.shared.image(for: iconRequest) }) { [weak footerView] result in
             footerView?.bannerView.iconImageView.isIndicatingActivity = false
             footerView?.bannerView.iconImageView.image = try? result.get()
         }
@@ -638,24 +700,31 @@ extension NewsViewController: UICollectionViewDelegateFlowLayout
     {        
         let item = self.dataSource.item(at: indexPath)
         let id = item.objectID
-        let (left, right) = UIView.contentMargins(from: self.view)
+        let geometry = self.layoutGeometry()
         let inputs = NewsSizingCache<NSManagedObjectID>.Inputs(
             title: item.title, caption: item.caption, hasImage: item.imageURL != nil,
-            width: collectionView.availableItemWidth, left: left, right: right,
-            textCategory: self.traitCollection.preferredContentSizeCategory.rawValue)
+            width: geometry.width, left: geometry.leftMargin, right: geometry.rightMargin,
+            textCategory: geometry.textCategory)
         if let previousSize = self.cachedCellSizes.size(for: id, inputs: inputs)
         {
             return previousSize
         }
-        
-        let widthConstraint = self.prototypeCell.contentView.widthAnchor.constraint(equalToConstant: collectionView.availableItemWidth)
-        NSLayoutConstraint.activate([widthConstraint])
-        defer { NSLayoutConstraint.deactivate([widthConstraint]) }
-        
-        self.dataSource.cellConfigurationHandler(self.prototypeCell, item, indexPath)
-        
+
+        if self.sizingGeometry != geometry {
+            self.sizingGeometry = geometry
+            self.prototypeWidthConstraint.constant = geometry.width
+            self.prototypeCell.contentView.applyHorizontalMargins(from: self.view)
+            self.prototypeCell.updateTitleFont()
+        }
+        // Sizing requires text, image visibility and width only. The full cell
+        // configuration used to set up accessibility, apply the theme, process
+        // publisher tint, inspect the storeApp relationship and start a spinner
+        // for *every* article merely to measure its dimensions.
+        self.prototypeCell.titleLabel.text = inputs.title
+        self.prototypeCell.captionLabel.text = inputs.caption
+        self.prototypeCell.imageView.isHidden = !inputs.hasImage
         var size = self.prototypeCell.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        size.width = collectionView.availableItemWidth
+        size.width = geometry.width
         self.cachedCellSizes.store(size, for: id, inputs: inputs)
         return size
     }
