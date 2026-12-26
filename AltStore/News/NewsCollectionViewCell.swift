@@ -15,6 +15,34 @@ final class NewsCollectionViewCell: UICollectionViewCell
     @IBOutlet var imageView: UIImageView!
     @IBOutlet var contentBackgroundView: UIView!
     
+    private var articleTint: UIColor?
+
+    func configureTheme(articleTint: UIColor) {
+        self.articleTint = articleTint
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        guard let articleTint else { return }
+        if ThemeManager.shared.configuration == .standard {
+            // Preserve the original publisher-colored story card in Classic.
+            contentBackgroundView.backgroundColor = articleTint
+            contentBackgroundView.layer.borderWidth = 0
+            contentBackgroundView.layer.borderColor = nil
+            titleLabel.textColor = .white
+            captionLabel.textColor = .white
+            captionLabel.alpha = 0.75
+        } else {
+            contentBackgroundView.backgroundColor = .themeCard
+            // Keep the publisher's color visible without painting it behind arbitrary user-selected text.
+            contentBackgroundView.layer.borderWidth = 1
+            contentBackgroundView.layer.borderColor = articleTint.cgColor
+            titleLabel.textColor = .themeText
+            captionLabel.textColor = .themeSecondaryText
+            captionLabel.alpha = 1
+        }
+    }
+
     override func awakeFromNib()
     {
         super.awakeFromNib()

@@ -38,6 +38,12 @@ final class InstalledAppsCollectionHeaderView: UICollectionReusableView
         self.preservesSuperviewLayoutMargins = true
     }
     
+    func refreshTheme() {
+        textLabel.textColor = .themeText
+        button.tintColor = .themePrimary
+        if button.isIndicatingActivity { button.activityIndicatorView.color = .themePrimary }
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }

@@ -11,6 +11,25 @@
 final class InstalledAppCollectionViewCell: UICollectionViewCell
 {
     var bundleIdentifier: String?
+    private var publisherTint: UIColor?
+    private var inactive = false
+
+    func configureTheme(publisherTint: UIColor?, inactive: Bool) {
+        self.publisherTint = publisherTint
+        self.inactive = inactive
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        let custom = ThemeManager.shared.configuration != .standard
+        tintColor = inactive
+            ? (custom ? .themeSecondaryText : .gray)
+            : (custom ? .themePrimary : (publisherTint ?? .altPrimary))
+        // Active pills communicate certificate/expiry state; never override their tint.
+        if inactive {
+            bannerView.button.tintColor = custom ? .themeSecondary : (publisherTint ?? .altPrimary)
+        }
+    }
     private(set) var deactivateBadge: UIView?
     
     @IBOutlet var bannerView: AppBannerView!
@@ -62,6 +81,11 @@ final class InstalledAppsCollectionFooterView: UICollectionReusableView
     @IBOutlet var textLabel: UILabel!
     @IBOutlet var button: UIButton!
     
+    func refreshTheme() {
+        textLabel.textColor = .themeSecondaryText
+        button.tintColor = .themePrimary
+    }
+
     /// The footer content is centered on the full-width footer, which sits partly under the sidebar.
     /// Shift it to the middle of the visible area instead.
     func applyCenterOffset(from referenceView: UIView)
@@ -92,6 +116,21 @@ final class NoUpdatesCollectionViewCell: UICollectionViewCell
         
         self.button.setTitle("", for: .normal)
         self.button.setImage(image, for: .normal)
+    }
+
+    func refreshTheme() {
+        let config = ThemeManager.shared.configuration
+        if config == .standard {
+            blurView.backgroundColor = .altPrimary
+            blurView.contentView.backgroundColor = UIColor(resource: .blurTint)
+            textLabel.textColor = .altPrimary
+        } else {
+            let opacity: CGFloat = UIAccessibility.isReduceTransparencyEnabled ? 1 : CGFloat(config.materialOpacity)
+            blurView.backgroundColor = nil
+            blurView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(opacity)
+            textLabel.textColor = .themeText
+        }
+        button.tintColor = .themeSecondary
     }
 }
 

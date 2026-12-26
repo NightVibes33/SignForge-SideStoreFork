@@ -30,6 +30,7 @@ struct AppDetailWidget: Widget
                 provider: SelectAppTimelineProvider()
             ) { entry in
                 AppDetailWidgetView(apps: entry.apps, date: entry.date, isPlaceholder: entry.isPlaceholder)
+                    .applyingSideStoreWidgetPalette()
             }
             .supportedFamilies([.systemSmall])
             .configurationDisplayName("App Status")
@@ -45,6 +46,7 @@ struct AppDetailWidget: Widget
                 provider: AppsTimelineProvider()
             ) { entry in
                 AppDetailWidgetView(apps: entry.apps, date: entry.date, isPlaceholder: entry.isPlaceholder)
+                    .applyingSideStoreWidgetPalette()
             }
             .supportedFamilies([.systemSmall])
             .configurationDisplayName("App Status")
@@ -58,6 +60,7 @@ private struct AppDetailWidgetView: View
     let apps: [AppSnapshot]
     let date: Date
     let isPlaceholder: Bool
+    @Environment(\.sideStoreWidgetColors) private var theme
     
     var body: some View {
         Group {
@@ -76,7 +79,7 @@ private struct AppDetailWidgetView: View
                                 
                                 Text(app.name.uppercased())
                                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(theme?.text ?? .white)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.5)
                             }
@@ -95,11 +98,11 @@ private struct AppDetailWidgetView: View
                                 (
                                     (isExpired ? Text(verbatim: "") : Text("Expires in\n"))
                                         .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        .foregroundColor(Color.white.opacity(0.45)) +
+                                        .foregroundColor(theme?.secondaryText ?? Color.white.opacity(0.45)) +
                                     
                                     expirationText
                                         .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                        .foregroundColor(.white)
+                                        .foregroundColor(theme?.text ?? .white)
                                 )
                                 .lineLimit(2)
                                 .lineSpacing(1.0)
@@ -113,7 +116,7 @@ private struct AppDetailWidgetView: View
                                               endDate: app.expirationDate,
                                               currentDate: date)
                                         .font(.system(size: 20, weight: .semibold, design: .rounded))
-                                        .foregroundColor(Color.white)
+                                        .foregroundColor(theme?.text ?? Color.white)
                                         .opacity(0.8)
                                         .fixedSize(horizontal: true, vertical: false)
                                         .offset(x: 5)
@@ -134,10 +137,10 @@ private struct AppDetailWidgetView: View
                     Text("Open SideStore")
                         .font(.system(.subheadline, design: .rounded))
                         .fontWeight(.semibold)
-                        .foregroundColor(Color.white.opacity(0.8))
+                        .foregroundColor(theme?.text ?? Color.white.opacity(0.8))
                     Text("Launch app to update widget")
                         .font(.system(.caption2, design: .rounded))
-                        .foregroundColor(Color.white.opacity(0.5))
+                        .foregroundColor(theme?.secondaryText ?? Color.white.opacity(0.5))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -146,10 +149,13 @@ private struct AppDetailWidgetView: View
             }
         }
         .widgetBackground(
-            backgroundView(
-                icon: apps.first?.icon,
-                tintColor: apps.first?.tintColor
-            )
+            Group {
+                if let theme {
+                    theme.background
+                } else {
+                    backgroundView(icon: apps.first?.icon, tintColor: apps.first?.tintColor)
+                }
+            }
         )
         .onAppear {
             debugLog("[AppDetailWidgetView] onAppear: isPlaceholder=\(isPlaceholder), appsCount=\(apps.count), firstApp=\(apps.first?.name ?? "none"), date=\(date)")

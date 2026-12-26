@@ -45,6 +45,8 @@ final class AppIDsViewController: UICollectionViewController
         
         self.navigationController?.additionalSafeAreaInsets.top = 20
         self.doneBarButtonItem = self.navigationItem.rightBarButtonItem
+        self.collectionView.backgroundColor = .themeBackground
+        self.collectionView.tintColor = .themePrimary
         
         self.collectionView.dataSource = self.dataSource
         self.dataSource.contentView = self.collectionView
@@ -296,6 +298,7 @@ extension AppIDsViewController: UICollectionViewDelegateFlowLayout
         {
         case UICollectionView.elementKindSectionHeader:
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "Header", for: indexPath) as! TextCollectionReusableView
+            headerView.textLabel.textColor = .themeText
             headerView.insetsLayoutMarginsFromSafeArea = false
             headerView.layoutMargins.left = self.view.layoutMargins.left
             headerView.layoutMargins.right = self.view.layoutMargins.right
@@ -324,6 +327,7 @@ extension AppIDsViewController: UICollectionViewDelegateFlowLayout
             
         case UICollectionView.elementKindSectionFooter:
             let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "Footer", for: indexPath) as! TextCollectionReusableView
+            footerView.textLabel.textColor = .themeSecondaryText
             self.footerView = footerView  // keep direct reference for live updates
             footerView.textLabel.text = self.footerText()
             return footerView

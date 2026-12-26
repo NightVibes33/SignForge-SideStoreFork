@@ -45,6 +45,7 @@ struct ActiveAppsWidget: Widget
                 provider: ActiveAppsTimelineProvider<WidgetTag>(widgetKind: widgetKind)
             ) { entry in
                 ActiveAppsWidgetView(entry: entry, widgetKind: widgetKind)
+                    .applyingSideStoreWidgetPalette()
             }
             .supportedFamilies([.systemMedium])
             .configurationDisplayName("Active Apps")
@@ -70,6 +71,7 @@ private struct ActiveAppsWidgetView: View
     var entry: AppsEntry<WidgetInfo>
     var widgetKind: String
     
+    @Environment(\.sideStoreWidgetColors) private var theme
     @Environment(\.colorScheme)
     private var colorScheme
 
@@ -87,9 +89,12 @@ private struct ActiveAppsWidgetView: View
                 content
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(theme?.text ?? .white)
         .containerBackground(for: .widget) {
-            if colorScheme == .dark
+            if let theme {
+                theme.background
+            }
+            else if colorScheme == .dark
             {
                 LinearGradient(colors: [.altGradientDark, .altGradientExtraDark], startPoint: .top, endPoint: .bottom)
             }
@@ -161,7 +166,7 @@ private struct ActiveAppsWidgetView: View
                                 
                                 text
                                     .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.map { AnyShapeStyle($0.secondaryText) } ?? AnyShapeStyle(HierarchicalShapeStyle.secondary))
                             }
                             .widgetAccentableIfAvailable()
                             
@@ -172,7 +177,7 @@ private struct ActiveAppsWidgetView: View
                                       currentDate: entry.date,
                                       strokeWidth: 3.0) // Slightly thinner circle stroke width
                             .background {
-                                Color.black.opacity(0.1)
+                                (theme?.card ?? Color.black.opacity(0.1))
                                     .mask(Capsule())
                                     .padding(.all, -5)
                             }
@@ -197,7 +202,7 @@ private struct ActiveAppsWidgetView: View
                     Image(systemName: "arrow.up")
                         .resizable()
                         .frame(width: buttonWidth, height: buttonWidth)
-                        .opacity(0.3)
+                        .opacity(theme == nil ? 0.3 : 1)
                         // .mask(Capsule())
                         .pageUpButton(widgetID, widgetKind)
                     
@@ -206,10 +211,11 @@ private struct ActiveAppsWidgetView: View
                     Image(systemName: "arrow.down")
                         .resizable()
                         .frame(width: buttonWidth, height: buttonWidth)
-                        .opacity(0.3)
+                        .opacity(theme == nil ? 0.3 : 1)
                         // .mask(Capsule())
                         .pageDownButton(widgetID, widgetKind)
                 }
+                .foregroundStyle(theme?.secondary ?? .white)
                 .padding(.vertical)
                 
             }
@@ -225,10 +231,10 @@ private struct ActiveAppsWidgetView: View
             Text("Open SideStore")
                 .font(.system(.body, design: .rounded))
                 .fontWeight(.semibold)
-                .foregroundColor(Color.white.opacity(0.8))
+                .foregroundColor(theme?.text ?? Color.white.opacity(0.8))
             Text("Launch app to update widget")
                 .font(.system(.caption, design: .rounded))
-                .foregroundColor(Color.white.opacity(0.5))
+                .foregroundColor(theme?.secondaryText ?? Color.white.opacity(0.5))
                 .multilineTextAlignment(.center)
         }
         .padding()
