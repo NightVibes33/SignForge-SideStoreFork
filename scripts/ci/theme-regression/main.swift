@@ -74,7 +74,7 @@ for good in ["#000000", "#FFFFFF", "ab01ef", "  #aB01eF\n"] {
     require(ThemeRGB.normalized(good) != nil, "Rejected valid RGB \(good)")
 }
 for bad in ["", "##123456", "12345678", "ABCD", "a12 45", "١٢٣٤٥٦", "#abcdef\0", "0xAABBCC", "\u{200B}abcdef", "🇺🇸abcd"] {
-    require(ThemeRGB.normalized(bad) == nil, "Accepted invalid ASCII RGB")
+    require(ThemeRGB.normalized(bad) == nil, "Accepted invalid ASCII RGB: \(bad.debugDescription) -> \(ThemeRGB.normalized(bad) ?? "<nil>")")
     let old = example.light[.primary]
     example.light[.primary] = bad
     require(example.light[.primary] == old, "Invalid edit clobbered valid palette")
