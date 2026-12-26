@@ -1,0 +1,28 @@
+name: Theme model and UIKit contracts
+on:
+  push:
+    branches:
+      - audit/theme-core
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  theme:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native model and persistence regressions
+        run: |
+          swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/theme-core/main.swift -o "$RUNNER_TEMP/theme-model-tests"
+          "$RUNNER_TEMP/theme-model-tests"
+      - name: UIKit and extension compile contracts
+        run: |
+          cat > "$RUNNER_TEMP/ThemeWidgetDefaults.swift" <<'SWIFT'
+          import Foundation
+          enum WidgetDataManager { static let sharedDefaults: UserDefaults? = nil }
+          SWIFT
+          SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          COMMON=(Shared/Theme/ThemeConfiguration.swift Shared/Extensions/UIColor+Hex.swift Shared/Extensions/UIColor+AltStore.swift "$RUNNER_TEMP/ThemeWidgetDefaults.swift")
+          xcrun swiftc -swift-version 5 -target arm64-apple-ios15.0-simulator -sdk "$SDK" -typecheck "${COMMON[@]}" SideStore/Core/Theme/ThemeManager.swift
+          xcrun swiftc -swift-version 5 -D WIDGET_EXTENSION -target arm64-apple-ios15.0-simulator -sdk "$SDK" -typecheck "${COMMON[@]}"
