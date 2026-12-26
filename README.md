@@ -22,7 +22,7 @@ An enhanced community fork of [SideStore](https://github.com/SideStore/SideStore
 - All [31 build and regression steps](https://github.com/NightVibes33/SideStore/actions/runs/51903714185) passed, including the cold-start notification regression.
 - The maintainer confirmed the corrected build works on an iPhone 16 running iOS 27.0.1.
 
-The build is from [`75ea9fe`](https://github.com/NightVibes33/SideStore/commit/75ea9febb88748af3208eee8847e3ab754f04346). Previous broken releases have been withdrawn.
+The build is from [`75ea9fe`](https://github.com/NightVibes33/SideStore/commit/75ea9febb88748af3208eee8847e3ab754f04346).
 
 ## Install or update
 
