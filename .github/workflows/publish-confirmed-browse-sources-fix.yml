@@ -1,0 +1,74 @@
+name: Publish confirmed Browse and Sources fix
+on:
+  push:
+    branches: [release/nightly-20261226-browse-sources-fix]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-nightly-20261226-browse-sources-fix
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'NightVibes33/SideStore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_SHA: '75ea9febb88748af3208eee8847e3ab754f04346'
+      ARCHIVE_RUN: '51903714185'
+      ARTIFACT_ID: '17894947280'
+      EXPECTED_ZIP_SHA: '2ff11368e42c0adc90f101515eeb04437a29abb9cdf9fbcbbf77f9a75a47122d'
+      TAG: 'nightly-20261226-browse-sources-fix'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '75ea9febb88748af3208eee8847e3ab754f04346'
+          persist-credentials: false
+      - name: Validate and download exact tested archive
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" > run.json
+          jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .conclusion == "success" and .run_number == 15' run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          jq -e --arg sha "$EXPECTED_SHA" --arg digest "sha256:$EXPECTED_ZIP_SHA" --arg run "$ARCHIVE_RUN" '.name == "SideStore-Nightly" and .expired == false and .workflow_run.head_sha == $sha and (.workflow_run.id|tostring) == $run and .digest == $digest' artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          printf '%s  artifact.zip\n' "$EXPECTED_ZIP_SHA" | sha256sum --check
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          with ZipFile("artifact.zip") as z:
+              assert z.namelist() == ["SideStore.ipa"], z.namelist()
+              assert z.testzip() is None
+              Path("SideStore.ipa").write_bytes(z.read("SideStore.ipa"))
+          PY
+          python3 scripts/ci/check_nightly_payload.py SideStore.ipa --commit "$EXPECTED_SHA" --run-number 15
+          sha256sum SideStore.ipa > SideStore.ipa.sha256
+      - name: Publish confirmed nightly with IPA and checksum
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          ## Browse and Sources crash fix
+
+          This version corrects recursive Favorites initialization during app-cell creation, preserving existing favorites and normal updates. Shared app-list components receive the fix, including Browse and source detail pages.
+
+          Includes all previous customization features: Favorites and live optional tab, global themes and Liquid Glass, new app icons, smooth Browse loading, News optimizations, and preview improvements.
+
+          ## Verified
+          - [Exact source 75ea9fe](https://github.com/NightVibes33/SideStore/commit/75ea9febb88748af3208eee8847e3ab754f04346).
+          - [All 31 archive and regression steps passed](https://github.com/NightVibes33/SideStore/actions/runs/51903714185), including actual native first-access observer regression.
+          - The maintainer confirmed this corrected build works on iPhone 16, iOS 27.0.1.
+          - Previously withdrawn releases remain unpublished.
+
+          Download the unsigned IPA and sign with the same existing SideStore signing setup. Do not uninstall or clear your app data to update.
+          NOTES
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$TAG" SideStore.ipa SideStore.ipa.sha256 --repo "$GITHUB_REPOSITORY" --target "$EXPECTED_SHA" --title "SideStore Nightly – Browse & Sources Fix" --notes-file release-notes.md --prerelease --draft
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft > draft.json
+          jq -e '.isDraft and (.assets|map(.name)|sort) == ["SideStore.ipa","SideStore.ipa.sha256"]' draft.json
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isDraft,isPrerelease,assets
