@@ -1,0 +1,27 @@
+name: Withdraw two superseded SideStore nightlies
+on:
+  push:
+    branches: [release/withdraw-two-nightlies-20261226]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: withdraw-two-nightlies-20261226
+  cancel-in-progress: false
+jobs:
+  withdraw:
+    if: github.repository == 'NightVibes33/SideStore'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Remove both specified public release listings without deleting data or tags
+        run: |
+          set -euo pipefail
+          for pair in '498071658 nightly-20261226-appearance-favorites' '497659069 nightly-20261225-browse-fix'; do
+            read -r release_id expected_tag <<< "$pair"
+            endpoint="repos/$GITHUB_REPOSITORY/releases/$release_id"
+            gh api "$endpoint" | jq -e --arg tag "$expected_tag" '.tag_name == $tag and .prerelease == true'
+            gh api --method PATCH "$endpoint" -F draft=true | jq -e --arg tag "$expected_tag" '.tag_name == $tag and .draft == true'
+            gh api "$endpoint" | jq -e --arg tag "$expected_tag" '.tag_name == $tag and .draft == true'
+          done
