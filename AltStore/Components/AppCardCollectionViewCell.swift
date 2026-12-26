@@ -290,6 +290,7 @@ private extension AppCardCollectionViewCell
             cell.reloadImageView.isHidden = true
             
             let imageURL = screenshot.imageURL
+            BrowseArtworkWarmer.shared.prioritizeVisible(imageURL)
             cell.configureRetry {
                 let request = ImageRequest(
                     url: imageURL,

@@ -76,6 +76,7 @@ class FeaturedViewController: UICollectionViewController
     private var updates: AnyCancellable?
     private var needsRefresh = true
     private var appeared = false
+    private let artworkOwner = UUID()
     private lazy var reader = DatabaseManager.shared.persistentContainer.newBackgroundContext()
     private lazy var retrySourceItem = UIBarButtonItem(title: NSLocalizedString("Retry", comment: ""), style: .plain, target: self, action: #selector(retrySources))
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -199,6 +200,8 @@ class FeaturedViewController: UICollectionViewController
         
         self.navigationController?.navigationBar.tintColor = .altPrimary
         appeared = true
+        BrowseArtworkWarmer.shared.activate(artworkOwner)
+        updateArtworkLookahead()
         if needsRefresh { loadPage(reset: true) }
         else if !loading && pageCursor.nextPage == 0 { loadPage(reset: false) }
         else { if !insertingSections { collectionView.reloadData() }; maybeLoadMore() }
@@ -207,6 +210,7 @@ class FeaturedViewController: UICollectionViewController
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         appeared = false
+        BrowseArtworkWarmer.shared.deactivate(artworkOwner)
         task?.cancel()
         task = nil
         pageCursor.cancelRequest()
@@ -217,6 +221,7 @@ class FeaturedViewController: UICollectionViewController
         // UIScrollViewDelegate's scroll callback is optional. The UIKit
         // superclass does not necessarily implement it; do not forward to super.
         maybeLoadMore()
+        updateArtworkLookahead()
     }
 
     deinit { task?.cancel() }
@@ -329,6 +334,38 @@ private extension FeaturedViewController
         if loading && shelves.isEmpty { spinner.startAnimating() } else { spinner.stopAnimating() }
     }
 
+    func updateArtworkLookahead() {
+        guard appeared, isViewLoaded else { return }
+        let paths = collectionView.indexPathsForVisibleItems
+        let visible = Set(paths.compactMap { path -> NSManagedObjectID? in
+            if path.section == 0, recent.indices.contains(path.item) {
+                return recent[path.item]
+            }
+            let shelf = path.section - 3
+            guard shelves.indices.contains(shelf), shelves[shelf].apps.indices.contains(path.item) else { return nil }
+            return shelves[shelf].apps[path.item]
+        })
+        // Include remaining cards in the current horizontal shelf and next two
+        // shelves; never walk all sources or collect all their app objects.
+        var apps = [NSManagedObjectID]()
+        if paths.isEmpty || paths.contains(where: { $0.section == 0 }) {
+            apps.append(contentsOf: recent.filter { !visible.contains($0) })
+        }
+        var sources = [NSManagedObjectID]()
+        if !shelves.isEmpty {
+            let first = max(0, (paths.map(\.section).min() ?? 3) - 4)
+            let last = min(shelves.count - 1, max(1, (paths.map(\.section).max() ?? 3) - 1))
+            if first <= last {
+                for index in first...last {
+                    sources.append(shelves[index].source)
+                    apps.append(contentsOf: shelves[index].apps.filter { !visible.contains($0) })
+                    if apps.count >= 12 || sources.count >= 4 { break }
+                }
+            }
+        }
+        BrowseArtworkWarmer.shared.update(artworkOwner, apps: apps, sources: sources)
+    }
+
     func maybeLoadMore() {
         guard appeared, !loading, !insertingSections,
               loadError == nil, pageCursor.hasMore, collectionView.bounds.height > 0 else { return }
@@ -351,6 +388,7 @@ private extension FeaturedViewController
             return
         }
         if reset {
+            BrowseArtworkWarmer.shared.clear(artworkOwner)
             task?.cancel()
             pageCursor = CatalogScrollCursor()
         }
@@ -461,7 +499,10 @@ private extension FeaturedViewController
                     }
                 }
                 self.updateScrollStatus()
-                DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
+                DispatchQueue.main.async { [weak self] in
+                    self?.maybeLoadMore()
+                    self?.updateArtworkLookahead()
+                }
                 debugLog("Featured Browse appended \(additions.count) sources, \(CFAbsoluteTimeGetCurrent() - before)s")
             } catch is CancellationError {
                 return
@@ -691,8 +732,14 @@ extension FeaturedViewController
         banner.iconImageView.isIndicatingActivity = true
         let id = app.objectID
         let url = app.iconURL
+        BrowseArtworkWarmer.shared.prioritizeVisible(url, owner: artworkOwner)
+        if let cached = ImagePipeline.shared.cache[url] {
+            banner.iconImageView.image = cached.image
+            banner.iconImageView.isIndicatingActivity = false
+            return cell
+        }
         Task { @MainActor [weak self, weak cell, weak banner] in
-            let image = try? await ImagePipeline.shared.image(for: url)
+            let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url, priority: .high))
             guard let self, let cell, let actual = self.collectionView.indexPath(for: cell), self.app(at: actual)?.objectID == id else { return }
             banner?.iconImageView.image = image
             banner?.iconImageView.isIndicatingActivity = false
@@ -741,10 +788,17 @@ extension FeaturedViewController
             
             if let iconURL = source.effectiveIconURL
             {
-                Task { @MainActor [weak self, weak headerView] in
-                    guard let image = try? await ImagePipeline.shared.image(for: iconURL), let self, let headerView, self.collectionView.supplementaryView(forElementKind: kind, at: indexPath) === headerView, self.shelves.indices.contains(indexPath.section - 3), self.shelves[indexPath.section - 3].source == sourceID else { return }
+                BrowseArtworkWarmer.shared.prioritizeVisible(iconURL, owner: artworkOwner)
+                if let cached = ImagePipeline.shared.cache[iconURL] {
                     headerView.iconButton.backgroundColor = .white
-                    headerView.iconButton.setImage(image, for: .normal)
+                    headerView.iconButton.setImage(cached.image, for: .normal)
+                } else {
+                    Task { @MainActor [weak self, weak headerView] in
+                        guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: iconURL, priority: .high)), let self, let headerView, self.collectionView.supplementaryView(forElementKind: kind, at: indexPath) === headerView, self.shelves.indices.contains(indexPath.section - 3), self.shelves[indexPath.section - 3].source == sourceID,
+                              self.source(with: sourceID)?.effectiveIconURL == iconURL else { return }
+                        headerView.iconButton.backgroundColor = .white
+                        headerView.iconButton.setImage(image, for: .normal)
+                    }
                 }
             }
             
@@ -845,6 +899,7 @@ extension FeaturedViewController
     }
     
     override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        updateArtworkLookahead()
         if indexPath.section >= 3 + max(0, shelves.count - 2) {
             DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
         }

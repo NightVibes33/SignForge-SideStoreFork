@@ -10,6 +10,7 @@
 import Combine
 @preconcurrency import CoreData
 @preconcurrency import Nuke
+@preconcurrency import Network
 
 class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
 {
@@ -52,6 +53,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     private var catalogTask: Task<Void, Never>?
     private var titleIconURL: URL?
     private var titleIconTask: Task<Void, Never>?
+    private let artworkOwner = UUID()
+    private var lastArtworkAnchor: Int?
     private var inlineSearchText: String?
     private var inlineSearchPredicate: NSPredicate?
     private lazy var catalogContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
@@ -221,6 +224,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appeared = true
+        BrowseArtworkWarmer.shared.activate(artworkOwner)
+        updateArtworkLookahead()
         maybeLoadMore()
     }
 
@@ -228,6 +233,8 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     {
         super.viewDidDisappear(animated)
         appeared = false
+        BrowseArtworkWarmer.shared.deactivate(artworkOwner)
+        lastArtworkAnchor = nil
         catalogTask?.cancel()
         pageCursor.cancelRequest()
         updateScrollStatus()
@@ -238,6 +245,7 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
         // UIScrollViewDelegate's scroll callback is optional. The UIKit
         // superclass does not necessarily implement it; do not forward to super.
         maybeLoadMore()
+        updateArtworkLookahead()
     }
 }
 
@@ -355,10 +363,18 @@ private extension BrowseViewController
             cell.bannerView.button.activityIndicatorView.color = .white
             cell.tintColor = app.tintColor ?? .altPrimary
             cell.browseIconTask?.cancel()
+            cell.browseIconTask = nil
             let objectID = app.objectID
             let iconURL = app.iconURL
+            BrowseArtworkWarmer.shared.prioritizeVisible(iconURL, owner: self.artworkOwner)
+            // A decoded cache hit is ready synchronously. Do not flash a spinner.
+            if let cached = ImagePipeline.shared.cache[iconURL] {
+                cell.bannerView.iconImageView.image = cached.image
+                cell.bannerView.iconImageView.isIndicatingActivity = false
+                return
+            }
             cell.browseIconTask = Task { @MainActor [weak self, weak cell] in
-                let image = try? await ImagePipeline.shared.image(for: iconURL)
+                let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: iconURL, priority: .high))
                 guard !Task.isCancelled, let self, let cell,
                       let current = self.collectionView.indexPath(for: cell),
                       self.dataSource.isValidIndexPath(current),
@@ -383,6 +399,8 @@ private extension BrowseViewController
             return
         }
         if reset {
+            BrowseArtworkWarmer.shared.clear(artworkOwner)
+            lastArtworkAnchor = nil
             catalogTask?.cancel()
             pageCursor = CatalogScrollCursor()
         }
@@ -456,7 +474,10 @@ private extension BrowseViewController
                 self.update()
                 // A page containing only deleted/duplicate IDs still advanced the SQL cursor.
                 // Permit the next bounded read if the viewport is still near the end.
-                DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
+                DispatchQueue.main.async { [weak self] in
+                    self?.maybeLoadMore()
+                    self?.updateArtworkLookahead()
+                }
                 debugLog("Browse appended \(additions.count) apps in \(CFAbsoluteTimeGetCurrent() - began) seconds")
             } catch is CancellationError {
                 return
@@ -469,6 +490,19 @@ private extension BrowseViewController
                 debugLog("Browse page fetch failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    func updateArtworkLookahead() {
+        guard appeared, isViewLoaded else { return }
+        let items = dataSource.items
+        let visible = collectionView.indexPathsForVisibleItems
+            .filter { $0.section == 0 }.map(\.item)
+        let anchor = visible.min()
+        let forward = anchor.map { $0 >= (lastArtworkAnchor ?? $0) } ?? true
+        if let anchor { lastArtworkAnchor = anchor }
+        let indices = ArtworkLookahead.rows(count: items.count, visible: visible, forward: forward)
+        let ids = indices.map { items[$0] }
+        BrowseArtworkWarmer.shared.update(artworkOwner, apps: ids, sources: [])
     }
 
     func maybeLoadMore() {
@@ -873,6 +907,7 @@ extension BrowseViewController: UICollectionViewDelegateFlowLayout
     }
 
     override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        updateArtworkLookahead()
         if indexPath.item >= max(0, dataSource.items.count - 6) {
             DispatchQueue.main.async { [weak self] in self?.maybeLoadMore() }
         }
@@ -1028,3 +1063,301 @@ private final class BrowseCatalogPageFooter: UICollectionReusableView {
 
     @objc private func retryTapped() { onRetry?() }
 }
+
+// MARK: - Bounded predictive artwork warmup
+enum ArtworkLookahead {
+    static func rows(count: Int, visible: [Int], forward: Bool) -> [Int] {
+        guard count > 0 else { return [] }
+        let shown = Set(visible.filter { $0 >= 0 && $0 < count })
+        guard let first = shown.min(), let last = shown.max() else {
+            return Array(0..<min(12, count))
+        }
+        var indices = [Int]()
+        // Construct only the bounded neighborhood, never the full catalog.
+        func addForward(_ limit: Int) {
+            let start = last + 1
+            let end = start + min(limit, count - start)
+            if start < end { indices.append(contentsOf: start..<end) }
+        }
+        func addBackward(_ limit: Int) {
+            let start = max(0, first - limit)
+            if start < first { indices.append(contentsOf: (start..<first).reversed()) }
+        }
+        if forward { addForward(10); addBackward(2) }
+        else { addBackward(10); addForward(2) }
+        return indices
+    }
+}
+
+struct ArtworkWarmupCandidate: Hashable, Sendable {
+    enum Destination: Hashable, Sendable { case memory, screenshotMemory, disk }
+    let url: URL
+    let destination: Destination
+}
+
+// Only outstanding tasks and the latest window are retained. Retiring a task
+// early doesn't free a slot until its actual completion/cancellation callback.
+struct ArtworkWarmupWindow {
+    struct Flight {
+        let token: UUID
+        let candidate: ArtworkWarmupCandidate
+    }
+    private(set) var desired: [ArtworkWarmupCandidate] = []
+    private(set) var active: [UUID: ArtworkWarmupCandidate] = [:]
+    private var attempted = Set<ArtworkWarmupCandidate>()
+    private var cancelling = Set<UUID>()
+
+    mutating func replace(_ candidates: [ArtworkWarmupCandidate]) -> [UUID] {
+        var urls = Set<URL>()
+        var ordered = [ArtworkWarmupCandidate]()
+        for candidate in candidates {
+            if urls.insert(candidate.url).inserted { ordered.append(candidate) }
+            if ordered.count == 24 { break }
+        }
+        desired = ordered
+        let wanted = Set(desired)
+        attempted.formIntersection(wanted)
+        var obsolete = [UUID]()
+        for (token, item) in active where !wanted.contains(item) {
+            if cancelling.insert(token).inserted { obsolete.append(token) }
+        }
+        return obsolete
+    }
+
+    mutating func cancelVisible(_ url: URL) -> [UUID] {
+        let remaining = desired.filter { $0.url != url }
+        return replace(remaining)
+    }
+
+    mutating func begin() -> Flight? {
+        guard active.count < 2,
+              let candidate = desired.first(where: { proposed in
+                  !attempted.contains(proposed) && !active.values.contains(where: { $0.url == proposed.url })
+              }) else { return nil }
+        let token = UUID()
+        active[token] = candidate
+        attempted.insert(candidate)
+        return Flight(token: token, candidate: candidate)
+    }
+
+    // All outcomes (success, failure, cancellation) release the exact slot.
+    // Errors aren't retried repeatedly while the user's viewport is unchanged.
+    @discardableResult mutating func finish(_ token: UUID) -> Bool {
+        cancelling.remove(token)
+        return active.removeValue(forKey: token) != nil
+    }
+}
+
+@MainActor
+final class BrowseArtworkWarmer {
+    static let shared = BrowseArtworkWarmer()
+
+    private let monitor = NWPathMonitor()
+    private var networkAllowed = false
+    private var foreground = false
+    private var observations = Set<AnyCancellable>()
+    private var owner: UUID?
+    private var apps: [NSManagedObjectID] = []
+    private var sources: [NSManagedObjectID] = []
+    private var recentlyVisible: [URL] = []
+    private var resolver: Task<Void, Never>?
+    private var revision = UUID()
+    private var window = ArtworkWarmupWindow()
+    private var tasks = [UUID: Task<Void, Never>]()
+
+    private init() {
+        foreground = UIApplication.shared.applicationState == .active
+        monitor.pathUpdateHandler = { [weak self] path in
+            let allowed = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+                && !path.usesInterfaceType(.cellular)
+            Task { @MainActor [weak self] in self?.setNetworkAllowed(allowed) }
+        }
+        monitor.start(queue: DispatchQueue(label: "io.sidestore.browse-artwork-network"))
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.setForeground(true) }
+            .store(in: &observations)
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.setForeground(false) }
+            .store(in: &observations)
+    }
+
+    func activate(_ id: UUID) {
+        guard owner != id else { return }
+        reset()
+        owner = id
+    }
+
+    func deactivate(_ id: UUID) {
+        guard owner == id else { return }
+        reset()
+        owner = nil
+    }
+
+    func clear(_ id: UUID) {
+        guard owner == id else { return }
+        reset()
+    }
+
+    func update(_ id: UUID, apps incomingApps: [NSManagedObjectID], sources incomingSources: [NSManagedObjectID]) {
+        guard owner == id else { return }
+        let nextApps = Array(incomingApps.prefix(12))
+        let nextSources = Array(incomingSources.prefix(4))
+        guard nextApps != apps || nextSources != sources else { return }
+        apps = nextApps
+        sources = nextSources
+        resolve()
+    }
+
+    func prioritizeVisible(_ url: URL, owner id: UUID? = nil) {
+        guard owner != nil, id == nil || owner == id else { return }
+        recentlyVisible.removeAll { $0 == url }
+        recentlyVisible.append(url)
+        if recentlyVisible.count > 32 { recentlyVisible.removeFirst() }
+        cancel(window.cancelVisible(url))
+        pump()
+    }
+
+    private var canWarm: Bool { owner != nil && networkAllowed && foreground }
+
+    private func setNetworkAllowed(_ allowed: Bool) {
+        guard networkAllowed != allowed else { return }
+        networkAllowed = allowed
+        resolve()
+    }
+
+    private func setForeground(_ active: Bool) {
+        guard foreground != active else { return }
+        foreground = active
+        resolve()
+    }
+
+    private func reset() {
+        apps.removeAll()
+        sources.removeAll()
+        recentlyVisible.removeAll()
+        stopResolution()
+        cancel(window.replace([]))
+    }
+
+    private func stopResolution() {
+        resolver?.cancel()
+        resolver = nil
+        revision = UUID()
+    }
+
+    private func resolve() {
+        stopResolution()
+        guard canWarm, !apps.isEmpty || !sources.isEmpty else {
+                cancel(window.replace([]))
+            return
+        }
+        let token = revision
+        let appIDs = apps
+        let sourceIDs = sources
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        // Debounce the small metadata lookup on fast scrolling. The previous
+        // window may already contain useful overlap; obsolete work is replaced
+        // as soon as this bounded lookup finishes.
+        resolver = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 90_000_000)
+                try Task.checkCancellation()
+                let reader = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+                let requests = await reader.perform {
+                    var nearest = [ArtworkWarmupCandidate]()
+                    var icons = [ArtworkWarmupCandidate]()
+                    var screenshots = [ArtworkWarmupCandidate]()
+                    for (offset, id) in appIDs.enumerated() {
+                        guard let app = (try? reader.existingObject(with: id)) as? StoreApp,
+                              !app.isDeleted, app.managedObjectContext != nil else { continue }
+                        let icon = ArtworkWarmupCandidate(url: app.iconURL, destination: .memory)
+                        if offset < 4 { nearest.append(icon) } else { icons.append(icon) }
+                        // Bound relationship inspection too. Only the first
+                        // usable screenshot per upcoming app is considered.
+                        var fallback: AppScreenshot?
+                        var preferred: AppScreenshot?
+                        for index in 0..<min(8, app._screenshots.count) {
+                            guard let shot = app._screenshots.object(at: index) as? AppScreenshot else { continue }
+                            if fallback == nil { fallback = shot }
+                            if shot.deviceType == (tablet ? .ipad : .iphone) { preferred = shot; break }
+                        }
+                        if let shot = preferred ?? fallback {
+                            // Match the shipping card's resize cache key for the
+                            // closest four. More distant previews only need bytes.
+                            if offset < 4 {
+                                nearest.append(.init(url: shot.imageURL, destination: .screenshotMemory))
+                            } else {
+                                screenshots.append(.init(url: shot.imageURL, destination: .disk))
+                            }
+                        }
+                    }
+                    for id in sourceIDs {
+                        guard let source = (try? reader.existingObject(with: id)) as? Source,
+                              !source.isDeleted, source.managedObjectContext != nil,
+                              let url = source.effectiveIconURL else { continue }
+                        icons.append(.init(url: url, destination: .memory))
+                    }
+                    return nearest + icons + screenshots
+                }
+                try Task.checkCancellation()
+                guard let self, self.revision == token, self.canWarm else { return }
+                self.resolver = nil
+                let fresh = requests.filter { request in
+                    guard !self.recentlyVisible.contains(request.url),
+                          let scheme = request.url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+                    return true
+                }
+                self.cancel(self.window.replace(fresh))
+                self.pump()
+            } catch { /* The visible loader remains independent of this optional work. */ }
+        }
+    }
+
+    private func cancel(_ tokens: [UUID]) {
+        for token in tokens { tasks[token]?.cancel() }
+    }
+
+    private func pump() {
+        guard canWarm, resolver == nil else { return }
+        while let flight = window.begin() {
+            let token = flight.token
+            let candidate = flight.candidate
+            tasks[token] = Task { @MainActor [weak self] in
+                defer {
+                    if let self {
+                        self.tasks.removeValue(forKey: token)
+                        self.window.finish(token)
+                        self.pump()
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                // No speculative cellular/metered/Low Data Mode transfers.
+                // The URLRequest policy also protects a path change in-flight.
+                var urlRequest = URLRequest(url: candidate.url)
+                urlRequest.allowsCellularAccess = false
+                urlRequest.allowsExpensiveNetworkAccess = false
+                urlRequest.allowsConstrainedNetworkAccess = false
+                let pipeline = ImagePipeline.shared
+                let request: ImageRequest
+                if candidate.destination == .screenshotMemory {
+                    request = ImageRequest(urlRequest: urlRequest,
+                                           processors: [ImageProcessors.Resize(size: CGSize(width: 250, height: 500))],
+                                           priority: .low)
+                } else {
+                    request = ImageRequest(urlRequest: urlRequest, priority: .low)
+                }
+                // The existing Nuke DataCache (512MB) is shared across launches.
+                // A data-only request stores original bytes without image decode.
+                if candidate.destination == .disk {
+                    guard pipeline.configuration.dataCache != nil else { return }
+                    _ = try? await pipeline.data(for: request)
+                } else {
+                    _ = try? await pipeline.image(for: request)
+                }
+            }
+        }
+    }
+}
+// MARK: - End bounded predictive artwork warmup

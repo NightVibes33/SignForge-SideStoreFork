@@ -1,0 +1,18 @@
+name: Artwork warmup focused regression
+on:
+  push:
+    branches: [audit/browse-artwork-prewarm]
+permissions:
+  contents: read
+jobs:
+  warmup:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify 14,400 URL lookahead and bounded task ownership
+        run: python3 nightly-browse-fix/test-artwork-warmup.py
+      - name: Parse all modified production UIKit Swift
+        run: swiftc -frontend -parse AltStore/Browse/{BrowseViewController,FeaturedViewController}.swift AltStore/Components/AppCardCollectionViewCell.swift
