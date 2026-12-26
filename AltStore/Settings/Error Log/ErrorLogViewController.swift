@@ -37,19 +37,21 @@ final class ErrorLogViewController: UITableViewController
     
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .lightContent
+        return .default
     }
     #endif
     
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        tableView.backgroundColor = .themeBackground
+        tableView.separatorColor = .themeSeparator
         
         self.tableView.dataSource = self.dataSource
         self.dataSource.contentView = self.tableView
         self.tableView.prefetchDataSource = self.dataSource
         
-        self.exportLogButton?.activityIndicatorView.color = .white
+        self.exportLogButton?.activityIndicatorView.color = .themePrimary
         
         if #unavailable(iOS 15)
         {
@@ -224,7 +226,7 @@ private extension ErrorLogViewController
         let consoleLogView = ConsoleLogView(logURL: (UIApplication.shared.delegate as! AppDelegate).consoleLog.logFileURL)
         
         // Create the UIHostingController
-        let consoleLogController = UIHostingController(rootView: consoleLogView)
+        let consoleLogController = UIHostingController(rootView: consoleLogView.sideStoreThemedContent())
         
         // Configure the bottom sheet presentation
         #if !os(tvOS)

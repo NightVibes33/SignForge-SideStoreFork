@@ -57,7 +57,8 @@ class SourceDetailContentViewController: UICollectionViewController
     {
         super.viewDidLoad()
         
-        self.collectionView.backgroundColor = .altBackground
+        self.collectionView.backgroundColor = .themeBackground
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshVisibleArticleColors(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
         
         let collectionViewLayout = self.makeLayout(source: self.source)
         self.collectionView.collectionViewLayout = collectionViewLayout
@@ -86,6 +87,11 @@ class SourceDetailContentViewController: UICollectionViewController
 
 private extension SourceDetailContentViewController
 {
+    @objc func refreshVisibleArticleColors(_ notification: Notification) {
+        guard isViewLoaded else { return }
+        for case let cell as NewsCollectionViewCell in collectionView.visibleCells { cell.refreshTheme() }
+    }
+
     func makeLayout(source: Source) -> UICollectionViewCompositionalLayout
     {
         let layoutConfig = UICollectionViewCompositionalLayoutConfiguration()
@@ -187,7 +193,7 @@ private extension SourceDetailContentViewController
             
             cell.titleLabel.text = newsItem.title
             cell.captionLabel.text = newsItem.caption
-            cell.contentBackgroundView.backgroundColor = newsItem.tintColor
+            cell.configureTheme(articleTint: newsItem.tintColor)
             
             cell.imageView.image = nil
             cell.imageView.isHidden = true
@@ -218,7 +224,7 @@ private extension SourceDetailContentViewController
         dataSource.predicate = StoreApp.visibleAppsPredicate
         dataSource.cellConfigurationHandler = { [weak self] (cell, storeApp, indexPath) in
             let cell = cell as! AppBannerCollectionViewCell
-            cell.tintColor = storeApp.tintColor
+            cell.tintColor = .themePrimary
             
             // For some reason, setting cell.layoutMargins = .zero does not update cell.contentView.layoutMargins.
             cell.layoutMargins = .zero
@@ -227,7 +233,7 @@ private extension SourceDetailContentViewController
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: storeApp, showSourceIcon: false)
             
-            cell.bannerView.button.tintColor = storeApp.tintColor
+            cell.bannerView.button.tintColor = .themePrimary
             cell.bannerView.button.addTarget(self, action: #selector(SourceDetailContentViewController.performAppAction(_:)), for: .primaryActionTriggered)
             
             cell.bannerView.iconImageView.image = nil
@@ -262,7 +268,7 @@ private extension SourceDetailContentViewController
             cell.contentView.layoutMargins = .zero // Fixes incorrect margins if not initially on screen.
             cell.textView.text = source.localizedDescription
             cell.textView.isCollapsed = false
-            cell.textView.backgroundColor = .altBackground
+            cell.textView.backgroundColor = .themeBackground
         }
         
         return dataSource

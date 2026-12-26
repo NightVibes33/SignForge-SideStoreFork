@@ -20,19 +20,20 @@ struct DeveloperServicesView: View {
     var body: some View {
         ZStack {
             List {
+                Group {
                 if let team = viewModel.team {
                     Section(header: Text("Developer Account")) {
                         HStack(spacing: 12) {
                             Image(systemName: "person.crop.circle.fill")
                                 .font(.system(size: 36))
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(Color(uiColor: .themePrimary))
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(team.name)
                                     .font(.headline)
                                 Text("Team ID: \(team.identifier)")
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
 
                             Spacer()
@@ -42,7 +43,7 @@ struct DeveloperServicesView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(Color.secondary.opacity(0.15))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .cornerRadius(8)
                         }
                         .padding(.vertical, 4)
@@ -62,7 +63,7 @@ struct DeveloperServicesView: View {
                                     .font(.body)
                                 Text("\(viewModel.appIDs.count) registered")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                         .padding(.vertical, 4)
@@ -80,7 +81,7 @@ struct DeveloperServicesView: View {
                                     .font(.body)
                                 Text("\(viewModel.profiles.count) active on portal")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                         .padding(.vertical, 4)
@@ -98,7 +99,7 @@ struct DeveloperServicesView: View {
                                     .font(.body)
                                 Text("\(viewModel.certificates.count) registered on portal")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                         .padding(.vertical, 4)
@@ -116,7 +117,7 @@ struct DeveloperServicesView: View {
                                     .font(.body)
                                 Text("\(viewModel.appGroups.count) configured")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                         .padding(.vertical, 4)
@@ -134,13 +135,16 @@ struct DeveloperServicesView: View {
                                     .font(.body)
                                 Text("\(viewModel.devices.count) devices")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                         .padding(.vertical, 4)
                     }
                 }
+                }
+                .listRowBackground(Color(uiColor: .themeCard))
             }
+            .sideStoreListSurface()
             #if !os(tvOS)
             .listStyle(InsetGroupedListStyle())
             #else
@@ -153,9 +157,9 @@ struct DeveloperServicesView: View {
                 ProgressView("Connecting to Developer Portal...")
                     .padding()
                     #if !os(tvOS)
-                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .background(Color(uiColor: .themeCard))
                     #else
-                    .background(Color(uiColor: .settingsBackground))
+                    .background(Color(uiColor: .themeBackground))
                     #endif
                     .cornerRadius(12)
                     .shadow(radius: 6)
@@ -208,9 +212,9 @@ struct DeveloperServicesToastView: View {
                     .padding(.vertical, 10)
                     .background(Color(UIColor.label).opacity(0.85))
                     #if !os(tvOS)
-                    .foregroundColor(Color(UIColor.systemBackground))
+                    .foregroundColor(Color(uiColor: .themeBackground))
                     #else
-                    .foregroundColor(Color(uiColor: .settingsBackground))
+                    .foregroundColor(Color(uiColor: .themeBackground))
                     #endif
                     .cornerRadius(20)
                     .shadow(radius: 5)

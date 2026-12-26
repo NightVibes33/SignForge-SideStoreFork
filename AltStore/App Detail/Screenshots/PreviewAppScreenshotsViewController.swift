@@ -32,11 +32,10 @@ class PreviewAppScreenshotsViewController: UICollectionViewController
     {
         super.viewDidLoad()
         
-        let tintColor = self.app.tintColor ?? .altPrimary
-        self.navigationController?.view.tintColor = tintColor
+        self.navigationController?.view.tintColor = .themePrimary
         
         #if !os(tvOS)
-        self.view.backgroundColor = .systemBackground
+        self.view.backgroundColor = .themeBackground
         #else
         self.view.backgroundColor = .black
         #endif

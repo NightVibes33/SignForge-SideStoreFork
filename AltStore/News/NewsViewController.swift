@@ -17,6 +17,11 @@ private final class AppBannerFooterView: UICollectionReusableView
     let bannerView = AppBannerView(frame: .zero)
     let tapGestureRecognizer = UITapGestureRecognizer(target: nil, action: nil)
     
+    var publisherTint: UIColor?
+    func refreshTheme() {
+        bannerView.tintColor = ThemeManager.shared.configuration == .standard ? publisherTint : .themePrimary
+    }
+
     let iconRequest = ReusableArtworkRequest()
     private(set) var representedAppID: NSManagedObjectID?
 
@@ -24,6 +29,7 @@ private final class AppBannerFooterView: UICollectionReusableView
     {
         self.iconRequest.cancel()
         self.representedAppID = id
+        publisherTint = nil
         self.bannerView.isHidden = id == nil
         self.bannerView.iconImageView.image = nil
         self.bannerView.iconImageView.isIndicatingActivity = false
@@ -129,7 +135,7 @@ class NewsViewController: UICollectionViewController
         super.viewDidLoad()
         NotificationCenter.default.addObserver(self, selector: #selector(NewsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
-        self.collectionView.backgroundColor = .altBackground
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshTheme), name: ThemeManager.themeDidChangeNotification, object: nil)
         
         self.prototypeCell = NewsCollectionViewCell.instantiate(with: NewsCollectionViewCell.nib)
         self.prototypeCell.contentView.translatesAutoresizingMaskIntoConstraints = false
@@ -165,8 +171,24 @@ class NewsViewController: UICollectionViewController
         self.retryButton.addTarget(self, action: #selector(NewsViewController.updateSources), for: .primaryActionTriggered)
         self.placeholderView.stackView.addArrangedSubview(self.retryButton)
         
-        if let source = self.source
-        {
+        refreshTheme()
+        self.preparePipeline()
+        self.update()
+    }
+
+    @objc private func refreshTheme() {
+        let custom = ThemeManager.shared.configuration != .standard
+        collectionView.backgroundColor = .themeBackground
+        view.tintColor = .themePrimary
+        retryButton?.tintColor = .themePrimary
+        placeholderView.textLabel.textColor = .themeText
+        placeholderView.detailTextLabel.textColor = .themeSecondaryText
+        #if !os(tvOS)
+        collectionView.refreshControl?.tintColor = .themePrimary
+        #endif
+
+        // An item-specific bar appearance otherwise wins over the user's global navigation color.
+        if !custom, let source = self.source {
             let tintColor = source.effectiveTintColor ?? .altPrimary
             self.view.tintColor = tintColor
             
@@ -183,8 +205,16 @@ class NewsViewController: UICollectionViewController
             #endif
         }
         
-        self.preparePipeline()
-        self.update()
+        else {
+            #if !os(tvOS)
+            navigationItem.standardAppearance = nil
+            navigationItem.scrollEdgeAppearance = nil
+            #endif
+        }
+        for case let cell as NewsCollectionViewCell in collectionView.visibleCells { cell.refreshTheme() }
+        for case let footer as AppBannerFooterView in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
+            footer.refreshTheme()
+        }
     }
     
     override func viewWillLayoutSubviews()
@@ -339,7 +369,7 @@ private extension NewsViewController
             
             cell.titleLabel.text = newsItem.title
             cell.captionLabel.text = newsItem.caption
-            cell.contentBackgroundView.backgroundColor = newsItem.tintColor
+            cell.configureTheme(articleTint: newsItem.tintColor)
             
             cell.imageView.image = nil
             
@@ -563,7 +593,7 @@ extension NewsViewController
         
         if let externalURL = newsItem.externalURL
         {
-            self.openWebURL(externalURL, preferredTintColor: newsItem.tintColor)
+            self.openWebURL(externalURL, preferredTintColor: ThemeManager.shared.configuration == .standard ? newsItem.tintColor : .themePrimary)
         }
         else if let storeApp = newsItem.storeApp
         {
@@ -585,7 +615,8 @@ extension NewsViewController
         footerView.bannerView.button.isIndicatingActivity = false
         footerView.bannerView.configure(for: storeApp)
         
-        footerView.bannerView.tintColor = storeApp.tintColor
+        footerView.publisherTint = storeApp.tintColor
+        footerView.refreshTheme()
         footerView.bannerView.button.addTarget(self, action: #selector(NewsViewController.performAppAction(_:)), for: .primaryActionTriggered)
         footerView.tapGestureRecognizer.removeTarget(self, action: #selector(NewsViewController.handleTapGesture(_:)))
         footerView.tapGestureRecognizer.addTarget(self, action: #selector(NewsViewController.handleTapGesture(_:)))
@@ -676,7 +707,7 @@ extension NewsViewController: UIViewControllerPreviewingDelegate
             
             if let externalURL = newsItem.externalURL
             {
-                return self.makeWebViewController(for: externalURL, preferredTintColor: newsItem.tintColor)
+                return self.makeWebViewController(for: externalURL, preferredTintColor: ThemeManager.shared.configuration == .standard ? newsItem.tintColor : .themePrimary)
             }
             else if let storeApp = newsItem.storeApp
             {

@@ -135,3 +135,89 @@ private struct LuminanceToAlphaWrapper<Content: View>: View
         }
     }
 }
+
+
+// MARK: - Optional full-color Home Screen appearance
+
+/// An immutable snapshot for one timeline render. No app singleton, extra
+/// entitlement, cross-process observer, or per-row shared-defaults reads.
+struct SideStoreWidgetColors {
+    let background, card, text, secondaryText, primary, secondary: Color
+
+    init?(_ configuration: ThemeConfiguration, dark: Bool) {
+        guard configuration != .standard else { return nil }
+        let palette = configuration.effectivePalette(dark: dark)
+        func color(_ role: ThemeColorRole) -> Color? {
+            let hex = palette[role]
+            guard hex.utf8.count == 7, hex.first == "#",
+                  let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+            return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+                         green: Double((rgb >> 8) & 255) / 255,
+                         blue: Double(rgb & 255) / 255, opacity: 1)
+        }
+        guard let bg = color(.background), let card = color(.card),
+              let text = color(.text), let secondaryText = color(.secondaryText),
+              let primary = color(.primary), let secondary = color(.secondary) else { return nil }
+        self.background = bg; self.card = card
+        self.text = text; self.secondaryText = secondaryText
+        self.primary = primary; self.secondary = secondary
+    }
+}
+
+private struct SideStoreWidgetColorsKey: EnvironmentKey {
+    static var defaultValue: SideStoreWidgetColors? { nil }
+}
+
+extension EnvironmentValues {
+    var sideStoreWidgetColors: SideStoreWidgetColors? {
+        get { self[SideStoreWidgetColorsKey.self] }
+        set { self[SideStoreWidgetColorsKey.self] = newValue }
+    }
+}
+
+private struct SideStoreWidgetTheme<Content: View>: View {
+    let content: Content
+    let configuration: ThemeConfiguration
+    @Environment(\.colorScheme) private var scheme
+
+    @ViewBuilder var body: some View {
+        let colors = SideStoreWidgetColors(configuration, dark: scheme == .dark)
+        if #available(iOSApplicationExtension 16, *) {
+            FullColorWidgetTheme(content: content, colors: colors)
+        } else {
+            content.environment(\.sideStoreWidgetColors, colors)
+        }
+    }
+}
+
+@available(iOSApplicationExtension 16, *)
+private struct FullColorWidgetTheme<Content: View>: View {
+    let content: Content
+    let colors: SideStoreWidgetColors?
+    @Environment(\.widgetRenderingMode) private var mode
+
+    @ViewBuilder var body: some View {
+        if #available(iOSApplicationExtension 17, *) {
+            VisibleContainerWidgetTheme(content: content, colors: mode == .fullColor ? colors : nil)
+        } else {
+            content.environment(\.sideStoreWidgetColors, mode == .fullColor ? colors : nil)
+        }
+    }
+}
+
+@available(iOSApplicationExtension 17, *)
+private struct VisibleContainerWidgetTheme<Content: View>: View {
+    let content: Content
+    let colors: SideStoreWidgetColors?
+    @Environment(\.showsWidgetContainerBackground) private var showsContainer
+
+    var body: some View {
+        content.environment(\.sideStoreWidgetColors, showsContainer ? colors : nil)
+    }
+}
+
+extension View {
+    func applyingSideStoreWidgetPalette() -> some View {
+        SideStoreWidgetTheme(content: self, configuration: ThemeConfiguration.widgetSnapshot())
+    }
+}

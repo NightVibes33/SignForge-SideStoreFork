@@ -39,6 +39,7 @@ public struct StorageExplorerView: View {
     
     public var body: some View {
         List {
+            Group {
             Section(
                 header: Text("App Storage Containers"),
                 footer: StorageExplorerFooterView(
@@ -51,7 +52,10 @@ public struct StorageExplorerView: View {
                     StorageLocationRowView(location: location, onSelectFolder: onSelectFolder)
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(.insetGrouped)
         .navigationBarTitleDisplayMode(.inline)
@@ -241,14 +245,14 @@ private struct StorageLocationRowView: View {
         HStack(spacing: 12) {
             Image(systemName: location.iconName)
                 .font(.title2)
-                .foregroundColor(.accentColor)
+                .foregroundColor(Color(uiColor: .themePrimary))
             
             VStack(alignment: .leading, spacing: 2) {
                 Text(location.name)
                     .font(.headline)
                 Text(location.subtitle)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
             
             Spacer()
@@ -291,30 +295,30 @@ private struct StorageExplorerFooterView: View {
                 HStack(spacing: 4) {
                     Text("App Storage Used:")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text(appStorageUsedString)
                         .font(.footnote.weight(.medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
             if !freeHardwareSpaceString.isEmpty {
                 HStack(spacing: 4) {
                     Text("Available Space:")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text(freeHardwareSpaceString)
                         .font(.footnote.weight(.medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
             if !totalHardwareSpaceString.isEmpty {
                 HStack(spacing: 4) {
                     Text("Total Space:")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                     Text(totalHardwareSpaceString)
                         .font(.footnote.weight(.medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
         }

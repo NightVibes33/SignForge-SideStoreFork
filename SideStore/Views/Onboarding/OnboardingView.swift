@@ -19,9 +19,9 @@ struct OnboardingView: View {
     var body: some View {
         ZStack {
             #if !os(tvOS)
-                Color(.systemBackground).ignoresSafeArea()
+                Color(uiColor: .themeBackground).ignoresSafeArea()
             #else
-                Color.black.ignoresSafeArea()
+                Color(uiColor: .themeBackground).ignoresSafeArea()
             #endif
 
             VStack(spacing: 0) {
@@ -60,6 +60,7 @@ struct OnboardingView: View {
                 #endif
             }
         }
+        .sideStoreThemedContent()
     }
 
     private var topBar: some View {
@@ -75,7 +76,7 @@ struct OnboardingView: View {
             .accessibilityLabel(Text("Step \(currentStep + 1) of \(totalSteps)"))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(.ultraThinMaterial)
+            .sideStoreMaterialSurface()
             .clipShape(Capsule())
 
             if currentStep > 0 && currentStep < totalSteps - 1 {
@@ -83,7 +84,7 @@ struct OnboardingView: View {
                     SwiftUI.Button(action: { currentStep -= 1 }) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(Color(uiColor: .themePrimary))
                             .frame(width: 32, height: 32)
                     }
                     .accessibilityLabel(Text("Back"))
@@ -127,7 +128,7 @@ private struct WelcomeStep: View {
 
                 Text(NSLocalizedString("Sideload and refresh apps directly on your device, untethered from a computer.", comment: ""))
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
@@ -166,10 +167,10 @@ private struct WelcomeStep: View {
             SwiftUI.Button(action: onNext) {
                 Text(NSLocalizedString("Get Started", comment: ""))
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(Color.accentColor)
+                    .background(Color(uiColor: .themePrimary))
                     .cornerRadius(14)
             }
             .frame(maxWidth: 420)
@@ -190,7 +191,7 @@ private struct WelcomeStep: View {
                     .font(.headline)
                 Text(description)
                     .font(.footnote)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
         }
     }
@@ -224,7 +225,7 @@ private struct PairingFileStep: View {
                     ProcessInfo.processInfo.platformName
                 ))
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             }
@@ -235,7 +236,7 @@ private struct PairingFileStep: View {
                         .foregroundColor(.green)
                     Text(NSLocalizedString("Pairing file detected and loaded.", comment: ""))
                         .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .padding(.vertical, 4)
             }
@@ -250,10 +251,10 @@ private struct PairingFileStep: View {
                                 : NSLocalizedString("Select Pairing File", comment: ""))
                         }
                         .font(.headline)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(Color(uiColor: .themePrimary))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(.ultraThinMaterial)
+                        .sideStoreMaterialSurface()
                         .cornerRadius(12)
                     }
 
@@ -262,7 +263,7 @@ private struct PairingFileStep: View {
                     }) {
                         Text(NSLocalizedString("How do I get a pairing file?", comment: ""))
                             .font(.footnote)
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(Color(uiColor: .themePrimary))
                     }
                 #endif
 
@@ -283,7 +284,7 @@ private struct PairingFileStep: View {
                 SwiftUI.Button(action: onNext) {
                     Text(NSLocalizedString("Continue", comment: ""))
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(hasPairingFile ? Color.accentColor : Color.gray.opacity(0.4))
@@ -295,7 +296,7 @@ private struct PairingFileStep: View {
                     SwiftUI.Button(action: onNext) {
                         Text(NSLocalizedString("Set Up Later", comment: ""))
                             .font(.footnote)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                 }
             }
@@ -358,7 +359,7 @@ private struct LocalDevVPNStep: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 80, height: 80)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(Color(uiColor: .themePrimary))
                 }
 
                 if isConnected {
@@ -366,7 +367,7 @@ private struct LocalDevVPNStep: View {
                         .font(.system(size: 24))
                         .foregroundColor(.green)
                     #if !os(tvOS)
-                        .background(Circle().fill(Color(.systemBackground)))
+                        .background(Circle().fill(Color(uiColor: .themeBackground)))
                     #else
                         .background(Circle().fill(Color.black))
                     #endif
@@ -382,7 +383,7 @@ private struct LocalDevVPNStep: View {
 
                 Text(NSLocalizedString("SideStore communicates with on-device services over a local loopback VPN. Enable LocalDevVPN before verifying.", comment: ""))
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
@@ -393,7 +394,7 @@ private struct LocalDevVPNStep: View {
                         .foregroundColor(.green)
                     Text(NSLocalizedString("LocalDevVPN is connected.", comment: ""))
                         .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .padding(.vertical, 4)
             }
@@ -406,10 +407,10 @@ private struct LocalDevVPNStep: View {
                             Text(NSLocalizedString("Verify VPN", comment: ""))
                         }
                         .font(.headline)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(Color(uiColor: .themePrimary))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(.ultraThinMaterial)
+                        .sideStoreMaterialSurface()
                         .cornerRadius(12)
                     }
                 }
@@ -421,7 +422,7 @@ private struct LocalDevVPNStep: View {
                                 .foregroundColor(.orange)
                             Text(errorMessage)
                                 .font(.footnote)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                         .multilineTextAlignment(.center)
 
@@ -434,7 +435,7 @@ private struct LocalDevVPNStep: View {
                                     Text(NSLocalizedString("Get LocalDevVPN on App Store", comment: ""))
                                 }
                                 .font(.subheadline.weight(.medium))
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(Color(uiColor: .themePrimary))
                             }
                         }
                     }
@@ -450,7 +451,7 @@ private struct LocalDevVPNStep: View {
                 SwiftUI.Button(action: onNext) {
                     Text(NSLocalizedString("Continue", comment: ""))
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(isConnected ? Color.accentColor : Color.gray.opacity(0.4))
@@ -461,7 +462,7 @@ private struct LocalDevVPNStep: View {
                 SwiftUI.Button(action: onNext) {
                     Text(NSLocalizedString("Set Up Later", comment: ""))
                         .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
             .frame(maxWidth: 420)
@@ -553,7 +554,7 @@ private struct AppleIDStep: View {
 
                 Text(NSLocalizedString("SideStore requires an Apple ID to create development certificates and provisioning profiles for signing apps.", comment: ""))
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
@@ -564,7 +565,7 @@ private struct AppleIDStep: View {
                         .foregroundColor(.green)
                     Text(AuthManager.shared.currentAppleID ?? NSLocalizedString("Signed in", comment: ""))
                         .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .padding(.vertical, 8)
             } else {
@@ -592,7 +593,7 @@ private struct AppleIDStep: View {
                     HStack(spacing: 8) {
                         if isSigningIn {
                             ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                .progressViewStyle(CircularProgressViewStyle(tint: Color(uiColor: .sideStoreOnAccent)))
                                 .padding(.trailing, 4)
                         } else {
                             Image(systemName: "key.fill")
@@ -600,10 +601,10 @@ private struct AppleIDStep: View {
                         Text(NSLocalizedString("Sign In with Apple ID", comment: ""))
                     }
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(Color.accentColor)
+                    .background(Color(uiColor: .themePrimary))
                     .cornerRadius(12)
                 }
                 .disabled(isSigningIn)
@@ -625,7 +626,7 @@ private struct AppleIDStep: View {
                 SwiftUI.Button(action: onNext) {
                     Text(NSLocalizedString("Continue", comment: ""))
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(isAuthenticated ? Color.accentColor : Color.gray.opacity(0.4))
@@ -636,7 +637,7 @@ private struct AppleIDStep: View {
                 SwiftUI.Button(action: onNext) {
                     Text(NSLocalizedString("Set Up Later", comment: ""))
                         .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 .disabled(isSigningIn)
             }
@@ -678,7 +679,7 @@ private struct CompleteStep: View {
                     ? NSLocalizedString("SideStore setup is complete. You can now install and refresh apps.", comment: "")
                     : NSLocalizedString("You can enter SideStore, but a pairing file is required before you can install or refresh apps.", comment: ""))
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
@@ -699,7 +700,7 @@ private struct CompleteStep: View {
                 )
             }
             .padding(16)
-            .background(.ultraThinMaterial)
+            .sideStoreMaterialSurface()
             .cornerRadius(16)
             .frame(maxWidth: 420)
             .padding(.horizontal, 24)
@@ -709,10 +710,10 @@ private struct CompleteStep: View {
             SwiftUI.Button(action: onFinish) {
                 Text(NSLocalizedString("Open SideStore", comment: ""))
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(Color(uiColor: .sideStoreOnAccent))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(Color.accentColor)
+                    .background(Color(uiColor: .themePrimary))
                     .cornerRadius(14)
             }
             .frame(maxWidth: 420)
@@ -744,7 +745,7 @@ private struct CompleteStep: View {
 
                     Text(warning)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
 

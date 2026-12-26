@@ -82,6 +82,7 @@ struct SideJITServerConfigView: View {
 
     var body: some View {
         List {
+            Group {
             headerSection
             statusSection
             configurationSection
@@ -90,7 +91,10 @@ struct SideJITServerConfigView: View {
                 responseInspectorSection(log: log)
             }
             aboutSection
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(.insetGrouped)
         .navigationBarTitleDisplayMode(.inline)
@@ -118,7 +122,7 @@ struct SideJITServerConfigView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(Color(uiColor: .themePrimary))
                         .frame(width: 32, height: 32)
                         .background(Color.accentColor.opacity(0.15))
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -128,7 +132,7 @@ struct SideJITServerConfigView: View {
                             .font(.body.weight(.semibold))
                         Text("Required for JIT on iOS 17+")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                 }
             }
@@ -155,7 +159,7 @@ struct SideJITServerConfigView: View {
                         .frame(width: 8, height: 8)
                     Text(connectionStatus.title)
                         .font(.subheadline.weight(.medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
             
@@ -187,7 +191,7 @@ struct SideJITServerConfigView: View {
                 Spacer()
                 Text(customAddress.isEmpty ? "Auto (Bonjour mDNS)" : "Manual Override")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
         }
     }
@@ -218,7 +222,7 @@ struct SideJITServerConfigView: View {
                         refreshServerState()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                     .buttonStyle(.plain)
                 }
@@ -233,7 +237,7 @@ struct SideJITServerConfigView: View {
             } label: {
                 HStack {
                     Label("Test Connection (Ping)", systemImage: "network")
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
                     Spacer()
                     if activeAction == .ping {
                         ProgressView()
@@ -250,7 +254,7 @@ struct SideJITServerConfigView: View {
             } label: {
                 HStack {
                     Label("Refresh Device Cache (/re/)", systemImage: "arrow.clockwise")
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
                     Spacer()
                     if activeAction == .refresh {
                         ProgressView()
@@ -267,7 +271,7 @@ struct SideJITServerConfigView: View {
             } label: {
                 HStack {
                     Label("Check Version Info (/ver/)", systemImage: "info.circle")
-                        .foregroundColor(.primary)
+                        .foregroundColor(Color(uiColor: .themeText))
                     Spacer()
                     if activeAction == .version {
                         ProgressView()
@@ -294,7 +298,7 @@ struct SideJITServerConfigView: View {
                     
                     Text(log.endpoint)
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .lineLimit(1)
                     
                     Spacer()
@@ -305,14 +309,14 @@ struct SideJITServerConfigView: View {
                     
                     Text("\(log.latencyMs)ms")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
                 
                 ScrollView(.vertical, showsIndicators: true) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(log.prettyPayload)
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                             .multilineTextAlignment(.leading)
                             .padding(10)
                     }
@@ -321,9 +325,9 @@ struct SideJITServerConfigView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(maxHeight: 200)
                 #if !os(tvOS)
-                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .background(Color(uiColor: .themeCard))
                 #else
-                .background(Color.white.opacity(0.1))
+                .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                 #endif
                 .cornerRadius(8)
                 .overlay(
@@ -350,11 +354,11 @@ struct SideJITServerConfigView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("SideJITServer attaches Apple's debugserver service on macOS to running apps on iOS 17+ over local Wi-Fi or USB.")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                 
                 Text("When SideStore triggers JIT, SideJITServer sends the debug attach signal and enables Just-In-Time execution instantly.")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
             .padding(.vertical, 2)
         }
@@ -363,7 +367,7 @@ struct SideJITServerConfigView: View {
     private var copiedToastView: some View {
         Text("Copied to Clipboard")
             .font(.subheadline.weight(.medium))
-            .foregroundColor(.white)
+            .foregroundColor(Color(uiColor: .sideStoreOnAccent))
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             .background(Capsule().fill(Color.accentColor))

@@ -190,7 +190,8 @@ class MyAppsViewController: UICollectionViewController
         self.sideloadingProgressView = UIProgressView(progressViewStyle: .default)
         #endif
         self.sideloadingProgressView.translatesAutoresizingMaskIntoConstraints = false
-        self.sideloadingProgressView.progressTintColor = .altPrimary
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshTheme), name: ThemeManager.themeDidChangeNotification, object: nil)
+        refreshTheme()
         self.sideloadingProgressView.progress = 0
         
         if let navigationBar = self.navigationController?.navigationBar
@@ -397,7 +398,7 @@ class MyAppsViewController: UICollectionViewController
                 label.translatesAutoresizingMaskIntoConstraints = false
                 label.text = NSLocalizedString("My Apps", comment: "")
                 label.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
-                label.textColor = .label
+                label.textColor = .themeText
                 
                 let dot = UIView()
                 dot.translatesAutoresizingMaskIntoConstraints = false
@@ -522,6 +523,34 @@ class MyAppsViewController: UICollectionViewController
         return !installedApp.isSideloaded
     }
     
+    /// A palette change is purely visual: do not reload cells, refetch icons or reset an active refresh.
+    @objc private func refreshTheme() {
+        guard isViewLoaded else { return }
+        collectionView.backgroundColor = .themeBackground
+        collectionView.tintColor = .themePrimary
+        #if !os(tvOS)
+        collectionView.refreshControl?.tintColor = .themePrimary
+        #endif
+        sideloadingProgressView?.progressTintColor = .themePrimary
+        sideloadingProgressView?.trackTintColor = .themeSeparator
+        inlineTitleView?.subviews.compactMap { $0 as? UILabel }.forEach { $0.textColor = .themeText }
+        for cell in collectionView.visibleCells {
+            (cell as? NoUpdatesCollectionViewCell)?.refreshTheme()
+            (cell as? UpdateCollectionViewCell)?.refreshTheme()
+            (cell as? InstalledAppCollectionViewCell)?.refreshTheme()
+        }
+        for header in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader) {
+            (header as? InstalledAppsCollectionHeaderView)?.refreshTheme()
+            if let header = header as? UpdatesCollectionHeaderView {
+                header.button.backgroundColor = UIColor.themeSecondary.withAlphaComponent(0.15)
+                header.button.setTitleColor(.themeSecondary, for: .normal)
+            }
+        }
+        for footer in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
+            (footer as? InstalledAppsCollectionFooterView)?.refreshTheme()
+        }
+    }
+
     @IBAction func unwindToMyAppsViewController(_ segue: UIStoryboardSegue)
     {
     }
@@ -550,7 +579,7 @@ private extension MyAppsViewController
             
             cell.blurView.layer.cornerRadius = 20
             cell.blurView.layer.masksToBounds = true
-            cell.blurView.backgroundColor = .altPrimary
+            cell.refreshTheme()
             
             cell.button.addTarget(self, action: #selector(MyAppsViewController.showHiddenUpdatesAlert(_:)), for: .primaryActionTriggered)
             
@@ -586,7 +615,7 @@ private extension MyAppsViewController
             let cell = cell as! UpdateCollectionViewCell
             cell.applyHorizontalMargins(from: self.view)
             
-            cell.tintColor = app.tintColor ?? .altPrimary
+            cell.configureTheme(publisherTint: app.tintColor)
             cell.versionDescriptionTextView.maximumNumberOfLines = 3
             cell.versionDescriptionTextView.text = latestSupportedVersion.localizedDescription ?? "nil"
             
@@ -673,11 +702,9 @@ private extension MyAppsViewController
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<InstalledApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellIdentifierHandler = { _ in "AppCell" }
         dataSource.cellConfigurationHandler = { (cell, installedApp, indexPath) in
-            let tintColor = installedApp.storeApp?.tintColor ?? .altPrimary
-            
             let cell = cell as! InstalledAppCollectionViewCell
             cell.applyHorizontalMargins(from: self.view)
-            cell.tintColor = tintColor
+            cell.configureTheme(publisherTint: installedApp.storeApp?.tintColor, inactive: false)
             
             cell.deactivateBadge?.isHidden = false
             
@@ -764,11 +791,8 @@ private extension MyAppsViewController
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<InstalledApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellIdentifierHandler = { _ in "AppCell" }
         dataSource.cellConfigurationHandler = { (cell, installedApp, indexPath) in
-            let tintColor = installedApp.storeApp?.tintColor ?? .altPrimary
-            
             let cell = cell as! InstalledAppCollectionViewCell
             cell.applyHorizontalMargins(from: self.view)
-            cell.tintColor = UIColor.gray
             
             if cell.bundleIdentifier != installedApp.bundleIdentifier
             {
@@ -786,7 +810,7 @@ private extension MyAppsViewController
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: installedApp, action: .custom(NSLocalizedString("ACTIVATE", comment: "")))
             
-            cell.bannerView.button.tintColor = tintColor
+            cell.configureTheme(publisherTint: installedApp.storeApp?.tintColor, inactive: true)
             cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.activateApp(_:)), for: .primaryActionTriggered)
             cell.bannerView.button.accessibilityLabel = String(format: NSLocalizedString("Activate %@", comment: ""), installedApp.name)
@@ -2231,10 +2255,10 @@ extension MyAppsViewController
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "UpdatesHeader", for: indexPath) as! UpdatesCollectionHeaderView
             
             UIView.performWithoutAnimation {
-                headerView.button.backgroundColor = UIColor.altPrimary.withAlphaComponent(0.15)
+                headerView.button.backgroundColor = UIColor.themeSecondary.withAlphaComponent(0.15)
                 headerView.button.setTitle("▾", for: .normal)
                 headerView.button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 28)
-                headerView.button.setTitleColor(.altPrimary, for: .normal)
+                headerView.button.setTitleColor(.themeSecondary, for: .normal)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.toggleAppUpdates), for: .primaryActionTriggered)
                 
                 if self.isUpdateSectionCollapsed
@@ -2258,6 +2282,7 @@ extension MyAppsViewController
             
             UIView.performWithoutAnimation {
                 headerView.applyHorizontalMargins(from: self.view)
+                headerView.refreshTheme()
                 
                 if UserDefaults.standard.activeAppsLimit == nil || UserDefaults.standard.isAppLimitDisabled
                 {
@@ -2295,6 +2320,7 @@ extension MyAppsViewController
             
             UIView.performWithoutAnimation {
                 headerView.applyHorizontalMargins(from: self.view)
+                headerView.refreshTheme()
                 
                 headerView.textLabel.text = NSLocalizedString("Inactive", comment: "")
                 headerView.button.setTitle(nil, for: .normal)
@@ -2310,6 +2336,7 @@ extension MyAppsViewController
             let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "InstalledAppsFooter", for: indexPath) as! InstalledAppsCollectionFooterView
             footerView.applyHorizontalMargins(from: self.view)
             footerView.applyCenterOffset(from: self.view)
+            footerView.refreshTheme()
             
             guard let team = self.activeTeam else { return footerView }
             switch team.type

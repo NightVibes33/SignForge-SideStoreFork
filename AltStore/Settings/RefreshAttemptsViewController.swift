@@ -31,6 +31,8 @@ final class RefreshAttemptsViewController: UITableViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        tableView.backgroundColor = .themeBackground
+        tableView.separatorColor = .themeSeparator
         
         self.tableView.dataSource = self.dataSource
         self.dataSource.contentView = self.tableView
@@ -48,6 +50,9 @@ private extension RefreshAttemptsViewController
         let dataSource = FetchedResultsTableViewDataSource(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellConfigurationHandler = { [weak self] (cell, attempt, indexPath) in
             let cell = cell as! RefreshAttemptTableViewCell
+            cell.backgroundColor = .themeCard
+            cell.dateLabel.textColor = .themeSecondaryText
+            cell.errorDescriptionLabel.textColor = .themeText
             cell.dateLabel.text = self?.dateFormatter.string(from: attempt.date)
             cell.errorDescriptionLabel.text = attempt.errorDescription
             

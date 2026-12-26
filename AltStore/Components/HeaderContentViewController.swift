@@ -106,7 +106,7 @@ class HeaderContentViewController<Header: UIView, Content: ScrollableContentView
     {
         super.viewDidLoad()
         
-        self.view.backgroundColor = .altBackground
+        self.view.backgroundColor = .themeBackground
         self.view.clipsToBounds = true
         
         #if !os(tvOS)
@@ -171,7 +171,7 @@ class HeaderContentViewController<Header: UIView, Content: ScrollableContentView
         self.contentViewController.didMove(toParent: self)
         
         self.contentViewControllerShadowView = UIView()
-        self.contentViewControllerShadowView.backgroundColor = .altBackground
+        self.contentViewControllerShadowView.backgroundColor = .themeBackground
         self.contentViewControllerShadowView.layer.cornerRadius = 38
         self.contentViewControllerShadowView.layer.shadowColor = UIColor.black.cgColor
         self.contentViewControllerShadowView.layer.shadowOffset = CGSize(width: 0, height: -1)
@@ -194,6 +194,7 @@ class HeaderContentViewController<Header: UIView, Content: ScrollableContentView
         
         // Navigation Bar Title View
         self.navigationBarNameLabel = UILabel(frame: .zero)
+        self.navigationBarNameLabel.textColor = .themeText
         self.navigationBarNameLabel.font = UIFont.boldSystemFont(ofSize: 17) // We want semibold, which this (apparently) returns.
         self.navigationBarNameLabel.text = self.title
         self.navigationBarNameLabel.sizeToFit()
@@ -577,6 +578,7 @@ private extension HeaderContentViewController
         else
         {
             barAppearance.configureWithDefaultBackground()
+            barAppearance.backgroundColor = .themeNavigation
         }
         
         barAppearance.titleTextAttributes = [.foregroundColor: UIColor.clear]

@@ -40,6 +40,32 @@ extension UpdateCollectionViewCell
     @IBOutlet private var blurView: UIVisualEffectView!
     
     private var originalTintColor: UIColor?
+    private var publisherTint: UIColor?
+
+    func configureTheme(publisherTint: UIColor?) {
+        self.publisherTint = publisherTint
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        tintColor = ThemeManager.shared.configuration == .standard ? (publisherTint ?? .altPrimary) : .themePrimary
+        applyCardAppearance()
+    }
+
+    private func applyCardAppearance() {
+        guard let blurView, let bannerView else { return } // Outlets may not yet exist during nib loading.
+        let config = ThemeManager.shared.configuration
+        if config == .standard {
+            blurView.backgroundColor = originalTintColor ?? tintColor
+            blurView.contentView.backgroundColor = UIColor(resource: .blurTint)
+            bannerView.button.progressTintColor = originalTintColor ?? tintColor
+        } else {
+            let opacity: CGFloat = UIAccessibility.isReduceTransparencyEnabled ? 1 : CGFloat(config.materialOpacity)
+            blurView.backgroundColor = nil
+            blurView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(opacity)
+            bannerView.button.progressTintColor = .themePrimary
+        }
+    }
             
     override func awakeFromNib()
     {
@@ -110,14 +136,14 @@ private extension UpdateCollectionViewCell
 {
     func update()
     {
+        guard versionDescriptionTextView != nil, blurView != nil, bannerView != nil else { return }
         switch self.mode
         {
         case .collapsed: self.versionDescriptionTextView.isCollapsed = true
         case .expanded: self.versionDescriptionTextView.isCollapsed = false
         }
         
-        self.blurView.backgroundColor = self.originalTintColor ?? self.tintColor
-        self.bannerView.button.progressTintColor = self.originalTintColor ?? self.tintColor
+        applyCardAppearance()
         
         self.setNeedsLayout()
         self.layoutIfNeeded()

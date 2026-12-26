@@ -27,18 +27,10 @@ class AddSourceTextFieldCell: UICollectionViewCell
         self.textField.autocorrectionType = .no
         self.textField.spellCheckingType = .no
         self.textField.enablesReturnKeyAutomatically = true
-        self.textField.tintColor = .altPrimary
-        self.textField.textColor = UIColor { traits in
-            if traits.userInterfaceStyle == .dark
-            {
-                //TODO: Change once we update UIColor.altPrimary to match 2.0 icon.
-                return UIColor(resource: .gradientTop)
-            }
-            else
-            {
-                return UIColor.altPrimary
-            }
-        }
+        self.textField.tintColor = .themePrimary
+        self.textField.textColor = .themeText
+        self.textField.attributedPlaceholder = NSAttributedString(
+            string: "apps.sidestore.io", attributes: [.foregroundColor: UIColor.themeSecondaryText])
         
         #if !os(tvOS)
         let blurEffect = UIBlurEffect(style: .systemChromeMaterial)
@@ -48,14 +40,14 @@ class AddSourceTextFieldCell: UICollectionViewCell
         self.backgroundEffectView = UIVisualEffectView(effect: blurEffect)
         self.backgroundEffectView.translatesAutoresizingMaskIntoConstraints = false
         self.backgroundEffectView.clipsToBounds = true
-        self.backgroundEffectView.backgroundColor = .altPrimary
+        self.backgroundEffectView.backgroundColor = .themeCard
         
         let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)
         let image = UIImage(systemName: "link", withConfiguration: config)?.withRenderingMode(.alwaysTemplate)
         self.imageView = UIImageView(image: image)
         self.imageView.translatesAutoresizingMaskIntoConstraints = false
         self.imageView.contentMode = .center
-        self.imageView.tintColor = .altPrimary
+        self.imageView.tintColor = .themeSecondary
         
         super.init(frame: frame)
         

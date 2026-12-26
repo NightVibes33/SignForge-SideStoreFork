@@ -87,9 +87,9 @@ class ToastView: UIControl
         self.textLabel.text = text
         self.detailTextLabel.text = detailedText
 
-        self.backgroundColor = .altPrimary
-        self.textLabel.textColor = .white
-        self.detailTextLabel.textColor = .white
+        self.backgroundColor = .themePrimary
+        self.textLabel.textColor = .sideStoreOnAccent
+        self.detailTextLabel.textColor = .sideStoreOnAccent
 
         self.isAccessibilityElement = true
 

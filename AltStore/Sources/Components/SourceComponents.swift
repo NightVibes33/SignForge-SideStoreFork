@@ -24,6 +24,7 @@ class TitleCollectionReusableView: UICollectionReusableView
         
         self.label = UILabel(frame: .zero)
         self.label.font = font
+        self.label.textColor = .themeText
         
         super.init(frame: frame)
         
@@ -42,6 +43,7 @@ class ButtonCollectionReusableView: UICollectionReusableView
     override init(frame: CGRect)
     {
         self.button = UIButton(type: .system)
+        self.button.tintColor = .themeSecondary
         self.button.translatesAutoresizingMaskIntoConstraints = false
         
         super.init(frame: frame)
@@ -75,6 +77,8 @@ class TextViewCollectionViewCell: UICollectionViewCell
     private func initialize()
     {
         self.textView.font = UIFont.preferredFont(forTextStyle: .body)
+        self.textView.textColor = .themeText
+        self.textView.linkTextAttributes = [.foregroundColor: UIColor.themePrimary]
         self.textView.isScrollEnabled = false
         #if !os(tvOS)
         self.textView.isEditable = false
@@ -103,6 +107,9 @@ class PlaceholderCollectionReusableView: UICollectionReusableView
     {
         self.placeholderView = PlaceholderView(frame: .zero)
         self.placeholderView.activityIndicatorView.style = .medium
+        self.placeholderView.activityIndicatorView.color = .themeSecondary
+        self.placeholderView.textLabel.textColor = .themeText
+        self.placeholderView.detailTextLabel.textColor = .themeSecondaryText
         
         super.init(frame: frame)
         

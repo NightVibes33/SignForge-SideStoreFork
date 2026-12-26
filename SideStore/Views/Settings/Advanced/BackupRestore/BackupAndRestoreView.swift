@@ -3,8 +3,8 @@ import UniformTypeIdentifiers
 import CoreData
 
 private extension Color {
-    static let settingsRowBackground = Color.white.opacity(0.15)
-    static let settingsDivider = Color.white.opacity(0.15)
+    static var settingsRowBackground: Color { Color(uiColor: .themeCard) }
+    static var settingsDivider: Color { Color(uiColor: .themeSeparator) }
 }
 
 struct BackupAndRestoreView: View {
@@ -31,7 +31,7 @@ struct BackupAndRestoreView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ACCOUNT, CERTIFICATE, & PAIRING DATA")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color.white.opacity(0.6))
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -41,10 +41,10 @@ struct BackupAndRestoreView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "square.and.arrow.down")
                                     .font(.system(size: 18, weight: .semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Text("Import Account")
                                     .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Spacer()
                             }
                             .padding(.horizontal, 16)
@@ -59,10 +59,10 @@ struct BackupAndRestoreView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.system(size: 18, weight: .semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Text("Export Account")
                                     .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Spacer()
                             }
                             .padding(.horizontal, 16)
@@ -76,7 +76,7 @@ struct BackupAndRestoreView: View {
                 #if os(iOS)
                 NavigationLink(destination: SourceListExportView()) {
                     Label("Export Source URLs", systemImage: "list.bullet.rectangle")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color(uiColor: .themeText))
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                         .background(Color.settingsRowBackground)
@@ -88,7 +88,7 @@ struct BackupAndRestoreView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
+        .background(Color(uiColor: .themeBackground).ignoresSafeArea())
         .navigationTitle("Backup & Restore")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.large)
@@ -275,6 +275,7 @@ private struct SourceListExportView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 Text("Save selected source URLs as a text file, one per line. This does not export account or pairing data. Review the list: even an ordinary URL path can contain a private feed key. Keep the exported file private.")
                 if skipped > 0 {
@@ -312,7 +313,10 @@ private struct SourceListExportView: View {
             } else {
                 SwiftUI.Button("Retry") { Task { await loadSources() } }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         .navigationTitle("Export Source URLs")
         .task { if !didLoad { await loadSources() } }
         .fileExporter(isPresented: $showingExporter, document: document, contentType: .plainText,

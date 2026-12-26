@@ -52,6 +52,7 @@ struct DevicesListView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("Registered Devices (\(viewModel.devices.count))"), footer: Text("Devices registered on your developer team can run development-signed apps. Tap any device to edit its name, disable, or delete it.")) {
                 if filteredDevices.isEmpty {
                     if viewModel.isLoading {
@@ -63,7 +64,7 @@ struct DevicesListView: View {
                         .padding(.vertical, 8)
                     } else {
                         Text(searchText.isEmpty ? "No devices registered on Developer Portal." : "No matching devices found.")
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .font(.subheadline)
                     }
                 } else {
@@ -76,7 +77,7 @@ struct DevicesListView: View {
                                 HStack {
                                     Text(device.name.isEmpty ? "Device" : device.name)
                                         .font(.headline)
-                                        .foregroundColor(.primary)
+                                        .foregroundColor(Color(uiColor: .themeText))
                                     Spacer()
                                     if device.status == "d" {
                                         Text("Disabled")
@@ -92,15 +93,15 @@ struct DevicesListView: View {
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(Color.secondary.opacity(0.15))
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                         .cornerRadius(6)
                                     Image(systemName: "chevron.right")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                                 Text(device.identifier)
                                     .font(.system(.caption, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                             .padding(.vertical, 2)
                         }
@@ -160,7 +161,10 @@ struct DevicesListView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search Devices")
@@ -186,6 +190,7 @@ struct DevicesListView: View {
         .sheet(isPresented: $showRegisterSheet) {
             NavigationView {
                 Form {
+                    Group {
                     Section(header: Text("Device Information"), footer: Text("UDID is a 25-character or 40-character unique device identifier.")) {
                         TextField("Device Name", text: $newDeviceName)
                         TextField("Device UDID", text: $newDeviceUDID)
@@ -260,7 +265,10 @@ struct DevicesListView: View {
                         }
                         .disabled(isFetchingUDID)
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 .navigationTitle("Register Device")
                 .navigationBarItems(
                     leading: SwiftUI.Button("Cancel") {
@@ -287,6 +295,7 @@ struct DevicesListView: View {
         .sheet(item: $deviceToEdit) { device in
             NavigationView {
                 Form {
+                    Group {
                     Section(header: Text("Device Name")) {
                         TextField("Device Name", text: $editDeviceName)
                     }
@@ -294,7 +303,7 @@ struct DevicesListView: View {
                     Section(header: Text("Device Identifier (UDID)")) {
                         Text(device.identifier.isEmpty ? "Not Available" : device.identifier)
                             .font(.system(.subheadline, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
 
                     Section(header: Text("Device Details")) {
@@ -333,7 +342,10 @@ struct DevicesListView: View {
                             }
                         }
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 .navigationTitle("Edit Device")
                 .navigationBarItems(
                     leading: SwiftUI.Button("Cancel") {

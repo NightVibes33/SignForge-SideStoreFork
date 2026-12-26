@@ -16,13 +16,16 @@ final class LicensesViewController: UIViewController
     
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .lightContent
+        return .default
     }
     #endif
     
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
+        view.backgroundColor = .themeBackground
+        textView.backgroundColor = .themeBackground
+        textView.textColor = .themeText
         
         self.view.setNeedsLayout()
         self.view.layoutIfNeeded()

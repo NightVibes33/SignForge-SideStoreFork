@@ -119,7 +119,8 @@ class FeaturedViewController: UICollectionViewController
         self.collectionView.register(IconButtonCollectionReusableView.self, forSupplementaryViewOfKind: ElementKind.sourceHeader.rawValue, withReuseIdentifier: ElementKind.sourceHeader.rawValue)
         self.collectionView.register(ButtonCollectionReusableView.self, forSupplementaryViewOfKind: ElementKind.button.rawValue, withReuseIdentifier: ElementKind.button.rawValue)
         
-        self.collectionView.backgroundColor = .altBackground
+        self.collectionView.backgroundColor = .themeBackground
+        spinner.color = .themeSecondary
         self.collectionView.directionalLayoutMargins.leading = 20
         self.collectionView.directionalLayoutMargins.trailing = 20
         
@@ -198,7 +199,7 @@ class FeaturedViewController: UICollectionViewController
     {
         super.viewDidAppear(animated)
         
-        self.navigationController?.navigationBar.tintColor = .altPrimary
+        self.navigationController?.navigationBar.tintColor = .themePrimary
         appeared = true
         BrowseArtworkWarmer.shared.activate(artworkOwner)
         updateArtworkLookahead()
@@ -691,7 +692,9 @@ extension FeaturedViewController
             cell.textLabel.text = category.localizedName
             cell.imageView.image = UIImage(systemName: category.symbolName)
             var background = UIBackgroundConfiguration.clear()
-            background.backgroundColor = category.tintColor
+            background.backgroundColor = .themeCard
+            cell.imageView.tintColor = category.tintColor
+            cell.textLabel.textColor = .themeText
             background.cornerRadius = 16
             cell.backgroundConfiguration = background
             return cell
@@ -699,6 +702,8 @@ extension FeaturedViewController
         guard let app = self.app(at: path) else {
             let cell = cv.dequeueReusableCell(withReuseIdentifier: "EmptyShelf", for: path) as! UICollectionViewListCell
             var content = UIListContentConfiguration.cell()
+            content.textProperties.color = .themeSecondaryText
+            cell.backgroundConfiguration = .clear()
             content.text = NSLocalizedString("No visible apps in this source", comment: "")
             cell.contentConfiguration = content
             return cell
@@ -707,7 +712,7 @@ extension FeaturedViewController
         let banner: AppBannerView
         if path.section == 0 {
             let recentCell = cv.dequeueReusableCell(withReuseIdentifier: ReuseID.recent.rawValue, for: path) as! AppBannerCollectionViewCell
-            recentCell.tintColor = app.tintColor
+            recentCell.tintColor = .themePrimary
             recentCell.contentView.preservesSuperviewLayoutMargins = false
             recentCell.contentView.layoutMargins = .zero
             banner = recentCell.bannerView
@@ -837,6 +842,8 @@ extension FeaturedViewController
             default: break
             }
             
+            content.textProperties.color = .themeText
+            headerView.backgroundConfiguration = .clear()
             content.directionalLayoutMargins.leading = .zero
             content.directionalLayoutMargins.trailing = .zero
             
@@ -847,13 +854,13 @@ extension FeaturedViewController
             let buttonView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! ButtonCollectionReusableView
             
             let sourceID = shelves[indexPath.section - 3].source
-            guard let source = self.source(with: sourceID) else {
+            guard self.source(with: sourceID) != nil else {
                 buttonView.button.removeAction(identifiedBy: .showAllApps, for: .primaryActionTriggered)
                 buttonView.button.isHidden = true
                 return buttonView
             }
             buttonView.button.isHidden = false
-            buttonView.tintColor = source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
+            buttonView.tintColor = .themeSecondary
             
             buttonView.button.setTitle(NSLocalizedString("See All", comment: ""), for: .normal)
             let font = UIFont.preferredFont(forTextStyle: .body)

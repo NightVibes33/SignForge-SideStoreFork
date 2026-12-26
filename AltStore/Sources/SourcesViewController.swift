@@ -69,7 +69,7 @@ final class SourcesViewController: UICollectionViewController
         let layout = self.makeLayout()
         self.collectionView.collectionViewLayout = layout
         
-        self.navigationController?.view.tintColor = .altPrimary
+        self.navigationController?.view.tintColor = .themePrimary
         
         self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         
@@ -79,7 +79,7 @@ final class SourcesViewController: UICollectionViewController
         self.collectionView.allowsSelectionDuringEditing = false
         
         let backgroundView = UIView(frame: .zero)
-        backgroundView.backgroundColor = .altBackground
+        backgroundView.backgroundColor = .themeBackground
         self.collectionView.backgroundView = backgroundView
         
         self.placeholderView = PlaceholderView(frame: .zero)
@@ -97,6 +97,9 @@ final class SourcesViewController: UICollectionViewController
         self.placeholderViewButton = UIButton(type: .system, primaryAction: UIAction(title: NSLocalizedString("View Recommended Sources", comment: "")) { [weak self] _ in
             self?.performSegue(withIdentifier: "addSource", sender: nil)
         })
+        self.placeholderView.textLabel.textColor = .themeText
+        self.placeholderView.detailTextLabel.textColor = .themeSecondaryText
+        self.placeholderViewButton.tintColor = .themePrimary
         self.placeholderViewButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
         self.placeholderView.stackView.spacing = 15
         self.placeholderView.stackView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 15, leading: 15, bottom: 15, trailing: 15)
@@ -281,7 +284,7 @@ private extension SourcesViewController
                 let contentWidth: CGFloat
                 if let error = source.error
                 {
-                    let image = UIImage(systemName: "exclamationmark")?.withTintColor(.white, renderingMode: .alwaysOriginal)
+                    let image = UIImage(systemName: "exclamationmark")?.withTintColor(.black, renderingMode: .alwaysOriginal)
                     cell.bannerView.button.setImage(image, for: .normal)
                     cell.bannerView.button.setTitle(nil, for: .normal)
                     cell.bannerView.button.tintColor = .systemYellow.withAlphaComponent(0.75)
@@ -298,7 +301,7 @@ private extension SourcesViewController
                     let text = "…"
                     cell.bannerView.button.setImage(nil, for: .normal)
                     cell.bannerView.button.setTitle(text, for: .normal)
-                    cell.bannerView.button.tintColor = .white.withAlphaComponent(0.2)
+                    cell.bannerView.button.tintColor = .themeSecondary
                     
                     let font = UIFont.boldSystemFont(ofSize: 14)
                     contentWidth = (text as NSString).size(withAttributes: [.font: font]).width

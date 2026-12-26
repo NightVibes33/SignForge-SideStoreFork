@@ -34,7 +34,7 @@ struct PrivateKeyTextInputView: View {
                 
                 Text("Paste your PEM-formatted private key below, or import it from a text file.")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                     .padding(.horizontal)
                     .padding(.top)
                 
@@ -42,9 +42,9 @@ struct PrivateKeyTextInputView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(4)
                     #if !os(tvOS)
-                    .background(Color(.secondarySystemBackground))
+                    .background(Color(uiColor: .themeCard))
                     #else
-                    .background(Color.white.opacity(0.1))
+                    .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                     #endif
                     .cornerRadius(8)
                     .padding(.horizontal)

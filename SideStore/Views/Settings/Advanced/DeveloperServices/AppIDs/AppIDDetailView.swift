@@ -30,6 +30,7 @@ struct AppIDDetailView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("App ID Metadata")) {
                 InfoRow(label: "Name", value: currentAppID.name)
                 InfoRow(label: "Bundle Identifier", value: currentAppID.bundleIdentifier)
@@ -43,7 +44,7 @@ struct AppIDDetailView: View {
                 if currentAppID.features.isEmpty {
                     Text("No special features enabled for this App ID.")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 } else {
                     let sortedFeatures = currentAppID.features.sorted { $0.key.rawValue < $1.key.rawValue }
                     ForEach(sortedFeatures, id: \.key.rawValue) { feature, value in
@@ -53,7 +54,7 @@ struct AppIDDetailView: View {
                                     .font(.subheadline)
                                 Text(feature.rawValue)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                             Spacer()
                             Text(value)
@@ -68,7 +69,7 @@ struct AppIDDetailView: View {
                 if viewModel.appGroups.isEmpty {
                     Text("No App Groups available on this team. Create an App Group first.")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                 } else {
                     ForEach(viewModel.appGroups, id: \.identifier) { group in
                         SwiftUI.Button {
@@ -83,19 +84,19 @@ struct AppIDDetailView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(group.name)
                                         .font(.subheadline)
-                                        .foregroundColor(.primary)
+                                        .foregroundColor(Color(uiColor: .themeText))
                                     Text(group.identifier)
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                                 Spacer()
                                 if selectedGroupIDs.contains(group.identifier) {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .foregroundColor(.accentColor)
+                                        .foregroundColor(Color(uiColor: .themePrimary))
                                         .imageScale(.large)
                                 } else {
                                     Image(systemName: "circle")
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                         .imageScale(.large)
                                 }
                             }
@@ -142,7 +143,10 @@ struct AppIDDetailView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         #else

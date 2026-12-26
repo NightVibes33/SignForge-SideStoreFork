@@ -31,6 +31,7 @@ struct CertificatesPortalListView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("Certificates (\(viewModel.certificates.count))"), footer: Text("Certificates registered on your Apple Developer team. Revoking invalidates the certificate on Apple's portal.")) {
                 if filteredCertificates.isEmpty {
                     if viewModel.isLoading {
@@ -42,7 +43,7 @@ struct CertificatesPortalListView: View {
                         .padding(.vertical, 8)
                     } else {
                         Text(searchText.isEmpty ? "No certificates found on Developer Portal." : "No matching certificates found.")
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .font(.subheadline)
                     }
                 } else {
@@ -71,7 +72,10 @@ struct CertificatesPortalListView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search Certificates")
@@ -158,7 +162,7 @@ private struct CertificatePortalRow: View {
             if let machine = certificate.machineName {
                 Text(machine)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(uiColor: .themeSecondaryText))
             }
 
             Text("Serial: \(certificate.serialNumber)")

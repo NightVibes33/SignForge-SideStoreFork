@@ -76,7 +76,7 @@ class SourceDetailViewController: HeaderContentViewController<SourceHeaderView, 
         super.init(coder: coder)
         
         self.title = source.name
-        self.tintColor = source.effectiveTintColor
+        self.tintColor = .themePrimary
     }
     
     required init?(coder: NSCoder)
@@ -172,7 +172,7 @@ class SourceDetailViewController: HeaderContentViewController<SourceHeaderView, 
             {
             case true?:
                 title = NSLocalizedString("REMOVE", comment: "")
-                self.navigationBarButton.tintColor = self.source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
+                self.navigationBarButton.tintColor = .themePrimary
                 self.navigationBarButton.isHidden = false
                 
                 #if !os(tvOS)
@@ -184,7 +184,7 @@ class SourceDetailViewController: HeaderContentViewController<SourceHeaderView, 
                 
             case false?:
                 title = NSLocalizedString("ADD", comment: "")
-                self.navigationBarButton.tintColor = self.source.effectiveTintColor?.adjustedForDisplay ?? .altPrimary
+                self.navigationBarButton.tintColor = .themePrimary
                 self.navigationBarButton.isHidden = false
                 
                 #if !os(tvOS)

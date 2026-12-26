@@ -56,11 +56,12 @@ class AppBannerView: NibView
         set { self.accessibilityView?.accessibilityTraits = newValue }
     }
     
-    var style: Style = .app
+    var style: Style = .app {
+        didSet { if oldValue != style { update() } }
+    }
     
     private let sourceIconRequest = ReusableArtworkRequest()
     private var representedSourceIconURL: URL?
-    private var originalTintColor: UIColor?
     
     @IBOutlet var titleLabel: UILabel!
     @IBOutlet var subtitleLabel: UILabel!
@@ -99,6 +100,9 @@ class AppBannerView: NibView
         self.isAccessibilityElement = false
         self.accessibilityElements = [self.accessibilityView, self.button].compactMap { $0 }
         
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        self.applyCatalogTheme()
         self.betaBadgeView.isHidden = true
         
         self.sourceIconImageView.style = .circular
@@ -115,12 +119,14 @@ class AppBannerView: NibView
     {
         super.tintColorDidChange()
         
-        if self.tintAdjustmentMode != .dimmed
-        {
-            self.originalTintColor = self.tintColor
-        }
-        
-        self.update()
+        self.applyCatalogTheme()
+    }
+
+    // Repaint existing outlets without asking the data source for the app or its artwork.
+    @objc private func catalogThemeChanged(_ notification: Notification) { applyCatalogTheme() }
+    private func applyCatalogTheme() {
+        guard titleLabel != nil, backgroundEffectView != nil, button != nil else { return }
+        update()
     }
 }
 
@@ -377,8 +383,16 @@ private extension AppBannerView
         self.clipsToBounds = true
         self.layer.cornerRadius = 22
         
-        let tintColor = self.originalTintColor ?? self.tintColor
-        self.subtitleLabel.textColor = tintColor
+        self.titleLabel.textColor = .themeText
+        self.subtitleLabel.textColor = .themeSecondaryText
+        self.buttonLabel.textColor = .themeSecondaryText
+
+        // Vibrancy substitutes its own system color for the developer label.
+        // Keep the material behind the text, never on the glyphs themselves.
+        self.vibrancyView.effect = nil
+        let opacity = UIAccessibility.isReduceTransparencyEnabled ? 1.0 : ThemeManager.shared.configuration.materialOpacity
+        self.backgroundEffectView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(CGFloat(opacity))
+        self.backgroundEffectView.backgroundColor = .themeBackground
         
         switch self.style
         {
@@ -388,12 +402,7 @@ private extension AppBannerView
             self.iconImageViewHeightConstraint.constant = 60
             self.iconImageView.style = .icon
             
-            self.titleLabel.textColor = .label
-            
             self.button.style = .pill
-            
-            self.backgroundEffectView.contentView.backgroundColor = UIColor(resource: .blurTint)
-            self.backgroundEffectView.backgroundColor = tintColor
             
         case .source:
             self.directionalLayoutMargins.trailing = 20
@@ -401,29 +410,7 @@ private extension AppBannerView
             self.iconImageViewHeightConstraint.constant = 44
             self.iconImageView.style = .circular
             
-            self.titleLabel.textColor = .white
-            
             self.button.style = .custom
-            
-            self.backgroundEffectView.contentView.backgroundColor = tintColor?.adjustedForDisplay
-            self.backgroundEffectView.backgroundColor = nil
-            
-            #if !os(tvOS)
-            if let tintColor, tintColor.isTooBright
-            {
-                let textVibrancyEffect = UIVibrancyEffect(blurEffect: .init(style: .systemChromeMaterialLight), style: .fill)
-                self.vibrancyView.effect = textVibrancyEffect
-            }
-            else
-            {
-                // Thinner == more dull
-                let textVibrancyEffect = UIVibrancyEffect(blurEffect: .init(style: .systemThinMaterialDark), style: .secondaryLabel)
-                self.vibrancyView.effect = textVibrancyEffect
-            }
-            #else
-            let textVibrancyEffect = UIVibrancyEffect(blurEffect: UIBlurEffect(style: .dark))
-            self.vibrancyView.effect = textVibrancyEffect
-            #endif
         }
     }
 }

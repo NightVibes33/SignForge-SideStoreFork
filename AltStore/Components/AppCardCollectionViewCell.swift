@@ -55,19 +55,16 @@ class AppCardCollectionViewCell: UICollectionViewCell
         self.bannerView = AppBannerView(frame: .zero)
         self.bannerView.layoutMargins.bottom = 0
         
-        #if !os(tvOS)
-        let vibrancyEffect = UIVibrancyEffect(blurEffect: UIBlurEffect(style: .systemChromeMaterial), style: .secondaryLabel)
-        #else
-        let vibrancyEffect = UIVibrancyEffect(blurEffect: UIBlurEffect(style: .regular))
-        #endif
-        let captionVibrancyView = UIVisualEffectView(effect: vibrancyEffect)
+        // Keep the wrapper for stack layout; a vibrancy effect would override the chosen text color.
+        let captionContainer = UIView()
         
         self.captionLabel = UILabel(frame: .zero)
         self.captionLabel.font = UIFont(descriptor: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).bolded(), size: 0)
         self.captionLabel.textAlignment = .center
         self.captionLabel.numberOfLines = 2
         self.captionLabel.minimumScaleFactor = 0.8
-        captionVibrancyView.contentView.addSubview(self.captionLabel, pinningEdgesWith: .zero)
+        self.captionLabel.textColor = .themeSecondaryText
+        captionContainer.addSubview(self.captionLabel, pinningEdgesWith: .zero)
         
         self.screenshotsCollectionView = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
         self.screenshotsCollectionView.backgroundColor = nil
@@ -76,7 +73,7 @@ class AppCardCollectionViewCell: UICollectionViewCell
         self.screenshotsCollectionView.showsHorizontalScrollIndicator = false
         self.screenshotsCollectionView.showsVerticalScrollIndicator = false
         
-        self.stackView = UIStackView(arrangedSubviews: [self.bannerView, captionVibrancyView, self.screenshotsCollectionView])
+        self.stackView = UIStackView(arrangedSubviews: [self.bannerView, captionContainer, self.screenshotsCollectionView])
         self.stackView.translatesAutoresizingMaskIntoConstraints = false
         self.stackView.spacing = 12
         self.stackView.axis = .vertical
@@ -384,7 +381,7 @@ extension AppCardCollectionViewCell
         // Otherwise, cell reuse can mess up some cached values.
         self.bannerView.button.isIndicatingActivity = false
         
-        self.bannerView.tintColor = storeApp.tintColor
+        self.bannerView.tintColor = .themePrimary
         self.bannerView.configure(for: storeApp, showSourceIcon: showSourceIcon)
         
         self.bannerView.subtitleLabel.numberOfLines = 1

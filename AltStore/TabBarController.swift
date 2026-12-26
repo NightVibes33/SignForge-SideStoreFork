@@ -112,6 +112,7 @@ final class TabBarController: UITabBarController
     {
         super.viewWillAppear(animated)
         self.showSidebarOnLaunchIfPossible()
+        SideStoreChrome.apply(to: tabBar)
     }
     
     override func viewDidLayoutSubviews()

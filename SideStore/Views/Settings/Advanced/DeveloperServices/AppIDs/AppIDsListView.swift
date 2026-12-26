@@ -34,6 +34,7 @@ struct AppIDsListView: View {
 
     var body: some View {
         List {
+            Group {
             Section(header: Text("Registered App IDs (\(viewModel.appIDs.count))")) {
                 if filteredAppIDs.isEmpty {
                     if viewModel.isLoading {
@@ -45,7 +46,7 @@ struct AppIDsListView: View {
                         .padding(.vertical, 8)
                     } else {
                         Text(searchText.isEmpty ? "No App IDs registered on Developer Portal." : "No matching App IDs found.")
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .font(.subheadline)
                     }
                 } else {
@@ -62,17 +63,17 @@ struct AppIDsListView: View {
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(Color.accentColor.opacity(0.15))
-                                            .foregroundColor(.accentColor)
+                                            .foregroundColor(Color(uiColor: .themePrimary))
                                             .cornerRadius(6)
                                     }
                                 }
                                 Text(appID.bundleIdentifier)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 HStack {
                                     Text("ID: \(appID.identifier)")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     Spacer()
                                     if let expiration = appID.expirationDate {
                                         Text("Expires: \(formatDate(expiration))")
@@ -104,7 +105,10 @@ struct AppIDsListView: View {
                     }
                 }
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search App IDs")
@@ -127,13 +131,17 @@ struct AppIDsListView: View {
         .sheet(isPresented: $showRegisterSheet) {
             NavigationView {
                 Form {
+                    Group {
                     Section(header: Text("App ID Information"), footer: Text("Bundle ID must match reverse-DNS format (e.g. com.example.myapp).")) {
                         TextField("Name (e.g. My App)", text: $newAppIDName)
                         TextField("Bundle Identifier", text: $newAppIDBundleID)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                     }
+                    }
+                    .listRowBackground(Color(uiColor: .themeCard))
                 }
+                .sideStoreListSurface()
                 .navigationTitle("Register App ID")
                 .navigationBarItems(
                     leading: SwiftUI.Button("Cancel") {

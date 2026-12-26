@@ -58,6 +58,7 @@ struct CertificateDetailView: View {
     
     var body: some View {
         Form {
+            Group {
             Section {
                 Section {
                     if let identifier = portalMetadata?.identifier ?? certificate.identifier {
@@ -127,7 +128,7 @@ struct CertificateDetailView: View {
                                 Text("Validity Progress")
                                 Spacer()
                                 Text(String(format: "%.0f%%", stats.progress * 100))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                             ProgressView(value: stats.progress)
                                 .tint(.accentColor)
@@ -147,7 +148,7 @@ struct CertificateDetailView: View {
                         HStack {
                             Text("SHA-1 Fingerprint")
                                 .font(.subheadline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                             Spacer()
                             
                             #if !os(tvOS)
@@ -167,7 +168,7 @@ struct CertificateDetailView: View {
                         }
                         Text(details.fingerprintSHA1)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             #if !os(tvOS)
                             .textSelection(.enabled)
                             #endif
@@ -180,7 +181,7 @@ struct CertificateDetailView: View {
                         HStack {
                             Text("SHA-256 Fingerprint")
                                 .font(.subheadline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                             Spacer()
                             
                             #if !os(tvOS)
@@ -200,7 +201,7 @@ struct CertificateDetailView: View {
                         }
                         Text(details.fingerprintSHA256)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             #if !os(tvOS)
                             .textSelection(.enabled)
                             #endif
@@ -221,14 +222,14 @@ struct CertificateDetailView: View {
                         HStack {
                             Text("Private Key Data")
                                 .font(.subheadline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                             Spacer()
                             
                             SwiftUI.Button {
                                 showPrivateKey.toggle()
                             } label: {
                                 Image(systemName: showPrivateKey ? "eye.slash" : "eye")
-                                    .foregroundColor(.accentColor)
+                                    .foregroundColor(Color(uiColor: .themePrimary))
                             }
                             .buttonStyle(.plain)
                             
@@ -251,7 +252,7 @@ struct CertificateDetailView: View {
                         if showPrivateKey {
                             Text(privateKey.base64EncodedString())
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 #if !os(tvOS)
                                 .textSelection(.enabled)
                                 #endif
@@ -260,7 +261,7 @@ struct CertificateDetailView: View {
                         } else {
                             Text("••••••••••••••••••••••••••••")
                                 .font(.system(.body, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                     }
                     .padding(.vertical, 4)
@@ -271,7 +272,7 @@ struct CertificateDetailView: View {
                         HStack {
                             Text("Certificate PEM Data")
                                 .font(.subheadline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                             Spacer()
                             
                             #if !os(tvOS)
@@ -293,7 +294,7 @@ struct CertificateDetailView: View {
                         ScrollView(.horizontal, showsIndicators: true) {
                             Text(String(data: certData, encoding: .utf8) ?? certData.base64EncodedString())
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 #if !os(tvOS)
                                 .textSelection(.enabled)
                                 #endif
@@ -305,7 +306,10 @@ struct CertificateDetailView: View {
             } header: {
                 Text("Cryptographic Keys")
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         .navigationTitle("Certificate Details")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -339,11 +343,11 @@ struct CertificateDetailView: View {
         HStack {
             Text(title)
                 .font(.subheadline)
-                .foregroundColor(.primary)
+                .foregroundColor(Color(uiColor: .themeText))
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.trailing)
                 #if !os(tvOS)
                 .textSelection(.enabled)
@@ -355,11 +359,11 @@ struct CertificateDetailView: View {
         HStack {
             Text(title)
                 .font(.subheadline)
-                .foregroundColor(.primary)
+                .foregroundColor(Color(uiColor: .themeText))
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color(uiColor: .themeSecondaryText))
                 .multilineTextAlignment(.trailing)
                 #if !os(tvOS)
                 .textSelection(.enabled)

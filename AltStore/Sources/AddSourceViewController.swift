@@ -78,7 +78,7 @@ class AddSourceViewController: UICollectionViewController
         super.viewDidLoad()
                 
         self.navigationController?.isModalInPresentation = true
-        self.navigationController?.view.tintColor = .altPrimary
+        self.navigationController?.view.tintColor = .themePrimary
         
         let layout = self.makeLayout()
         self.collectionView.collectionViewLayout = layout
@@ -90,7 +90,7 @@ class AddSourceViewController: UICollectionViewController
         self.collectionView.register(UICollectionViewListCell.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: UICollectionView.elementKindSectionFooter)
         self.collectionView.register(PlaceholderCollectionReusableView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: ReuseID.placeholderFooter.rawValue)
         
-        self.collectionView.backgroundColor = .altBackground
+        self.collectionView.backgroundColor = .themeBackground
         self.collectionView.keyboardDismissMode = .onDrag
         
         self.collectionView.dataSource = self.dataSource
@@ -570,7 +570,7 @@ private extension AddSourceViewController
         cell.layoutMargins.top = 5
         cell.layoutMargins.bottom = 5
         cell.applyHorizontalMargins(from: self.view)
-        cell.contentView.backgroundColor = .altBackground
+        cell.contentView.backgroundColor = .themeBackground
         
         cell.bannerView.configure(for: source)
         cell.bannerView.subtitleLabel.numberOfLines = 2
@@ -628,7 +628,7 @@ private extension AddSourceViewController
             let config = UIImage.SymbolConfiguration(scale: .medium)
             let isStaged = self.stagedForAdd[source] == true
             let symbol = (isStaged || isSourceAlreadyPersisted) ? "checkmark.circle.fill" : "plus.circle.fill"
-            let tint: UIColor = isSourceAlreadyPersisted ? .green : .white
+            let tint: UIColor = isSourceAlreadyPersisted ? .systemGreen : .themePrimary
             let icon = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(tint, renderingMode: .alwaysOriginal)
             cell.bannerView.button.setImage(icon, for: .normal)
             cell.bannerView.button.isEnabled = !isSourceAlreadyPersisted
@@ -646,7 +646,7 @@ private extension AddSourceViewController
         
         footerView.placeholderView.stackView.isLayoutMarginsRelativeArrangement = false
         
-        footerView.placeholderView.textLabel.textColor = .secondaryLabel
+        footerView.placeholderView.textLabel.textColor = .themeSecondaryText
         footerView.placeholderView.textLabel.font = .preferredFont(forTextStyle: .subheadline)
         footerView.placeholderView.textLabel.textAlignment = .center
         
@@ -824,7 +824,7 @@ extension AddSourceViewController: UICollectionViewDelegateFlowLayout
             
             var configuation = UIListContentConfiguration.cell()
             configuation.text = NSLocalizedString("Enter a source's URL below, or add one of the recommended sources.", comment: "")
-            configuation.textProperties.color = .secondaryLabel
+            configuation.textProperties.color = .themeSecondaryText
             
             headerView.contentConfiguration = configuation
             
@@ -842,7 +842,7 @@ extension AddSourceViewController: UICollectionViewDelegateFlowLayout
             
             var configuation = UIListContentConfiguration.groupedHeader()
             configuation.text = NSLocalizedString("Recommended Sources", comment: "")
-            configuation.textProperties.color = .secondaryLabel
+            configuation.textProperties.color = .themeSecondaryText
             
             headerView.contentConfiguration = configuation
             

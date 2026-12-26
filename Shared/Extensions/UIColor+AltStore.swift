@@ -8,39 +8,87 @@
 
 @preconcurrency import UIKit
 
-public extension UIColor
-{
+public extension ThemeConfiguration {
+    /// Only the versioned active palette enters the existing signed app group.
+    /// If unavailable (e.g. certain signing configurations), keep system defaults.
+    static func widgetSnapshot() -> ThemeConfiguration {
+        guard let data = WidgetDataManager.sharedDefaults?.data(forKey: widgetDefaultsKey),
+              let model = try? decode(data) else { return .standard }
+        return model
+    }
+    static var hasWidgetOverride: Bool { widgetSnapshot() != .standard }
+}
+
+public extension UIColor {
     private static func namedColor(_ name: String) -> UIColor? {
-        return UIColor(named: name, in: .main, compatibleWith: nil)
+        UIColor(named: name, in: .main, compatibleWith: nil)
     }
 
-    static var altPrimary: UIColor {
+    private static func themeColor(_ role: ThemeColorRole) -> UIColor {
         #if WIDGET_EXTENSION
-        return defaultAltPrimary
+        let snapshot = ThemeConfiguration.widgetSnapshot()
+        return UIColor { traits in
+            let hex = snapshot.effectivePalette(dark: traits.userInterfaceStyle == .dark)[role]
+            return UIColor(hexString: hex) ?? .label
+        }
         #else
-        return ThemeManager.shared.primaryColor
+        return SideStorePaletteSnapshot.dynamic(role)
         #endif
     }
-    static let defaultAltPrimary = namedColor("Primary")!
+
+    static var themePrimary: UIColor { themeColor(.primary) }
+    static var themeSecondary: UIColor { themeColor(.secondary) }
+    static var themeBackground: UIColor { themeColor(.background) }
+    static var themeCard: UIColor { themeColor(.card) }
+    static var themeText: UIColor { themeColor(.text) }
+    static var themeSecondaryText: UIColor { themeColor(.secondaryText) }
+    static var themeSeparator: UIColor { themeColor(.separator) }
+    static var themeNavigation: UIColor { themeColor(.navigation) }
+
+    static func themeLegibleForeground(on background: UIColor, traits: UITraitCollection) -> UIColor {
+        let surface = background.resolvedColor(with: traits)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        guard surface.getRed(&r, green:&g, blue:&b, alpha:nil) else { return .label }
+        func linear(_ component: CGFloat) -> Double {
+            let s = min(1, max(0, Double(component)))
+            return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+        }
+        let y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        return (y + 0.05) / 0.05 >= 1.05 / (y + 0.05) ? .black : .white
+    }
+
+    static var altPrimary: UIColor { themePrimary }
+    static let defaultAltPrimary = namedColor("Primary") ?? UIColor(red:164/255, green:5/255, blue:250/255, alpha:1)
     static let deltaPrimary = namedColor("DeltaPrimary")
     static let clipPrimary = namedColor("ClipPrimary")
-    
-    static let refreshRed = namedColor("RefreshRed")!
-    static let refreshOrange = namedColor("RefreshOrange")!
-    static let refreshYellow = namedColor("RefreshYellow")!
-    static let refreshGreen = namedColor("RefreshGreen")!
 
-    static let altBackground = namedColor("Background")!
+    static let refreshRed = namedColor("RefreshRed") ?? .systemRed
+    static let refreshOrange = namedColor("RefreshOrange") ?? .systemOrange
+    static let refreshYellow = namedColor("RefreshYellow") ?? .systemYellow
+    static let refreshGreen = namedColor("RefreshGreen") ?? .systemGreen
 
-    static var settingsBackground: UIColor {
-        return namedColor("SettingsBackground")!
+    static var altBackground: UIColor { themeBackground }
+
+    // Unconverted legacy controls expect the original purple artwork in Classic;
+    // newly themed surfaces use semantic tokens instead.
+    private static func legacySurface(_ name: String, _ role: ThemeColorRole) -> UIColor {
+        let fallback = namedColor(name)
+        #if WIDGET_EXTENSION
+        let config = ThemeConfiguration.widgetSnapshot()
+        return config == .standard ? (fallback ?? themeColor(role)) : themeColor(role)
+        #else
+        return UIColor { traits in
+            if #available(iOS 17.0, tvOS 17.0, *) { _ = traits[SideStorePaletteRevisionTrait.self] }
+            if SideStorePaletteSnapshot.shared.value == .standard, let fallback {
+                return fallback.resolvedColor(with: traits)
+            }
+            return SideStorePaletteSnapshot.resolve(role, traits: traits)
+        }
+        #endif
     }
-
-    static var settingsHighlighted: UIColor {
-        return namedColor("SettingsHighlighted")!
-    }
-
-    static let altInvertedPrimary = namedColor("SettingsHighlighted")!
+    static var settingsBackground: UIColor { legacySurface("SettingsBackground", .background) }
+    static var settingsHighlighted: UIColor { legacySurface("SettingsHighlighted", .card) }
+    static var altInvertedPrimary: UIColor { settingsHighlighted }
 }
 
 public extension UIColor
@@ -90,3 +138,4 @@ public extension UIColor
         return isTooDark
     }
 }
+

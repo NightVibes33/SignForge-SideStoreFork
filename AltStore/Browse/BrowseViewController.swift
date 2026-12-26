@@ -104,7 +104,10 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
     {
         super.viewDidLoad()
         
-        self.collectionView.backgroundColor = .altBackground
+        self.collectionView.backgroundColor = .themeBackground
+        self.placeholderView.textLabel.textColor = .themeText
+        self.placeholderView.detailTextLabel.textColor = .themeSecondaryText
+        self.retryButton.tintColor = .themePrimary
         self.collectionView.alwaysBounceVertical = true
         
         #if !os(tvOS)
@@ -161,6 +164,7 @@ class BrowseViewController: UICollectionViewController, UISearchResultsUpdating
         self.titleCategoryIconView.contentMode = .scaleAspectFit
         
         self.titleLabel = UILabel()
+        self.titleLabel.textColor = .themeText
         self.titleLabel.font = UIFont.preferredFont(forTextStyle: .headline)
         
         self.titleStackView = UIStackView(arrangedSubviews: [self.titleSourceIconView, self.titleCategoryIconView, self.titleLabel])
@@ -348,6 +352,7 @@ private extension BrowseViewController
             guard let self else { return }
             if let unavailable = cell as? UICollectionViewListCell {
                 var content = UIListContentConfiguration.cell()
+                content.textProperties.color = .themeSecondaryText
                 content.text = NSLocalizedString("App no longer available", comment: "")
                 unavailable.contentConfiguration = content
                 return
@@ -361,7 +366,7 @@ private extension BrowseViewController
             cell.bannerView.button.addTarget(self, action: #selector(BrowseViewController.performAppAction(_:)), for: .primaryActionTriggered)
             cell.bannerView.button.activityIndicatorView.style = .medium
             cell.bannerView.button.activityIndicatorView.color = .white
-            cell.tintColor = app.tintColor ?? .altPrimary
+            cell.tintColor = .themePrimary
             cell.browseIconTask?.cancel()
             cell.browseIconTask = nil
             let objectID = app.objectID
@@ -633,26 +638,30 @@ private extension BrowseViewController
         self.titleStackView.sizeToFit()
         self.navigationItem.titleView = self.titleStackView
         
-        self.view.tintColor = tintColor
+        // Source and category artwork keep their identity; controls follow the user's palette.
+        self.view.tintColor = .themePrimary
         
         #if !os(tvOS)
         let appearance = NavigationBarAppearance()
-        appearance.configureWithTintColor(tintColor)
         appearance.configureWithDefaultBackground()
+        appearance.backgroundColor = .themeNavigation
+        appearance.configureWithTintColor(.themePrimary)
         
         let edgeAppearance = appearance.copy()
-        edgeAppearance.configureWithTransparentBackground()
+        // The top of Browse must use the selected navigation surface too.
+        edgeAppearance.backgroundColor = .themeNavigation
         
         self.navigationItem.standardAppearance = appearance
         self.navigationItem.scrollEdgeAppearance = edgeAppearance
         #endif
         
         // Necessary to tint UISearchController's inline bar button.
-        self.navigationController?.navigationBar.tintColor = tintColor
+        self.navigationController?.navigationBar.tintColor = .themePrimary
         
         if let sortButton
         {
-            sortButton.image = sortButton.image?.withTintColor(tintColor, renderingMode: .alwaysOriginal)
+            sortButton.image = sortButton.image?.withRenderingMode(.alwaysTemplate)
+            sortButton.tintColor = .themePrimary
         }
     }
     
@@ -1031,6 +1040,9 @@ private final class BrowseCatalogPageFooter: UICollectionReusableView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        status.textColor = .themeSecondaryText
+        spinner.color = .themeSecondary
+        retry.tintColor = .themePrimary
         status.textAlignment = .center
         status.font = .preferredFont(forTextStyle: .subheadline)
         status.adjustsFontForContentSizeCategory = true

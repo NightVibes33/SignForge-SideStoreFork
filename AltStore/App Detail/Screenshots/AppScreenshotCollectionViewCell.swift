@@ -84,7 +84,6 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
         self.imageView = ImageView(frame: .zero)
         self.imageView.clipsToBounds = true
         self.imageView.layer.cornerCurve = .continuous
-        self.imageView.layer.borderColor = UIColor.tertiaryLabel.cgColor
         
         self.reloadImageView = UIImageView()
         
@@ -111,7 +110,7 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
         let reloadConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
         let reloadImage = UIImage(systemName: "arrow.clockwise", withConfiguration: reloadConfig)
         self.reloadImageView.image = reloadImage?.withRenderingMode(.alwaysTemplate)
-        self.reloadImageView.tintColor = .label
+        self.reloadImageView.tintColor = .themePrimary
         self.reloadImageView.contentMode = .scaleAspectFit
         self.reloadImageView.isUserInteractionEnabled = true
         self.reloadImageView.isHidden = true
@@ -128,6 +127,7 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
         let tap = UITapGestureRecognizer(target: self, action: #selector(AppScreenshotCollectionViewCell.reloadButtonTapped))
         self.reloadImageView.addGestureRecognizer(tap)
         
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
         self.updateAspectRatio()
         self.updateTraits()
     }
@@ -224,8 +224,11 @@ private extension AppScreenshotCollectionViewCell
         self.isRounded = isRounded
     }
     
+    @objc func catalogThemeChanged(_ notification: Notification) { updateTraits() }
+
     func updateTraits()
     {
+        self.imageView.layer.borderColor = UIColor.themeSeparator.resolvedColor(with: self.traitCollection).cgColor
         let displayScale = (self.traitCollection.displayScale == 0.0) ? 1.0 : self.traitCollection.displayScale
         self.imageView.layer.borderWidth = 1.0 / displayScale
     }

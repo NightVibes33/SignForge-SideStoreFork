@@ -79,7 +79,7 @@ struct WirelessPairView: View {
                     if viewModel.serviceID == nil {
                         Text(viewModel.subStatusText)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 32)
                             .transition(.scale.combined(with: .opacity))
@@ -94,10 +94,10 @@ struct WirelessPairView: View {
                     HStack(spacing: 8) {
                             Image(systemName: "wifi")
                                 .font(.subheadline)
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(Color(uiColor: .themePrimary))
                             Text("Ensure both devices are on the same Wi-Fi network.")
                                 .font(.footnote)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                         .padding(.top, 4)
                 }
@@ -126,7 +126,7 @@ struct WirelessPairView: View {
                         }
                     }
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(viewModel.isAdvertising ? .white : Color(uiColor: .sideStoreOnAccent))
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
                     .background(viewModel.isAdvertising ? Color.red : Color.accentColor)
@@ -224,7 +224,7 @@ struct WirelessPairPinDialog: View {
             VStack(spacing: 16) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 44))
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(Color(uiColor: .themePrimary))
                     .padding(.top, 24)
                 
                 VStack(spacing: 6) {
@@ -234,7 +234,7 @@ struct WirelessPairPinDialog: View {
                     
                     Text("Enter this 6-digit code on the connecting device to complete pairing.")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                 }
@@ -245,13 +245,13 @@ struct WirelessPairPinDialog: View {
                         if index == 3 {
                             Text("-")
                                 .font(.system(size: 22, weight: .bold))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                         }
                         Text(String(chars[index]))
                             .font(.system(size: 30, weight: .bold, design: .monospaced))
                             .frame(width: 40, height: 54)
                             #if !os(tvOS)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .themeCard)))
                             #else
                             .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.1)))
                             #endif
@@ -289,7 +289,7 @@ struct ConnectionDetailsCard: View {
         VStack(alignment: .leading) {
             HStack{
                 Image(systemName: "network")
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(Color(uiColor: .themePrimary))
                 Text("Connection Details")
                     .font(.headline)
             }
@@ -305,7 +305,7 @@ struct ConnectionDetailsCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(label)
                                 .font(.subheadline)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                             Text(value)
                                 .font(.subheadline)
                                 .fontWeight(.semibold)
@@ -321,9 +321,9 @@ struct ConnectionDetailsCard: View {
                         }
                     }
                     #if !os(tvOS)
-                    .background(Color(.secondarySystemBackground))
+                    .background(Color(uiColor: .themeCard))
                     #else
-                    .background(Color.white.opacity(0.1))
+                    .background(Color(uiColor: .themeSecondaryText).opacity(0.1))
                     #endif
                     .clipShape(
                         RoundedCorner(

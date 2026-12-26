@@ -1,0 +1,104 @@
+name: Global SideStore appearance and reliability
+on:
+  push:
+    branches: [audit/global-theme]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sidestore-nightly-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Validate all 20 themed app-icon source assets
+        run: python3 scripts/tests/themed-icons/check.py
+      - name: CI failure propagation regression
+        run: python3 scripts/ci/test_build_pipeline.py
+      - name: Validate theme surfaces and editor routing
+        run: python3 scripts/ci/test_theme_surfaces.py
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          brew install ldid xcbeautify
+      - name: Native palette, persistence and preset regressions
+        run: |
+          swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/theme-core/main.swift -o "$RUNNER_TEMP/theme-model-tests"
+          "$RUNNER_TEMP/theme-model-tests"
+          python3 scripts/ci/theme-regression/run.py
+      - name: Shipping Browse query against a synthetic 120-source SQLite catalog
+        run: python3 nightly-browse-fix/test-catalog-query.py
+      - name: Source refresh, source export and storage regressions
+        run: python3 nightly-browse-fix/ReliabilityRegression.py
+      - name: Predictive artwork warmup regression
+        run: python3 nightly-browse-fix/test-artwork-warmup.py
+      - name: Artwork request ownership regression
+        run: bash nightly-browse-fix/test-prefetch-requests.sh
+      # All suites below use the same checked-out source and Xcode toolchain.
+      # Missing suites fail the build. Only one unsigned IPA is built.
+      - name: Inventory and syntax-check all first-party Swift sources
+        run: python3 scripts/tests/core_reliability/sweep.py --parse-swift --manifest "$RUNNER_TEMP/first-party-files.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-party-source-inventory
+          path: ${{ runner.temp }}/first-party-files.txt
+          if-no-files-found: error
+      - name: Core reliability regressions
+        run: python3 scripts/tests/core_reliability/test_core.py
+      - name: UI and deep-link regressions
+        run: python3 Tests/UIReliability/run.py
+      - name: Source membership, paging and catalog integrity regressions
+        run: python3 nightly-browse-fix/test-catalog-integrity.py
+      - name: Extension and settings regressions
+        run: python3 audit-tests/extensions-settings/run.py
+      - name: Exercise shipping database archive and container against disposable stores
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift scripts/tests/database-model/ArchiveRegression.swift -o "$RUNNER_TEMP/model-regression"
+          "$RUNNER_TEMP/model-regression"
+          swiftc -swift-version 5 AltStore/Core/Model/DatabaseManager/PersistentContainer.swift AltStore/Core/Model/MergePolicies/RelationshipPreservingMergePolicy.swift scripts/tests/database-model/ContainerRegression.swift -o "$RUNNER_TEMP/container-regression"
+          "$RUNNER_TEMP/container-regression"
+          swiftc -swift-version 5 AltStore/Core/Model/BaseEntity.swift AltStore/Core/Model/LoggedError.swift scripts/tests/database-model/LoggedErrorRegression.swift -o "$RUNNER_TEMP/logged-error-regression"
+          "$RUNNER_TEMP/logged-error-regression"
+      - name: Verify consistent exports from live SQLite WAL and per-item safe restore
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 SideStore/Utils/dignostics/database/CoreDataHelper.swift scripts/tests/database-model/StoreExportRegression.swift -o "$RUNNER_TEMP/export-regression"
+          "$RUNNER_TEMP/export-regression"
+          { printf 'import Foundation\nimport Darwin\n'; sed -n '/^enum RestoredBackupItem {/,$p' SideBackup/BackupEngine.swift; } > "$RUNNER_TEMP/RestoredBackupItem.swift"
+          swiftc -swift-version 5 "$RUNNER_TEMP/RestoredBackupItem.swift" scripts/tests/database-model/SideBackupRestoreRegression.swift -o "$RUNNER_TEMP/restore-regression"
+          "$RUNNER_TEMP/restore-regression"
+      - name: Native ordered-map regressions and payload-verifier fixtures
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/ordered-maps/run.py
+          python3 scripts/ci/test_nightly_payload.py
+      - name: Build unsigned SideStore Nightly IPA
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/ci/workflow.py compute-normalized 0.7.0 "${GITHUB_RUN_NUMBER}" "$(git rev-parse --short HEAD)")"
+          python3 scripts/ci/workflow.py set-marketing-version "$VERSION"
+          python3 scripts/ci/workflow.py build
+      - name: Verify host, widget, nested backup and producing build identity
+        run: python3 scripts/ci/check_nightly_payload.py SideStore.ipa --commit "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER"
+      - name: Verify the built app registers every alternate icon
+        run: python3 scripts/tests/themed-icons/check.py --ipa SideStore.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideStore-Nightly
+          path: SideStore.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: build/logs/
+          if-no-files-found: ignore

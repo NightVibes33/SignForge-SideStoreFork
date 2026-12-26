@@ -20,6 +20,7 @@ struct MachOResourceViewer: View {
 
     var body: some View {
         List {
+            Group {
             if let parser = parser {
                 Section(header: Text("Binary Summary")) {
                     InfoRow(label: "Name", value: url.lastPathComponent)
@@ -68,14 +69,14 @@ struct MachOResourceViewer: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(cert.name)
                                     .font(.subheadline)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Text("Serial: \(cert.serialNumber)")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 if cert.expiryDate != Date.distantPast {
                                     Text("Expires: \(formatDate(cert.expiryDate))")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                             }
                             .padding(.vertical, 2)
@@ -94,7 +95,7 @@ struct MachOResourceViewer: View {
                                 Spacer()
                                 Text("XML")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     }
@@ -107,11 +108,11 @@ struct MachOResourceViewer: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "cpu")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     .padding(.top, 2)
                                 Text(lib)
                                     .font(.system(size: 12, design: .monospaced))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(Color(uiColor: .themeText))
                             }
                             .padding(.vertical, 2)
                         }
@@ -129,7 +130,7 @@ struct MachOResourceViewer: View {
                                 Spacer()
                                 Text("offset: \(String(format: "0x%llX", seg.offset))  size: \(ByteCountFormatter.string(fromByteCount: Int64(seg.size), countStyle: .file))")
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                         }
                     }
@@ -154,7 +155,7 @@ struct MachOResourceViewer: View {
                         .font(.headline)
                     Text("Could not parse \(url.lastPathComponent) as a valid Mach-O binary.")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                 }
@@ -163,7 +164,10 @@ struct MachOResourceViewer: View {
                 ProgressView("Parsing Mach-O...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if !os(tvOS)
         .listStyle(InsetGroupedListStyle())
         .navigationBarTitleDisplayMode(.inline)

@@ -9,8 +9,8 @@
 import SwiftUI
 
 private extension Color {
-    static let settingsRowBackground = Color.white.opacity(0.15)
-    static let settingsDivider = Color.white.opacity(0.15)
+    static var settingsRowBackground: Color { Color(uiColor: .themeCard) }
+    static var settingsDivider: Color { Color(uiColor: .themeSeparator) }
 }
 
 extension UserDefaults
@@ -55,7 +55,7 @@ struct ExperimentalFeaturesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("STANDALONE FEATURES")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color.white.opacity(0.6))
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -64,11 +64,11 @@ struct ExperimentalFeaturesView: View {
                                 HStack {
                                     Text("Wireless Pairing")
                                         .font(.system(size: 17, weight: .bold))
-                                        .foregroundColor(.white)
+                                        .foregroundColor(Color(uiColor: .themeText))
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(Color.white.opacity(0.4))
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
                                 .padding(.horizontal, 16)
                                 .frame(height: 50)
@@ -81,11 +81,11 @@ struct ExperimentalFeaturesView: View {
                             HStack {
                                 Text("Cache Management")
                                     .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Color(uiColor: .themeText))
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color.white.opacity(0.4))
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                             }
                             .padding(.horizontal, 16)
                             .frame(height: 50)
@@ -99,7 +99,7 @@ struct ExperimentalFeaturesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("SIDEBAR")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color.white.opacity(0.6))
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -126,7 +126,7 @@ struct ExperimentalFeaturesView: View {
                     
                     Text("Needs a relaunch. On: the sidebar rows can be dragged to reorder, but the tab bar shows a single SideStore group. Off: all tabs show in the tab bar.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color.white.opacity(0.6))
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 16)
                 }
 
@@ -134,7 +134,7 @@ struct ExperimentalFeaturesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("MINIMUXER")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color.white.opacity(0.6))
+                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                         .padding(.horizontal, 16)
                     
                     VStack(spacing: 0) {
@@ -154,7 +154,7 @@ struct ExperimentalFeaturesView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
+        .background(Color(uiColor: .themeBackground).ignoresSafeArea())
         .navigationTitle("Experimental Features")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.large)
@@ -165,7 +165,7 @@ struct ExperimentalFeaturesView: View {
         HStack {
             Text(title)
                 .font(.system(size: 17, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(Color(uiColor: .themeText))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Toggle("", isOn: isOn)

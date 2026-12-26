@@ -264,6 +264,7 @@ struct AnisetteServersView: View {
 
     var body: some View {
         List {
+            Group {
             // Section 1: Server Selection
             Section {
                 if viewModel.items.isEmpty || viewModel.errorMessage != nil {
@@ -275,11 +276,11 @@ struct AnisetteServersView: View {
 
                             Text("Fetching Anisette Servers...")
                                 .font(.headline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
 
                             Text("Reaching catalog source '\(viewModel.source)'...")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 16)
                             Spacer()
@@ -295,11 +296,11 @@ struct AnisetteServersView: View {
 
                             Text(viewModel.isNoInternet ? "No Internet Connection" : "Could Not Reach Servers")
                                 .font(.headline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
 
                             Text(viewModel.errorMessage ?? "No servers available.")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 16)
 
@@ -336,7 +337,7 @@ struct AnisetteServersView: View {
                             HStack(spacing: 12) {
                                 Text("#\(index + 1)")
                                     .font(.subheadline.monospacedDigit().weight(.bold))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color(uiColor: .themeSecondaryText))
                                     .frame(minWidth: 26, alignment: .leading)
 
                                 VStack(alignment: .leading, spacing: 2) {
@@ -348,7 +349,7 @@ struct AnisetteServersView: View {
                                         if item.isHidden {
                                             Text("Hidden")
                                                 .font(.caption2)
-                                                .foregroundColor(.secondary)
+                                                .foregroundColor(Color(uiColor: .themeSecondaryText))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
                                                 .background(Capsule().fill(Color.secondary.opacity(0.2)))
@@ -357,7 +358,7 @@ struct AnisetteServersView: View {
 
                                     Text(item.address)
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color(uiColor: .themeSecondaryText))
                                 }
 
                                 Spacer()
@@ -365,7 +366,7 @@ struct AnisetteServersView: View {
                                 if selectedServerURL == item.address {
                                     Image(systemName: "checkmark")
                                         .font(.body.weight(.semibold))
-                                        .foregroundColor(.accentColor)
+                                        .foregroundColor(Color(uiColor: .themePrimary))
                                 }
                             }
                             .opacity(item.isHidden ? 0.6 : 1.0)
@@ -407,11 +408,11 @@ struct AnisetteServersView: View {
                 if viewModel.isOfflineMode {
                     HStack {
                         Text("Catalog File")
-                            .foregroundColor(.primary)
+                            .foregroundColor(Color(uiColor: .themeText))
                         Spacer()
                         Text(viewModel.importedFileName ?? "Imported File")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
                     }
                     .padding(.vertical, 2)
                     .contextMenu {
@@ -449,7 +450,7 @@ struct AnisetteServersView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Server List URL")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(uiColor: .themeSecondaryText))
 
                         if isEditingURL {
                             TextField("https://...", text: $editingURLText)
@@ -459,7 +460,7 @@ struct AnisetteServersView: View {
                         } else {
                             Text(viewModel.source)
                                 .font(.subheadline)
-                                .foregroundColor(.primary)
+                                .foregroundColor(Color(uiColor: .themeText))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -660,7 +661,10 @@ struct AnisetteServersView: View {
                 }
                 #endif
             }
+            }
+            .listRowBackground(Color(uiColor: .themeCard))
         }
+        .sideStoreListSurface()
         #if os(tvOS)
         .confirmationDialog("Options", isPresented: $showingTvOptionsMenu) {
             if viewModel.hasHiddenItems {

@@ -24,9 +24,9 @@ struct CertificatesListView: View {
         if viewModel.certificates.isEmpty {
             Section(header: Text("All Certificates")) {
                 if viewModel.isLoading {
-                    Text("Fetching certificates...").foregroundColor(.secondary)
+                    Text("Fetching certificates...").foregroundColor(Color(uiColor: .themeSecondaryText))
                 } else {
-                    Text("No local certificates found.").foregroundColor(.secondary)
+                    Text("No local certificates found.").foregroundColor(Color(uiColor: .themeSecondaryText))
                 }
             }
         } else {
@@ -135,7 +135,7 @@ private struct CertGroupHeaderView: View {
                     }
                 }
             } label: {
-                Image(systemName: "arrow.up.arrow.down").font(.system(size: 13)).foregroundColor(.accentColor)
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 13)).foregroundColor(Color(uiColor: .themePrimary))
             }
             Menu {
                 Picker("Group By", selection: $viewModel.currentGroup) {
@@ -144,13 +144,13 @@ private struct CertGroupHeaderView: View {
                     }
                 }
             } label: {
-                Image(systemName: "rectangle.3.group").font(.system(size: 13)).foregroundColor(.accentColor)
+                Image(systemName: "rectangle.3.group").font(.system(size: 13)).foregroundColor(Color(uiColor: .themePrimary))
             }
             #else
             SwiftUI.Button {
                 showSortDialog = true
             } label: {
-                Image(systemName: "arrow.up.arrow.down").font(.system(size: 13)).foregroundColor(.accentColor)
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 13)).foregroundColor(Color(uiColor: .themePrimary))
             }
             .confirmationDialog("Sort Certificates", isPresented: $showSortDialog) {
                 ForEach(SortOption.allCases) { option in
@@ -163,7 +163,7 @@ private struct CertGroupHeaderView: View {
             SwiftUI.Button {
                 showGroupDialog = true
             } label: {
-                Image(systemName: "rectangle.3.group").font(.system(size: 13)).foregroundColor(.accentColor)
+                Image(systemName: "rectangle.3.group").font(.system(size: 13)).foregroundColor(Color(uiColor: .themePrimary))
             }
             .confirmationDialog("Group Certificates", isPresented: $showGroupDialog) {
                 ForEach(GroupOption.allCases) { option in

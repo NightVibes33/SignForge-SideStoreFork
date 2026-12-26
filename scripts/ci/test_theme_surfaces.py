@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Guard appearance integration; these are source checks, not UI automation."""
+from pathlib import Path
+
+def read(path):
+    return Path(path).read_text()
+
+scene = read("AltStore/SceneDelegate.swift")
+assert "candidate.traitOverrides[SideStorePaletteRevisionTrait.self]" in scene
+assert "window.windowScene?.windows" in scene and "candidate === window" in scene
+assert "case .system: style = .unspecified" in scene
+assert "case .dark, .amoled: style = .dark" in scene
+assert "lastConfiguration != configuration" in scene
+assert "themeUpdateScheduled" in scene and "ThemeManager.themeDidChangeNotification" in scene
+
+chrome = read("AltStore/Extensions/UINavigationBarAppearance+TintColor.swift")
+for token in ("themePrimary", "themeText", "themeSecondaryText", "themeSeparator", "themeNavigation"):
+    assert token in chrome
+assert "sideStoreMaterialSurface" in chrome and "isReduceTransparencyEnabled" in chrome
+assert "compactInlineLayoutAppearance" in chrome and "scrollEdgeAppearance" in chrome
+assert ".reloadData()" not in chrome and "loadViewIfNeeded()" not in chrome
+assert "tint(accent)" in chrome and "foregroundColor(ink)" in chrome
+
+settings = read("AltStore/Settings/SettingsViewController.swift")
+assert "tableView.backgroundColor = .themeBackground" in settings
+assert '"settings.userCustomizations"' in settings
+custom = read("SideStore/Views/Settings/Advanced/UserCustomizations/UserCustomizationsView.swift")
+for token in ("appearance.openThemeEditor", "appearance.dismissThemeEditor", "ThemePickerView()", "sideStoreThemedContent()"):
+    assert token in custom
+assert "NavigationLink(destination: ThemePickerView())" not in custom
+assert "Color.white.opacity" not in custom
+assert "cell.successLabel.textColor = .refreshRed" in read("AltStore/Settings/RefreshAttemptsViewController.swift")
+assert "self.titleLabel.textColor = .systemOrange" in read("SideStore/Views/Settings/Auth/AccountVerificationRow.swift")
+views = Path("SideStore/Views")
+count = sum(p.read_text().count(".sideStoreListSurface()") for p in views.rglob("*.swift"))
+assert count >= 35, count
+print(f"Scene propagation, bars, live editor routing, status semantics, and {count} list/form surfaces pass source checks.")

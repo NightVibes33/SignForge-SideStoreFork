@@ -27,12 +27,8 @@ struct MarkdownManager
     }
     
     struct Color{
-        static let header = UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .dark ? UIColor.white : UIColor.black
-        }
-        static let bold = UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .dark ? UIColor.lightText : UIColor.darkText
-        }
+        static var header: UIColor { .themeText }
+        static var bold: UIColor { .themeText }
     }
     
     static var enabledElements: MarkdownParser.EnabledElements {
@@ -171,6 +167,9 @@ final class CollapsingMarkdownView: UIView {
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.lineBreakMode = .byTruncatingTail
         textView.backgroundColor = .clear
+        textView.textColor = .themeText
+        textView.linkTextAttributes = [.foregroundColor: UIColor.themePrimary]
+        toggleButton.tintColor = .themePrimary
 
         // Make textView selectable to enable link interactions
         textView.isSelectable = true

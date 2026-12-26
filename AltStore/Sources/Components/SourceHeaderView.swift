@@ -17,6 +17,8 @@ class SourceHeaderView: NibView
     @IBOutlet private(set) var iconImageView: UIImageView!
     @IBOutlet private(set) var websiteButton: UIButton!
     
+    @IBOutlet private var subtitleVibrancy: UIVisualEffectView?
+    @IBOutlet private var websiteVibrancy: UIVisualEffectView?
     @IBOutlet private var websiteContentView: UIView!
     @IBOutlet private var websiteButtonContainerView: UIView!
     @IBOutlet private var websiteImageView: UIImageView!
@@ -42,6 +44,9 @@ class SourceHeaderView: NibView
         self.clipsToBounds = true
         self.layer.cornerRadius = 22
         
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        self.refreshTheme()
         self.iconImageView.clipsToBounds = true
         
         let fontDescriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .title3).withSymbolicTraits(.traitBold)!
@@ -66,6 +71,19 @@ class SourceHeaderView: NibView
         }
     }
     
+    @objc private func catalogThemeChanged(_ notification: Notification) { refreshTheme() }
+    private func refreshTheme() {
+        subtitleVibrancy?.effect = nil
+        websiteVibrancy?.effect = nil
+        titleLabel.textColor = .themeText
+        subtitleLabel.textColor = .themeSecondaryText
+        websiteButton.tintColor = .themePrimary
+        let opacity = UIAccessibility.isReduceTransparencyEnabled ? 1.0 : ThemeManager.shared.configuration.materialOpacity
+        // Only the source header's own nib surface; leave publisher image pixels intact.
+        let surface = contentView?.subviews.compactMap { $0 as? UIVisualEffectView }.first
+        surface?.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(CGFloat(opacity))
+    }
+
     override func layoutSubviews()
     {
         super.layoutSubviews()

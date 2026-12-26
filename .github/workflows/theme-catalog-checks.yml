@@ -1,0 +1,45 @@
+name: Theme catalog appearance regressions
+on:
+  push:
+    branches: ['audit/theme-browse-sources']
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse all modified theme surfaces
+        run: |
+          swiftc -frontend -parse 'AltStore/App Detail/AppPermissionsCard.swift' \
+            'AltStore/App Detail/AppContentViewController.swift' \
+            'AltStore/App Detail/AppContentViewControllerCells.swift' \
+            'AltStore/App Detail/AppViewController.swift' \
+            'AltStore/App Detail/Screenshots/AppScreenshotCollectionViewCell.swift' \
+            'AltStore/App Detail/AppDetailCollectionViewController.swift' \
+            'AltStore/App Detail/Screenshots/PreviewAppScreenshotsViewController.swift' \
+            'AltStore/Browse/FeaturedComponents.swift' \
+            'AltStore/Browse/BrowseViewController.swift' \
+            'AltStore/Browse/FeaturedViewController.swift' \
+            'AltStore/Components/AppBannerCollectionViewCell.swift' \
+            'AltStore/Components/AppBannerView.swift' \
+            'AltStore/Components/PillButton.swift' \
+            'AltStore/Components/AppCardCollectionViewCell.swift' \
+            'AltStore/Sources/Components/SourceHeaderView.swift' \
+            'AltStore/Sources/Components/SourceComponents.swift' \
+            'AltStore/Sources/Components/AddSourceTextFieldCell.swift' \
+            'AltStore/Sources/AddSourceViewController.swift' \
+            'AltStore/Sources/SourceDetailViewController.swift' \
+            'AltStore/Sources/SourcesViewController.swift' \
+            'AltStore/Sources/SourceDetailContentViewController.swift' \
+            'SideStore/Views/Components/UIKit/CollapsingMarkdownView.swift' \
+            'AltStore/Components/HeaderContentViewController.swift'
+      - name: Preserve paged SQLite queries and source UI ownership
+        run: |
+          python3 nightly-browse-fix/test-catalog-query.py
+          python3 nightly-browse-fix/test-catalog-integrity.py
+      - name: Preserve bounded predictive artwork loading
+        run: python3 nightly-browse-fix/test-artwork-warmup.py
