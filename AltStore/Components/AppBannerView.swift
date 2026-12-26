@@ -62,6 +62,12 @@ class AppBannerView: NibView
     
     private let sourceIconRequest = ReusableArtworkRequest()
     private var representedSourceIconURL: URL?
+
+    // A value snapshot, not a retained Core Data object or an index path. The
+    // collection view may reuse this banner for another app before the next tap.
+    private var favoriteRecord: FavoriteRecord?
+    private var favoriteButton: UIButton?
+    var favoriteStateDidChange: ((_ available: Bool, _ selected: Bool, _ label: String?) -> Void)?
     
     @IBOutlet var titleLabel: UILabel!
     @IBOutlet var subtitleLabel: UILabel!
@@ -132,7 +138,7 @@ class AppBannerView: NibView
 
 extension AppBannerView
 {
-    func configure(for app: AppProtocol, action: AppAction? = nil, showSourceIcon: Bool = true)
+    func configure(for app: AppProtocol, action: AppAction? = nil, showSourceIcon: Bool = true, showsFavorite: Bool = false)
     {
         struct AppValues
         {
@@ -189,6 +195,17 @@ extension AppBannerView
         self.buttonLabel.isHidden = true
         
         self.configureSourceIcon(for: showSourceIcon ? app.storeApp?.source : nil)
+
+        // User-specific state is opt-in for catalog screens; installed-app and
+        // source management banners retain their existing layout.
+        if showsFavorite, let storeApp = app.storeApp
+        {
+            self.configureFavorite(for: FavoriteRecord(storeApp: storeApp))
+        }
+        else
+        {
+            self.clearFavorite()
+        }
 
         let buttonAction: AppAction
         
@@ -311,6 +328,7 @@ extension AppBannerView
     func configure(for source: Source)
     {
         self.style = .source
+        self.clearFavorite()
         self.configureSourceIcon(for: nil)
         self.betaBadgeView.isHidden = true
         
@@ -336,6 +354,116 @@ extension AppBannerView
         
         let accessibilityLabel = source.name + "\n" + subtitle
         self.accessibilityLabel = accessibilityLabel
+    }
+}
+
+extension AppBannerView
+{
+    /// No source queries, image requests or list reloads are performed here.
+    func configureFavorite(for record: FavoriteRecord?)
+    {
+        self.favoriteRecord = record
+        if record != nil, self.favoriteButton == nil
+        {
+            self.installFavoriteButton()
+        }
+        self.refreshFavoriteState()
+    }
+
+    func clearFavorite()
+    {
+        self.favoriteRecord = nil
+        self.refreshFavoriteState()
+    }
+
+    /// Also used by the detail screen's collapsed navigation bar.
+    @objc func toggleFavorite()
+    {
+        guard let record = self.favoriteRecord else { return }
+        do
+        {
+            try FavoritesManager.shared.toggle(record)
+            self.refreshFavoriteState()
+        }
+        catch
+        {
+            // The manager changes selection only after successfully persisting.
+            // Keep the previous appearance if saving fails and show the error.
+            self.refreshFavoriteState()
+            var responder: UIResponder? = self
+            while let current = responder
+            {
+                if let controller = current as? UIViewController
+                {
+                    let toast = ToastView(error: error)
+                    toast.show(in: controller)
+                    break
+                }
+                responder = current.next
+            }
+        }
+    }
+
+    private func installFavoriteButton()
+    {
+        let favorite = UIButton(type: .system)
+        favorite.translatesAutoresizingMaskIntoConstraints = false
+        favorite.tintColor = .themeSecondaryText
+        favorite.isHidden = true
+        favorite.accessibilityIdentifier = "FavoriteHeartButton"
+        favorite.setImage(UIImage(systemName: "heart"), for: .normal)
+        favorite.setImage(UIImage(systemName: "heart.fill"), for: .selected)
+        favorite.setPreferredSymbolConfiguration(.init(pointSize: 20, weight: .semibold), forImageIn: .normal)
+        favorite.setPreferredSymbolConfiguration(.init(pointSize: 20, weight: .semibold), forImageIn: .selected)
+        favorite.addTarget(self, action: #selector(toggleFavorite), for: .primaryActionTriggered)
+
+        self.stackView.addArrangedSubview(favorite)
+        self.stackView.setCustomSpacing(4, after: self.button)
+        // A hidden arranged subview receives a required width of zero.
+        // Keep our tap-size width just below required to avoid a conflict.
+        let width = favorite.widthAnchor.constraint(equalToConstant: 44)
+        width.priority = UILayoutPriority(rawValue: 999)
+        NSLayoutConstraint.activate([
+            width,
+            favorite.heightAnchor.constraint(equalToConstant: 44)
+        ])
+
+        self.favoriteButton = favorite
+        NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged(_:)), name: FavoritesManager.changedNotification, object: nil)
+    }
+
+    @objc private func favoritesChanged(_ notification: Notification)
+    {
+        self.refreshFavoriteState()
+    }
+
+    private func refreshFavoriteState()
+    {
+        var accessibilityItems: [Any] = [self.accessibilityView, self.button].compactMap { $0 }
+        guard let record = self.favoriteRecord, let favorite = self.favoriteButton else
+        {
+            self.favoriteButton?.isHidden = true
+            self.favoriteButton?.isSelected = false
+            self.favoriteButton?.accessibilityLabel = nil
+            self.favoriteButton?.accessibilityTraits = [.button]
+            self.accessibilityElements = accessibilityItems
+            self.favoriteStateDidChange?(false, false, nil)
+            return
+        }
+
+        let selected = FavoritesManager.shared.contains(record.id)
+        let format = selected
+            ? NSLocalizedString("Remove %@ from Favorites", comment: "Favorite app action")
+            : NSLocalizedString("Add %@ to Favorites", comment: "Favorite app action")
+        let label = String(format: format, record.name)
+        favorite.isHidden = false
+        favorite.isSelected = selected
+        favorite.tintColor = selected ? .themePrimary : .themeSecondaryText
+        favorite.accessibilityLabel = label
+        favorite.accessibilityTraits = selected ? [.button, .selected] : [.button]
+        accessibilityItems.append(favorite)
+        self.accessibilityElements = accessibilityItems
+        self.favoriteStateDidChange?(true, selected, label)
     }
 }
 

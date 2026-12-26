@@ -717,7 +717,7 @@ extension FeaturedViewController
             recentCell.contentView.layoutMargins = .zero
             banner = recentCell.bannerView
             banner.button.isIndicatingActivity = false
-            banner.configure(for: app)
+            banner.configure(for: app, showsFavorite: true)
             if let date = app.latestSupportedVersion?.date {
                 banner.subtitleLabel.text = Date().relativeDateString(since: date, dateFormatter: Date.mediumDateFormatter)
             }
@@ -725,7 +725,7 @@ extension FeaturedViewController
         } else {
             let card = cv.dequeueReusableCell(withReuseIdentifier: ReuseID.featuredApp.rawValue, for: path) as! AppCardCollectionViewCell
             // This shelf already has a source header; do not request a hidden badge.
-            card.configure(for: app, showSourceIcon: false)
+            card.configure(for: app, showSourceIcon: false, showsFavorite: true)
             card.prefersPagingScreenshots = false
             banner = card.bannerView
             banner.sourceIconImageView.isHidden = true

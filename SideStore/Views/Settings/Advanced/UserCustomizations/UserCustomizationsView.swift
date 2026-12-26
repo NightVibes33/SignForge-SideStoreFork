@@ -16,6 +16,9 @@ private extension Color {
 
 struct UserCustomizationsView: View {
     @State private var showingThemeEditor = false
+    #if os(iOS)
+    @AppStorage(FavoritesTabPreference.key) private var showsFavoritesTab = false
+    #endif
     @State private var selectedBackend: GatewayBackend = selectedGatewayBackendCache
     @State private var isBackgroundServiceEnabled: Bool = UserDefaults.standard.isBackgroundServiceEnabled
     @State private var selectedBackgroundServiceMode: BackgroundServiceMode = UserDefaults.standard.backgroundServiceMode
@@ -124,6 +127,26 @@ struct UserCustomizationsView: View {
                     }
                     .background(Color.settingsRowBackground)
                     .cornerRadius(14)
+                    
+                    #if os(iOS)
+                    Toggle(isOn: $showsFavoritesTab) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Show Favorites Tab")
+                                .font(.headline)
+                                .foregroundColor(Color(uiColor: .themeText))
+                            Text("Applies next launch. On iPhone, News and Settings move to More. Favorites stays available in Settings.")
+                                .font(.footnote)
+                                .foregroundColor(Color(uiColor: .themeSecondaryText))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .tint(Color(uiColor: .themePrimary))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color.settingsRowBackground)
+                    .cornerRadius(14)
+                    .accessibilityIdentifier("favorites.separateTab")
+                    #endif
                 }
 
                 // Section 1: ANISETTE

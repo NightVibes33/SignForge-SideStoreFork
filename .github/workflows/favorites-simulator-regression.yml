@@ -1,0 +1,91 @@
+name: Favorites routes, source heart and persistence simulator
+on:
+  push:
+    branches: [audit/favorites-candidate]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Inspect compatible runtime-device pairs and create disposable iPhone
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64 # bundled simulator dependencies have arm64 slices only
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/sim-runtimes.json"
+          xcrun simctl list devicetypes -j > "$RUNNER_TEMP/sim-types.json"
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim-devices.json"
+          python3 scripts/tests/favorites-simulator/select-disposable.py
+      - name: Add ephemeral UI test target without changing production source
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-results
+          if ! ruby -e 'require "xcodeproj"'; then
+            gem install --user-install xcodeproj --no-document
+          fi
+          ruby -e 'require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
+          ruby scripts/tests/favorites-simulator/add-test-target.rb
+          xcodebuild -list -project AltStore.xcodeproj
+      - name: Create fresh simulator and run real Favorites UI test
+        run: |
+          set -euo pipefail
+          udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
+          test "$udid" = "$SMOKE_UDID"
+          mkdir -p smoke-results
+          python3 scripts/tests/favorites-simulator/fixture-server.py > smoke-results/fixture-requests.log 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..20}; do
+            if curl --fail --silent 'http://127.0.0.1:8765/health' >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent 'http://127.0.0.1:8765/health'
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test -project AltStore.xcodeproj -scheme DisposableFavoritesSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$udid" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
+            -resultBundlePath smoke-results/Favorites.xcresult -parallel-testing-enabled NO \
+            -only-testing:DisposableFavoritesSmoke/DisposableFavoritesSmoke/testFavoritesRoutesSourceHeartAndPersistence \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ORG_IDENTIFIER=com.SideStore \
+            2>&1 | tee smoke-results/test.log
+          xcrun xcresulttool get test-results summary --path smoke-results/Favorites.xcresult > smoke-results/summary.json
+          python3 - <<'PY'
+          import json
+          summary = json.load(open('smoke-results/summary.json'))
+          print(summary)
+          assert summary['passedTests'] == 1 and summary['failedTests'] == 0 and summary['skippedTests'] == 0, "No proven successful Favorites UI test"
+          PY
+          grep -Fx 'GET /fixture.json' smoke-results/fixture-requests.log
+          if grep -F '/never-install.ipa' smoke-results/fixture-requests.log; then
+            echo "Unexpected IPA access: this fixture is metadata only"
+            exit 1
+          fi
+      - name: Collect simulator application logs and close only created simulator
+        if: always()
+        run: |
+          mkdir -p smoke-results
+          if [ -f "$RUNNER_TEMP/created-smoke-uuid" ]; then
+            udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
+            xcrun simctl io "$udid" screenshot smoke-results/final-screen.png || true
+            xcrun simctl spawn "$udid" log show --last 5m --predicate 'process == "SideStore"' --style compact > smoke-results/sidestore.log 2>&1 || true
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl delete "$udid" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disposable-favorites-ui-results
+          path: smoke-results/
+          if-no-files-found: warn

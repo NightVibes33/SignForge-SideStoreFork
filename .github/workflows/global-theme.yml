@@ -1,7 +1,7 @@
 name: Global SideStore appearance and reliability
 on:
   push:
-    branches: [audit/global-theme, audit/theme-expiry-color]
+    branches: [audit/global-theme, audit/theme-expiry-color, audit/favorites-candidate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,6 +36,12 @@ jobs:
           swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/theme-core/main.swift -o "$RUNNER_TEMP/theme-model-tests"
           "$RUNNER_TEMP/theme-model-tests"
           python3 scripts/ci/theme-regression/run.py
+      - name: Favorites model persistence and identity regressions
+        if: github.ref_name == 'audit/favorites-candidate'
+        run: |
+          swiftc SideStore/Core/Favorites/FavoritesModel.swift scripts/ci/favorites-model/main.swift -o "$RUNNER_TEMP/favorites-model-tests"
+          "$RUNNER_TEMP/favorites-model-tests"
+          python3 scripts/ci/test_favorites_routing.py
       - name: Shipping Browse query against a synthetic 120-source SQLite catalog
         run: python3 nightly-browse-fix/test-catalog-query.py
       - name: Source refresh, source export and storage regressions

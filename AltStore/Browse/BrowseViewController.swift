@@ -360,7 +360,7 @@ private extension BrowseViewController
             guard let app = self.availableApp(with: id), let cell = cell as? AppCardCollectionViewCell else { return }
             cell.usesBrowseSelfSizing = true
             cell.applyHorizontalMargins(from: self.view)
-            cell.configure(for: app, showSourceIcon: self.source == nil)
+            cell.configure(for: app, showSourceIcon: self.source == nil, showsFavorite: true)
             cell.bannerView.iconImageView.image = nil
             cell.bannerView.iconImageView.isIndicatingActivity = true
             cell.bannerView.button.addTarget(self, action: #selector(BrowseViewController.performAppAction(_:)), for: .primaryActionTriggered)

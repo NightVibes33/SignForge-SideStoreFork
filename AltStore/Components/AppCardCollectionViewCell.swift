@@ -136,6 +136,7 @@ class AppCardCollectionViewCell: UICollectionViewCell
     override func prepareForReuse()
     {
         super.prepareForReuse()
+        self.bannerView.clearFavorite()
         browseIconTask?.cancel()
         browseIconTask = nil
     }
@@ -373,7 +374,7 @@ private extension AppCardCollectionViewCell
 
 extension AppCardCollectionViewCell
 {
-    func configure(for storeApp: StoreApp, showSourceIcon: Bool = true)
+    func configure(for storeApp: StoreApp, showSourceIcon: Bool = true, showsFavorite: Bool = false)
     {
         self.screenshots = storeApp.preferredScreenshots()
         
@@ -382,7 +383,7 @@ extension AppCardCollectionViewCell
         self.bannerView.button.isIndicatingActivity = false
         
         self.bannerView.tintColor = .themePrimary
-        self.bannerView.configure(for: storeApp, showSourceIcon: showSourceIcon)
+        self.bannerView.configure(for: storeApp, showSourceIcon: showSourceIcon, showsFavorite: showsFavorite)
         
         self.bannerView.subtitleLabel.numberOfLines = 1
         self.bannerView.subtitleLabel.lineBreakMode = .byTruncatingTail
