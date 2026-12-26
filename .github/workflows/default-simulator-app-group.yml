@@ -34,6 +34,25 @@ jobs:
             gem install --user-install xcodeproj --no-document
           fi
           ruby scripts/tests/theme-simulator/add-test-target.rb
+          ruby scripts/tests/favorites-simulator/add-test-target.rb
+          python3 - <<'PY'
+          from copy import deepcopy
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path("AltStore.xcodeproj/xcshareddata/xcschemes")
+          theme=ET.parse(root/"DisposableThemeSmoke.xcscheme")
+          favorite=ET.parse(root/"DisposableFavoritesSmoke.xcscheme")
+          entries=theme.find("./BuildAction/BuildActionEntries")
+          for entry in favorite.findall("./BuildAction/BuildActionEntries/BuildActionEntry"):
+              ref=entry.find("BuildableReference")
+              if ref.get("BlueprintName")=="DisposableFavoritesSmoke":
+                  entries.append(deepcopy(entry))
+          tests=theme.find("./TestAction/Testables")
+          for entry in favorite.findall("./TestAction/Testables/TestableReference"):
+              tests.append(deepcopy(entry))
+          assert len(entries)==3 and len(tests)==2, "Combined scheme must build app + both UI bundles"
+          theme.write(root/"DisposableCombinedSmoke.xcscheme",encoding="utf-8",xml_declaration=True)
+          PY
           xcrun simctl boot "$SMOKE_UDID"
           xcrun simctl bootstatus "$SMOKE_UDID" -b
       - name: Inspect default Simulator build settings and build-for-testing
@@ -42,12 +61,12 @@ jobs:
           test "$(cat "$RUNNER_TEMP/created-smoke-uuid")" = "$SMOKE_UDID"
           # Do not override signing/team/entitlements or request provisioning updates.
           # Xcode selects its standard local Simulator build configuration.
-          xcodebuild -showBuildSettings -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+          xcodebuild -showBuildSettings -project AltStore.xcodeproj -scheme DisposableCombinedSmoke \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
             -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
             | grep -E '^Build settings for|^[[:space:]]+(CODE_SIGNING_ALLOWED|CODE_SIGNING_REQUIRED|CODE_SIGN_ENTITLEMENTS|CODE_SIGN_IDENTITY|APP_GROUP_IDENTIFIER|PRODUCT_BUNDLE_IDENTIFIER|SDKROOT) = ' \
             | tee smoke-results/default-build-settings.txt
-          xcodebuild build-for-testing -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+          xcodebuild build-for-testing -project AltStore.xcodeproj -scheme DisposableCombinedSmoke \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
             -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
             -parallel-testing-enabled NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
@@ -67,9 +86,10 @@ jobs:
               print("No plist signature entitlement dump exposed; actual normal launch/relaunch remains the authority.")
           PY
       - name: Prove ordinary launch and process relaunch using default build
+        id: group_probe
         run: |
           set -euo pipefail
-          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableCombinedSmoke \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
             -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
             -resultBundlePath smoke-results/DefaultLaunch.xcresult -parallel-testing-enabled NO \
@@ -84,9 +104,10 @@ jobs:
           assert x['passedTests']==1 and x['failedTests']==0 and x['skippedTests']==0
           PY
       - name: Run complete existing theme UI test only after successful normal relaunch
+        id: theme_smoke
         run: |
           set -euo pipefail
-          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableThemeSmoke \
+          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableCombinedSmoke \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SMOKE_UDID" \
             -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
             -resultBundlePath smoke-results/Theme.xcresult -parallel-testing-enabled NO \
@@ -100,6 +121,45 @@ jobs:
           print(x)
           assert x['passedTests']==1 and x['failedTests']==0 and x['skippedTests']==0
           PY
+      - name: Run actual Favorites UI on a second fresh disposable simulator
+        if: ${{ !cancelled() && steps.group_probe.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          # Use the same verified runtime/type, but a separate clean simulator for
+          # source and Favorites state. Both test bundles were built once above.
+          new_udid="$(xcrun simctl create "SideStore-Favorites-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$SMOKE_TYPE" "$SMOKE_RUNTIME")"
+          python3 -c 'import sys,uuid; print(str(uuid.UUID(sys.argv[1])).upper())' "$new_udid" > "$RUNNER_TEMP/created-favorites-uuid"
+          udid="$(cat "$RUNNER_TEMP/created-favorites-uuid")"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          python3 scripts/tests/favorites-simulator/fixture-server.py > smoke-results/fixture-requests.log 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:8765/health >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          xcodebuild test-without-building -project AltStore.xcodeproj -scheme DisposableCombinedSmoke \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$udid" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/sim-ui" \
+            -resultBundlePath smoke-results/Favorites.xcresult -parallel-testing-enabled NO \
+            -only-testing:DisposableFavoritesSmoke/DisposableFavoritesSmoke/testFavoritesRoutesSourceHeartAndPersistence \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 ORG_IDENTIFIER=com.SideStore \
+            2>&1 | tee smoke-results/favorites-test.log
+          xcrun xcresulttool get test-results summary --path smoke-results/Favorites.xcresult > smoke-results/favorites-summary.json
+          python3 - <<'PY'
+          import json
+          x=json.load(open('smoke-results/favorites-summary.json'))
+          print(x)
+          assert x['passedTests']==1 and x['failedTests']==0 and x['skippedTests']==0
+          PY
+          grep -Fx 'GET /fixture.json' smoke-results/fixture-requests.log
+          if grep -F '/never-install.ipa' smoke-results/fixture-requests.log; then
+            echo 'An install request occurred; this must remain a metadata-only test.' >&2
+            exit 1
+          fi
       - name: Collect only disposable simulator diagnostics and delete it
         if: always()
         run: |
@@ -108,6 +168,12 @@ jobs:
             udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
             xcrun simctl io "$udid" screenshot smoke-results/final-screen.png || true
             xcrun simctl spawn "$udid" log show --last 4m --predicate 'process == "SideStore" AND (eventMessage CONTAINS[c] "App Group Container Inaccessible" OR eventMessage CONTAINS[c] "shared App Group container" OR eventMessage CONTAINS[c] "Unable to Launch")' --style compact > smoke-results/startup-diagnostic.log 2>&1 || true
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl delete "$udid" || true
+          fi
+          if [ -f "$RUNNER_TEMP/created-favorites-uuid" ]; then
+            udid="$(cat "$RUNNER_TEMP/created-favorites-uuid")"
+            xcrun simctl io "$udid" screenshot smoke-results/favorites-final-screen.png || true
             xcrun simctl shutdown "$udid" || true
             xcrun simctl delete "$udid" || true
           fi

@@ -32,7 +32,7 @@ final class DisposableFavoritesSmoke: XCTestCase {
         XCTAssertTrue(tabs.buttons["Browse"].waitForExistence(timeout:35))
         func capture(_ title: String) {
             let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-            a.name = title; a.lifetime = .keepAlways; add(a)
+            a.name = title; a.lifetime = .keepAlways; self.add(a)
         }
         func element(_ id: String) -> XCUIElement {
             app.descendants(matching:.any).matching(identifier:id).firstMatch
@@ -147,13 +147,13 @@ final class DisposableFavoritesSmoke: XCTestCase {
         if app.keyboards.count > 0 { input.typeText("\n") }
         let preview = app.collectionViews.cells.containing(NSPredicate(format:"label CONTAINS %@",sourceName)).firstMatch
         XCTAssertTrue(preview.waitForExistence(timeout:35),"Loopback fixture preview was not loaded through normal UI; \(app.debugDescription)")
-        let add = preview.buttons["add"]
-        XCTAssertTrue(add.waitForExistence(timeout:15),"Fixture preview Add control missing")
+        let addSourceButton = preview.buttons["add"]
+        XCTAssertTrue(addSourceButton.waitForExistence(timeout:15),"Fixture preview Add control missing")
         let enabled = NSPredicate(format:"enabled == true")
-        expectation(for:enabled,evaluatedWith:add,handler:nil)
+        expectation(for:enabled,evaluatedWith:addSourceButton,handler:nil)
         waitForExpectations(timeout:20)
-        XCTAssertTrue(add.isEnabled)
-        add.tap()
+        XCTAssertTrue(addSourceButton.isEnabled)
+        addSourceButton.tap()
         let done = app.navigationBars["Add Source"].buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout:15))
         done.tap()

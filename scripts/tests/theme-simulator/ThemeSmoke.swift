@@ -132,50 +132,77 @@ final class DisposableThemeSmoke: XCTestCase {
         func id(_ identifier: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier:identifier).firstMatch
         }
+        func usableViewport(_ scroll: XCUIElement) -> CGRect {
+            var visible = scroll.frame.intersection(app.frame)
+            guard !visible.isNull else { return .null }
+            // The editor scroll frame extends UNDER its navigation bar.
+            // A snapshot can report the text field as hittable even when it
+            // has already scrolled above the visible viewport.
+            let editorBar = app.navigationBars["Theme Editor"]
+            let nav = editorBar.exists ? editorBar : app.navigationBars.firstMatch
+            if nav.exists {
+                let cover = nav.frame.intersection(visible)
+                if !cover.isNull && cover.minY < visible.minY + 150 {
+                    let top = max(visible.minY,cover.maxY)
+                    visible = CGRect(x:visible.minX,y:top,width:visible.width,height:max(0,visible.maxY-top))
+                }
+            }
+            if app.keyboards.firstMatch.exists {
+                let keyboard = app.keyboards.firstMatch.frame
+                if visible.intersects(keyboard) && keyboard.minY > visible.minY {
+                    visible.size.height = min(visible.height,keyboard.minY-visible.minY)
+                }
+            }
+            if tabs.firstMatch.exists {
+                let tabBar = tabs.firstMatch.frame
+                if visible.intersects(tabBar) && tabBar.minY > visible.minY {
+                    visible.size.height = min(visible.height,tabBar.minY-visible.minY)
+                }
+            }
+            return visible
+        }
         func reveal(_ element: XCUIElement, in scroll: XCUIElement, context: String, downFirst: Bool = true, requireHittable: Bool = true) {
             func targetReady() -> Bool {
-                guard element.exists else { return false }
-                if requireHittable { return element.isHittable }
-                // Static previews deliberately do not accept touches. Require
-                // an actual visible frame instead of pretending they are tappable.
+                guard scroll.exists && element.exists else { return false }
                 let extent = element.frame
-                let visible = extent.intersection(app.frame).intersection(scroll.frame)
-                return !visible.isNull && visible.width >= min(100,extent.width * 0.8)
+                let viewport = usableViewport(scroll)
+                guard !viewport.isNull && viewport.height > 50 else { return false }
+                let visible = extent.intersection(viewport)
+                guard !visible.isNull else { return false }
+                if requireHittable {
+                    let midpoint = CGPoint(x:extent.midX,y:extent.midY)
+                    return element.isHittable && viewport.insetBy(dx:4,dy:10).contains(midpoint)
+                        && visible.width >= min(80,extent.width * 0.75)
+                        && visible.height >= min(36,extent.height * 0.8)
+                }
+                // Static preview deliberately does not receive touch.
+                return visible.width >= min(100,extent.width * 0.8)
                     && visible.height >= min(100,extent.height * 0.8)
             }
             if targetReady() { return }
-            // Keep both ends of the drag inside the visible scroll content. A full
-            // scroll.swipeDown() can start at a navigation/sheet edge and dismiss it.
-            // Exclude the real keyboard and tab bar from the gesture viewport.
-            for downward in [downFirst,!downFirst] {
+            for defaultDirection in [downFirst,!downFirst] {
                 for _ in 0..<15 {
                     if targetReady() { return }
-                    XCTAssertTrue(scroll.exists, "Scroll container missing: \(context)\n\(app.debugDescription)")
-                    var visible = scroll.frame.intersection(app.frame)
-                    if app.keyboards.firstMatch.exists {
-                        let keyboard = app.keyboards.firstMatch.frame
-                        if visible.intersects(keyboard) && keyboard.minY > visible.minY {
-                            visible.size.height = min(visible.height, keyboard.minY - visible.minY)
-                        }
+                    XCTAssertTrue(scroll.exists,"Scroll container missing: \(context)\n\(app.debugDescription)")
+                    let visible = usableViewport(scroll)
+                    XCTAssertTrue(!visible.isNull && visible.height > 100,"Usable scrolling viewport missing: \(context)")
+                    var downward = defaultDirection
+                    if element.exists {
+                        let frame = element.frame
+                        if frame.midY <= visible.minY + 12 { downward = false }
+                        else if frame.midY >= visible.maxY - 12 { downward = true }
                     }
-                    if tabs.firstMatch.exists {
-                        let tabBar = tabs.firstMatch.frame
-                        if visible.intersects(tabBar) && tabBar.minY > visible.minY {
-                            visible.size.height = min(visible.height, tabBar.minY - visible.minY)
-                        }
-                    }
-                    XCTAssertTrue(!visible.isNull && visible.height > 100, "Usable scrolling viewport missing: \(context)")
-                    let x = visible.minX + min(22, visible.width * 0.12)
-                    let top = visible.minY + visible.height * 0.30
-                    let bottom = visible.minY + visible.height * 0.81
-                    let origin = app.coordinate(withNormalizedOffset: .zero)
+                    let x = visible.minX + min(22,visible.width * 0.12)
+                    let top = visible.minY + visible.height * 0.25
+                    let bottom = visible.minY + visible.height * 0.82
+                    let origin = app.coordinate(withNormalizedOffset:.zero)
                     func point(_ y: CGFloat) -> XCUICoordinate {
-                        origin.withOffset(CGVector(dx:x - app.frame.minX,dy:y - app.frame.minY))
+                        origin.withOffset(CGVector(dx:x-app.frame.minX,dy:y-app.frame.minY))
                     }
                     point(downward ? bottom : top).press(forDuration:0.04,thenDragTo:point(downward ? top : bottom))
                 }
             }
-            XCTAssertTrue(targetReady(), "Control not reachable: \(context)\n\(app.debugDescription)")
+            XCTAssertTrue(targetReady(),"Control not reachable: \(context)\n\(app.debugDescription)")
         }
         func requireKeyboardDismissed(_ context: String) {
             let finished = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:app.keyboards.firstMatch)
@@ -233,7 +260,15 @@ final class DisposableThemeSmoke: XCTestCase {
             }
         }
         func write(_ field: XCUIElement, value: String) {
+            reveal(field,in:scroll(),context:"Visible HEX field",downFirst:false)
             field.tap()
+            let keyboard = app.keyboards.firstMatch
+            if !keyboard.waitForExistence(timeout:4) {
+                // One real focus retry only, after positioning within the visible content.
+                reveal(field,in:scroll(),context:"HEX field focus",downFirst:false)
+                field.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
+            }
+            XCTAssertTrue(keyboard.waitForExistence(timeout:6),"HEX field did not acquire visible keyboard focus: \(app.debugDescription)")
             let existing = field.value as? String ?? ""
             field.typeText(String(repeating:XCUIKeyboardKey.delete.rawValue,count:existing.count) + value)
         }
@@ -258,11 +293,11 @@ final class DisposableThemeSmoke: XCTestCase {
             let viewport = scroll()
             reveal(canvas,in:viewport,context:"Visible in-flow preview",downFirst:false,requireHittable:false)
             let before = canvas.frame
-            let visible = before.intersection(viewport.frame).intersection(app.frame)
+            let visible = before.intersection(usableViewport(viewport))
             XCTAssertTrue(!visible.isNull && visible.height > 100,"Preview canvas has no usable gesture area")
             _ = capture("Preview before content-origin swipe")
             let start = CGPoint(x:visible.midX,y:visible.minY + visible.height * 0.72)
-            let endY = max(viewport.frame.minY + 40,start.y - min(230,visible.height * 0.68))
+            let endY = max(usableViewport(viewport).minY + 16,start.y - min(230,visible.height * 0.68))
             XCTAssertGreaterThan(start.y-endY,70,"Insufficient canvas-origin drag distance")
             let origin = app.coordinate(withNormalizedOffset:.zero)
             func coordinate(_ p: CGPoint) -> XCUICoordinate {
