@@ -1,38 +1,5 @@
 import Foundation
 import Combine
-import CoreData
-
-public extension FavoriteKey {
-    /// Call from the managed object's own context queue; return a value snapshot
-    /// only, not the object or an object ID. A transient app without its source
-    /// identity cannot be bookmarked against an invented fallback key.
-    init?(storeApp: StoreApp) {
-        guard !storeApp.isDeleted, let sourceIdentifier = storeApp.sourceIdentifier,
-              let source = storeApp.source, !source.isDeleted,
-              sourceIdentifier.utf8.elementsEqual(source.identifier.utf8)
-        else { return nil }
-        self.init(sourceIdentifier:sourceIdentifier, bundleIdentifier:storeApp.bundleIdentifier)
-        guard FavoriteValidation.canUseKey(self) else { return nil }
-    }
-}
-
-public extension FavoriteRecord {
-    /// Same context requirement as FavoriteKey; metadata is display-only.
-    init?(storeApp: StoreApp) {
-        guard let key = FavoriteKey(storeApp:storeApp), let source = storeApp.source else { return nil }
-        let latest = storeApp.latestAvailableVersion
-        let date = latest?.date ?? storeApp.versionDate
-        let updated = date.flatMap { FavoriteValidation.isDateValid($0) ? $0 : nil }
-        self.init(id:key,
-                  name: FavoriteValidation.snapshotText(storeApp.name,maxBytes:512) ??
-                        FavoriteValidation.snapshotText(key.bundleIdentifier,maxBytes:512) ?? "App",
-                  sourceName: FavoriteValidation.snapshotText(source.name,maxBytes:512) ??
-                              FavoriteValidation.snapshotText(key.sourceIdentifier,maxBytes:512) ?? "Source",
-                  version: FavoriteValidation.snapshotText(latest?.version ?? storeApp.version,maxBytes:256),
-                  iconURL: FavoriteValidation.safeLocalIcon(storeApp.iconURL),
-                  savedAt:Date(), updatedAt:updated)
-    }
-}
 
 @MainActor
 public final class FavoritesManager: ObservableObject {
@@ -44,20 +11,39 @@ public final class FavoritesManager: ObservableObject {
     @Published public private(set) var loadError: FavoritesError?
     private var keys = Set<FavoriteKey>()
     private var store: FavoritesStore?
+    private let resolveStore: () throws -> FavoritesStore
 
-    private init() { reload() }
+    private convenience init() {
+        self.init(storeResolver: Self.resolveDefaultStore)
+    }
+
+    /// The actual initial-load path is also exercised with isolated storage
+    /// in regression tests. Never broadcast while the static shared accessor
+    /// is constructing its singleton; NotificationCenter delivery is synchronous.
+    init(storeResolver: @escaping () throws -> FavoritesStore) {
+        self.resolveStore = storeResolver
+        self.load(notifyObservers: false)
+    }
+
+    private nonisolated static func resolveDefaultStore() throws -> FavoritesStore {
+        let folder = try FileManager.default.url(for:.applicationSupportDirectory, in:.userDomainMask,
+                                                 appropriateFor:nil, create:true)
+            .appendingPathComponent("SideStoreFavorites", isDirectory:true)
+        return FavoritesStore(url: folder.appendingPathComponent("Favorites-v1.json", isDirectory:false))
+    }
 
     /// Retry a failed load without deleting or resetting the existing file.
     public func reload() {
+        self.load(notifyObservers: true)
+    }
+
+    private func load(notifyObservers: Bool) {
         do {
-            let folder = try FileManager.default.url(for:.applicationSupportDirectory, in:.userDomainMask,
-                                                     appropriateFor:nil, create:true)
-                .appendingPathComponent("SideStoreFavorites", isDirectory:true)
-            let resolved = FavoritesStore(url: folder.appendingPathComponent("Favorites-v1.json", isDirectory:false))
+            let resolved = try resolveStore()
             let loaded = try resolved.load()
             store = resolved
             loadError = nil
-            publish(loaded)
+            publish(loaded, notifyObservers: notifyObservers)
         } catch let error as FavoritesError {
             loadError = error
         } catch {
@@ -124,9 +110,11 @@ public final class FavoritesManager: ObservableObject {
         publish(next)
     }
 
-    private func publish(_ next: [FavoriteRecord]) {
+    private func publish(_ next: [FavoriteRecord], notifyObservers: Bool = true) {
         keys = Set(next.map(\.id))
         records = next
-        NotificationCenter.default.post(name:Self.changedNotification, object:self)
+        if notifyObservers {
+            NotificationCenter.default.post(name:Self.changedNotification, object:self)
+        }
     }
 }
