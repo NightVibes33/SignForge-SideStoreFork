@@ -101,6 +101,7 @@ class AppBannerView: NibView
         self.accessibilityElements = [self.accessibilityView, self.button].compactMap { $0 }
         
         NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         self.applyCatalogTheme()
         self.betaBadgeView.isHidden = true
         

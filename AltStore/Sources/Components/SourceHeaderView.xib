@@ -13,6 +13,8 @@
             <connections>
                 <outlet property="iconImageView" destination="rfC-wI-8JY" id="1FW-GN-WDa"/>
                 <outlet property="subtitleLabel" destination="IUL-qI-QAg" id="RyD-ax-OtJ"/>
+                <outlet property="subtitleVibrancy" destination="7WA-03-aKF" id="u1N-kh-Tv7"/>
+                <outlet property="websiteVibrancy" destination="Sgm-uO-rMs" id="k4S-Mp-yq6"/>
                 <outlet property="titleLabel" destination="FsG-Wm-6xP" id="huW-re-9G0"/>
                 <outlet property="websiteButton" destination="cDF-t8-8Ri" id="6YC-OT-StI"/>
                 <outlet property="websiteButtonContainerView" destination="kyG-Ne-9eG" id="eH9-eb-iEe"/>

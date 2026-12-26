@@ -17,6 +17,8 @@ class SourceHeaderView: NibView
     @IBOutlet private(set) var iconImageView: UIImageView!
     @IBOutlet private(set) var websiteButton: UIButton!
     
+    @IBOutlet private var subtitleVibrancy: UIVisualEffectView?
+    @IBOutlet private var websiteVibrancy: UIVisualEffectView?
     @IBOutlet private var websiteContentView: UIView!
     @IBOutlet private var websiteButtonContainerView: UIView!
     @IBOutlet private var websiteImageView: UIImageView!
@@ -43,6 +45,7 @@ class SourceHeaderView: NibView
         self.layer.cornerRadius = 22
         
         NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: ThemeManager.themeDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogThemeChanged(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         self.refreshTheme()
         self.iconImageView.clipsToBounds = true
         
@@ -70,6 +73,8 @@ class SourceHeaderView: NibView
     
     @objc private func catalogThemeChanged(_ notification: Notification) { refreshTheme() }
     private func refreshTheme() {
+        subtitleVibrancy?.effect = nil
+        websiteVibrancy?.effect = nil
         titleLabel.textColor = .themeText
         subtitleLabel.textColor = .themeSecondaryText
         websiteButton.tintColor = .themePrimary

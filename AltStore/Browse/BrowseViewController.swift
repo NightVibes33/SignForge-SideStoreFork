@@ -648,7 +648,8 @@ private extension BrowseViewController
         appearance.configureWithTintColor(.themePrimary)
         
         let edgeAppearance = appearance.copy()
-        edgeAppearance.configureWithTransparentBackground()
+        // The top of Browse must use the selected navigation surface too.
+        edgeAppearance.backgroundColor = .themeNavigation
         
         self.navigationItem.standardAppearance = appearance
         self.navigationItem.scrollEdgeAppearance = edgeAppearance
