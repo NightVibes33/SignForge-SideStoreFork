@@ -225,33 +225,45 @@ struct ThemePickerView: View {
     }
 
     private var presetControls: some View {
-        DisclosureGroup(isExpanded: $showPresets) {
-            ForEach(ThemePreset.presets) { preset in
-                SwiftUI.Button {
-                    theme.applyPreset(preset)
-                } label: {
-                    HStack(spacing: 12) {
-                        HStack(spacing: -3) {
-                            ForEach([ThemeColorRole.primary, .secondary, .background], id: \.rawValue) { role in
-                                Circle().fill(themeColor((editDark ? preset.configuration.dark : preset.configuration.light)[role]))
-                                    .frame(width: 16, height: 16)
-                                    .overlay(Circle().strokeBorder(quietInk.opacity(0.45), lineWidth: 1))
-                            }
-                        }.accessibilityHidden(true)
-                        Text(preset.name)
-                        Spacer()
-                        if preset.configuration.light == theme.configuration.light &&
-                            preset.configuration.dark == theme.configuration.dark {
-                            Image(systemName: "checkmark").accessibilityLabel("Selected")
-                        }
-                    }
-                    .foregroundColor(ink).frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("theme.preset.\(preset.id)")
+        VStack(alignment: .leading, spacing: 6) {
+            SwiftUI.Button {
+                showPresets.toggle()
+            } label: {
+                HStack {
+                    Text("Choose a preset")
+                    Spacer()
+                    Image(systemName: showPresets ? "chevron.up" : "chevron.down")
+                        .accessibilityHidden(true)
+                }.foregroundColor(actionInk).frame(minHeight: 44)
             }
-        } label: {
-            Text("Choose a preset").foregroundColor(actionInk)
+            .accessibilityValue(showPresets ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("theme.presets.toggle")
+            if showPresets {
+                ForEach(ThemePreset.presets) { preset in
+                    SwiftUI.Button {
+                        theme.applyPreset(preset)
+                    } label: {
+                        HStack(spacing: 12) {
+                            HStack(spacing: -3) {
+                                ForEach([ThemeColorRole.primary, .secondary, .background], id: \.rawValue) { role in
+                                    Circle().fill(themeColor((editDark ? preset.configuration.dark : preset.configuration.light)[role]))
+                                        .frame(width: 16, height: 16)
+                                        .overlay(Circle().strokeBorder(quietInk.opacity(0.45), lineWidth: 1))
+                                }
+                            }.accessibilityHidden(true)
+                            Text(preset.name)
+                            Spacer()
+                            if preset.configuration.light == theme.configuration.light &&
+                                preset.configuration.dark == theme.configuration.dark {
+                                Image(systemName: "checkmark").accessibilityLabel("Selected")
+                            }
+                        }
+                        .foregroundColor(ink).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("theme.preset.\(preset.id)")
+                }
+            }
         }
     }
 
