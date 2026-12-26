@@ -211,13 +211,21 @@ final class AppManager: ObservableObject, @unchecked Sendable
 
         // Wait for fetch to finish before saving context to make
         // sure there isn't already a source with this identifier.
-        let sourceExists = try await fetchedSource.isAdded()
+        let resolvedSource = try await fetchedSource
+        let sourceExists = try await resolvedSource.isAdded()
         
         // This is just a sanity check, so pass nil for existingSource to keep code simple.
         guard !sourceExists else { throw SourceError.duplicate(source, existingSource: nil) }
         
         try await context.performAsync {
+            // This is the fetched object in the committing context, not the
+            // transient preview. Do not timestamp an existing/merged source.
+            let sourceID = resolvedSource.identifier
+            let wasInserted = resolvedSource.isInserted
             try context.save()
+            if wasInserted {
+                SourceAddedDates.recordCommittedAdd(sourceID)
+            }
         }
         
         NotificationCenter.default.post(name: AppManager.didAddSourceNotification, object: source)
@@ -242,6 +250,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
             
             context.delete(source)
             try context.save()
+            SourceAddedDates.recordCommittedRemoval(sourceID)
         }
         
         NotificationCenter.default.post(name: AppManager.didRemoveSourceNotification, object: source)
