@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit c5492078c591f5777bc77318b13502c514ed4cb4. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit b1d63e9d95be0749247883710c2b7a34c5facdca. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -1113,6 +1113,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.iamgasgass.iloaderx-07675004c46a.png",
       "category": "Sideloading",
       "versions": [
+        {
+          "version": "e0ad758bb37e7406e185352ccb90a0ff2b0bdbe6",
+          "date": "2026-12-26T12:17:34Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-c3280a565e64904b82daa079694428b3-e0ad758bb37e7406e185352ccb90a0ff2b0bdbe6-e51925ffc70e.tipa",
+          "size": 27024182,
+          "buildVersion": "100",
+          "sha256": "e51925ffc70e8e49d5ed9bd483c328fee1ff0e614e2ed3f50c76fbfedc007584"
+        },
         {
           "version": "f55bb44c74b25ddc4aa2d6aff0d9e22c0c9f0a81",
           "date": "2026-12-26T11:42:05Z",
@@ -8868,6 +8876,12 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ani.baka-5fac01f0fecd.png",
       "category": "Movies",
       "versions": [
+        {
+          "version": "5.3.1",
+          "date": "2026-12-26T12:26:21Z",
+          "downloadURL": "https://github.com/AniBakaBaka/AniBaka/releases/download/5.3.1%2B261226/baka-5.3.1%2B261226-ios-unsigned.ipa",
+          "size": 22595812
+        },
         {
           "version": "5.3.0",
           "date": "2026-12-12T12:32:00Z",
