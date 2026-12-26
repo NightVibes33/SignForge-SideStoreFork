@@ -1,0 +1,105 @@
+name: Actual UIKit delegate runtime probe (old versus fixed)
+on:
+  push:
+    branches: [audit/browse-uikit-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Inspect actual Xcode and simulator runtimes
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/sim-runtimes.json"
+          xcrun simctl list devicetypes -j > "$RUNNER_TEMP/sim-types.json"
+          xcrun simctl list devices available
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          runtimes = json.loads((root / "sim-runtimes.json").read_text())["runtimes"]
+          runtimes = [x for x in runtimes if x["isAvailable"] and ".iOS-" in x["identifier"]]
+          print("Available iOS runtimes:", [(x["name"], x["identifier"]) for x in runtimes])
+          if not runtimes: raise SystemExit("No available iOS simulator runtime")
+          runtime = max(runtimes, key=lambda x: tuple(map(int, x["version"].split("."))))
+          types = json.loads((root / "sim-types.json").read_text())["devicetypes"]
+          iphones = [x for x in types if x["name"].startswith("iPhone")]
+          if not iphones: raise SystemExit("No iPhone simulator device type")
+          # Prefer the same model family as the user's phone.
+          preferred = [x for x in iphones if x["name"] == "iPhone 16"]
+          device = (preferred or iphones)[-1]
+          print("Selected disposable simulator:", device["name"], runtime["name"])
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              print("SMOKE_RUNTIME=" + runtime["identifier"], file=f)
+              print("SMOKE_TYPE=" + device["identifier"], file=f)
+          PY
+      - name: Build tiny simulator app from exact shipping delegate methods
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-results
+          app="$RUNNER_TEMP/UIKitDelegateProbe.app"
+          mkdir "$app"
+          python3 scripts/tests/simulator/generate-callback-probe.py "$RUNNER_TEMP/probe.swift"
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$sdk" \
+            -parse-as-library "$RUNNER_TEMP/probe.swift" -o "$app/UIKitDelegateProbe"
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib,sys
+          with open(sys.argv[1],"wb") as f:
+              plistlib.dump(dict(CFBundleExecutable="UIKitDelegateProbe", CFBundleIdentifier="com.nightvibes33.UIKitDelegateProbe", CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1", CFBundleSupportedPlatforms=["iPhoneSimulator"], MinimumOSVersion="17.0", CFBundleName="UIKitDelegateProbe", UILaunchScreen={}), f)
+          PY
+          # Standard simulator-only local fixture signing; not the SideStore app or user devices.
+          codesign --force --sign - "$app"
+      - name: Exercise old and fixed method bodies in actual UIKit
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl create "UIKitDelegateProbe-${GITHUB_RUN_ID}" "$SMOKE_TYPE" "$SMOKE_RUNTIME")"
+          echo "$udid" > "$RUNNER_TEMP/created-smoke-uuid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          bundle=com.nightvibes33.UIKitDelegateProbe
+          xcrun simctl install "$udid" "$RUNNER_TEMP/UIKitDelegateProbe.app"
+          for variant in FeaturedOld BrowseOld FeaturedFixed BrowseFixed; do
+            echo "=== $variant ==="
+            xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$variant" || true
+            sleep 5
+            xcrun simctl spawn "$udid" log show --last 1m --style compact --predicate 'process == "UIKitDelegateProbe"' > "smoke-results/$variant.log"
+            grep "PROBE_BEGIN $variant" "smoke-results/$variant.log"
+            # Do not accept a selector error left by an earlier fixture process.
+            awk -v token="PROBE_BEGIN $variant" 'index($0,token) {recent=1} recent {print}' "smoke-results/$variant.log" > "smoke-results/$variant-current.log"
+            if [[ "$variant" == *Fixed ]]; then
+              grep "PROBE_DONE $variant" "smoke-results/$variant.log"
+            else
+              if grep "PROBE_DONE $variant" "smoke-results/$variant.log"; then
+                echo "The old callback survived on this simulator runtime; the physical device crash was not reproduced here"
+                exit 1
+              fi
+              grep "unrecognized selector" "smoke-results/$variant-current.log" | grep 'scrollViewDidScroll:'
+            fi
+            xcrun simctl terminate "$udid" "$bundle" || true
+          done
+          echo "PASS: both exact old callback bodies reproduced the UIKit crash, both fixed bodies completed"
+      - name: Collect simulator application logs and close only created simulator
+        if: always()
+        run: |
+          mkdir -p smoke-results
+          if [ -f "$RUNNER_TEMP/created-smoke-uuid" ]; then
+            udid="$(cat "$RUNNER_TEMP/created-smoke-uuid")"
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl delete "$udid" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uikit-runtime-probe-results
+          path: smoke-results/
+          if-no-files-found: warn
