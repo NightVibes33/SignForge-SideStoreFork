@@ -74,14 +74,24 @@ final class DisposableThemeSmoke: XCTestCase {
         func id(_ identifier: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier:identifier).firstMatch
         }
-        func reveal(_ element: XCUIElement, in scroll: XCUIElement, context: String, downFirst: Bool = true) {
-            if element.exists && element.isHittable { return }
+        func reveal(_ element: XCUIElement, in scroll: XCUIElement, context: String, downFirst: Bool = true, requireHittable: Bool = true) {
+            func targetReady() -> Bool {
+                guard element.exists else { return false }
+                if requireHittable { return element.isHittable }
+                // Static previews deliberately do not accept touches. Require
+                // an actual visible frame instead of pretending they are tappable.
+                let extent = element.frame
+                let visible = extent.intersection(app.frame).intersection(scroll.frame)
+                return !visible.isNull && visible.width >= min(100,extent.width * 0.8)
+                    && visible.height >= min(100,extent.height * 0.8)
+            }
+            if targetReady() { return }
             // Keep both ends of the drag inside the visible scroll content. A full
             // scroll.swipeDown() can start at a navigation/sheet edge and dismiss it.
             // Exclude the real keyboard and tab bar from the gesture viewport.
             for downward in [downFirst,!downFirst] {
                 for _ in 0..<15 {
-                    if element.exists && element.isHittable { return }
+                    if targetReady() { return }
                     XCTAssertTrue(scroll.exists, "Scroll container missing: \(context)\n\(app.debugDescription)")
                     var visible = scroll.frame.intersection(app.frame)
                     if app.keyboards.firstMatch.exists {
@@ -107,7 +117,7 @@ final class DisposableThemeSmoke: XCTestCase {
                     point(downward ? bottom : top).press(forDuration:0.04,thenDragTo:point(downward ? top : bottom))
                 }
             }
-            XCTAssertTrue(element.exists && element.isHittable, "Control not reachable: \(context)\n\(app.debugDescription)")
+            XCTAssertTrue(targetReady(), "Control not reachable: \(context)\n\(app.debugDescription)")
         }
         func requireKeyboardDismissed(_ context: String) {
             let finished = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:app.keyboards.firstMatch)
@@ -185,8 +195,31 @@ final class DisposableThemeSmoke: XCTestCase {
             Thread.sleep(forTimeInterval:0.8)
             XCTAssertEqual(app.state,.runningForeground,"App left foreground on \(name)")
         }
+        func requirePreviewScrollsWithPage() {
+            let canvas = id("theme.preview.canvas")
+            let viewport = scroll()
+            reveal(canvas,in:viewport,context:"Visible in-flow preview",downFirst:false,requireHittable:false)
+            let before = canvas.frame
+            let visible = before.intersection(viewport.frame).intersection(app.frame)
+            XCTAssertTrue(!visible.isNull && visible.height > 100,"Preview canvas has no usable gesture area")
+            _ = capture("Preview before content-origin swipe")
+            let start = CGPoint(x:visible.midX,y:visible.minY + visible.height * 0.72)
+            let endY = max(viewport.frame.minY + 40,start.y - min(230,visible.height * 0.68))
+            XCTAssertGreaterThan(start.y-endY,70,"Insufficient canvas-origin drag distance")
+            let origin = app.coordinate(withNormalizedOffset:.zero)
+            func coordinate(_ p: CGPoint) -> XCUICoordinate {
+                origin.withOffset(CGVector(dx:p.x-app.frame.minX,dy:p.y-app.frame.minY))
+            }
+            coordinate(start).press(forDuration:0.04,thenDragTo:coordinate(CGPoint(x:start.x,y:endY)))
+            XCTAssertTrue(app.buttons["appearance.dismissThemeEditor"].exists,"Preview gesture exited editor")
+            let after = canvas.exists ? canvas.frame.minY : -CGFloat.greatestFiniteMagnitude
+            _ = capture("Preview after content-origin swipe")
+            XCTAssertLessThan(after,before.minY-30,"Preview stayed pinned or captured vertical scrolling")
+            reveal(id("theme.editPalette"),in:viewport,context:"Palette reachable after preview-origin swipe")
+        }
         let customColor = (216,242,218)
         openThemeEditor()
+        requirePreviewScrollsWithPage()
         setPreview(expanded:false)
         menu("theme.appearance",choose:"Light")
         menu("theme.glassStyle",choose:"Regular")
@@ -196,9 +229,20 @@ final class DisposableThemeSmoke: XCTestCase {
         let borders = app.switches["theme.newsBorders"]
         reveal(borders,in:scroll(),context:"News borders",downFirst:false)
         let initialBorders = borders.value as? String
-        borders.tap()
+        XCTAssertTrue(initialBorders == "0" || initialBorders == "1","Unexpected News border state")
+        let expectedBorders = initialBorders == "1" ? "0" : "1"
+        _ = capture("Before tapping actual News border switch")
+        print("News border switch frame: \(borders.frame); before: \(String(describing:initialBorders))")
+        // SwiftUI's accessibility Switch can span its label and trailing control.
+        // Tap the actual switch thumb/track rather than the center of the label row.
+        borders.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap()
+        let changedBorders = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",expectedBorders),object:borders)
+        let borderResult = XCTWaiter.wait(for:[changedBorders],timeout:10)
         let savedBorders = borders.value as? String
+        _ = capture("After tapping actual News border switch")
         XCTAssertNotNil(savedBorders)
+        XCTAssertEqual(borderResult,.completed,"News border switch did not change after tapping its actual trailing control. Before \(String(describing:initialBorders)), after \(String(describing:savedBorders)); \(app.debugDescription)")
+        XCTAssertEqual(savedBorders,expectedBorders)
         XCTAssertNotEqual(initialBorders,savedBorders,"News border switch did not change")
         let opacity = app.sliders["theme.materialOpacity"]
         reveal(opacity,in:scroll(),context:"Material opacity",downFirst:false)
@@ -209,6 +253,24 @@ final class DisposableThemeSmoke: XCTestCase {
         setPreview(expanded:true)
         menu("theme.preview.screen",choose:"Sources")
         _ = capture("Live Sources preview and appearance controls")
+        let full = app.buttons["theme.preview.openFull"]
+        reveal(full,in:scroll(),context:"Full-screen preview",downFirst:false)
+        full.tap()
+        let closeFull = app.buttons["theme.preview.full.close"]
+        XCTAssertTrue(closeFull.waitForExistence(timeout:15))
+        XCTAssertTrue(id("theme.preview.full.palette").exists)
+        XCTAssertTrue(id("theme.preview.full.layout").exists)
+        for (key,title,heading) in [("browse","Browse","Recently Updated"),("myApps","My Apps","No Updates Available")] {
+            let identified = app.tabBars.buttons["theme.preview.full.tab.\(key)"]
+            let tab = identified.exists ? identified : app.tabBars.buttons[title].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout:10))
+            tab.tap()
+            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout:10),"Native preview page unavailable: \(title)")
+            XCTAssertTrue(closeFull.exists,"Left isolated preview unexpectedly")
+            _ = capture("Full-screen preview – \(title)")
+        }
+        closeFull.tap()
+        XCTAssertTrue(id("theme.appearance").waitForExistence(timeout:15),"Could not return from isolated preview")
         setPreview(expanded:false)
 
         let presets = app.buttons["theme.presets.toggle"]
@@ -244,7 +306,7 @@ final class DisposableThemeSmoke: XCTestCase {
         setPreview(expanded:true)
         menu("theme.preview.screen",choose:"My Apps")
         let preview = id("theme.preview.canvas")
-        reveal(preview,in:scroll(),context:"My Apps expiration badge preview",downFirst:false)
+        reveal(preview,in:scroll(),context:"My Apps expiration badge preview",downFirst:false,requireHittable:false)
         XCTAssertGreaterThan(colorPixels(capture("Custom expiration badge in My Apps preview"),(230,43,255)),10,
                              "Updated healthy expiry tint not visible in preview")
         setPreview(expanded:false)
@@ -308,7 +370,7 @@ final class DisposableThemeSmoke: XCTestCase {
         closeThemeEditor()
         visit("Browse")
         XCTAssertGreaterThan(colorPixels(capture("Restored saved theme on Browse"),customColor),80,"Saved-theme application did not restore global palette")
-        print("PASS: real UI editor, invalid/valid HEX, keyboard dismissal, preset, Regular/Clear glass, News borders, preview expansion, saved library, 5 actual tabs, heading, relaunch, AMOLED, restore.")
+        print("PASS: real UI editor, invalid/valid HEX, keyboard dismissal, preset, Regular/Clear glass, News borders, preview-origin scrolling, full-screen native preview, saved library, 5 actual tabs, heading, relaunch, AMOLED, restore.")
         #else
         throw XCTSkip("This smoke test is simulator-only.")
         #endif
