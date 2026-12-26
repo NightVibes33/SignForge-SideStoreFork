@@ -51,9 +51,69 @@ enum BackupImportTransaction {
         }
     }
 
+    private struct Checkpoint: Codable {
+        let currentName: String
+        let previousName: String
+        let original: String
+        let incoming: String
+        let previous: String?
+    }
+
+    private static let operationLock = NSRecursiveLock()
+    private static func identity(_ url: URL, _ manager: FileManager) throws -> String {
+        var info = stat()
+        let result: Int32 = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return EINVAL }
+            return Darwin.lstat(path, &info) == 0 ? 0 : errno
+        }
+        guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { throw CocoaError(.fileReadCorruptFile) }
+        return "\(info.st_dev):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
+    }
+
+    // Only finish an interrupted first swap when all recorded directory identities
+    // still match. Older unjournaled stages, external changes and ambiguous stages
+    // are preserved, never recursively cleaned up on startup.
+    static func recoverInterrupted(current: URL, previous: URL, manager: FileManager = .default) throws {
+        operationLock.lock()
+        defer { operationLock.unlock() }
+        let parent = current.deletingLastPathComponent()
+        guard manager.fileExists(atPath: parent.path) else { return }
+        let stages = try manager.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        for stage in stages where stage.lastPathComponent.hasPrefix(".import-backup-") {
+            guard UUID(uuidString: String(stage.lastPathComponent.dropFirst(".import-backup-".count))) != nil,
+                  let attrs = try? stage.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  attrs.isDirectory == true, attrs.isSymbolicLink != true else { continue }
+            let journal = stage.appendingPathComponent("checkpoint.json")
+            guard let data = try? Data(contentsOf: journal),
+                  let record = try? JSONDecoder().decode(Checkpoint.self, from: data),
+                  record.currentName == current.lastPathComponent, record.previousName == previous.lastPathComponent else { continue }
+            let candidate = stage.appendingPathComponent("snapshot")
+            guard (try? identity(current, manager)) == record.incoming,
+                  (try? identity(candidate, manager)) == record.original else { continue }
+            if let expected = record.previous {
+                guard (try? identity(previous, manager)) == expected else {
+                    throw RecoveryNeeded(preservedDirectory: stage)
+                }
+                try exchange(candidate, previous)
+                // candidate now holds the older backup. Leave this recovery
+                // directory intact; it is not treated as cache.
+            } else {
+                guard !manager.fileExists(atPath: previous.path) else { throw RecoveryNeeded(preservedDirectory: stage) }
+                try manager.moveItem(at: candidate, to: previous)
+            }
+            // Keep the stranded snapshot, but retire the journal so it cannot
+            // be confused with another transaction after later inode reuse.
+            try manager.moveItem(at: journal, to: stage.appendingPathComponent("recovered-checkpoint.json"))
+        }
+    }
+
     static func replace(current: URL, previous: URL, manager: FileManager = .default,
                         exchange swap: (URL, URL) throws -> Void = BackupImportTransaction.exchange,
                         write: (URL) throws -> Void) throws {
+        operationLock.lock()
+        defer { operationLock.unlock() }
+        try recoverInterrupted(current: current, previous: previous, manager: manager)
         let parent = current.deletingLastPathComponent()
         try manager.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appendingPathComponent(".import-backup-\(UUID().uuidString)", isDirectory: true)
@@ -70,6 +130,12 @@ enum BackupImportTransaction {
             return  // Preserve an existing N−1 when there is no current backup.
         }
 
+        // Persist what each atomic name currently identifies before switching it.
+        // Recovery never trusts absolute paths in a journal.
+        let record = try Checkpoint(currentName: current.lastPathComponent, previousName: previous.lastPathComponent,
+                                    original: identity(current, manager), incoming: identity(candidate, manager),
+                                    previous: manager.fileExists(atPath: previous.path) ? identity(previous, manager) : nil)
+        try JSONEncoder().encode(record).write(to: staging.appendingPathComponent("checkpoint.json"), options: .atomic)
         try swap(candidate, current)  // candidate now contains the old current.
         do {
             if manager.fileExists(atPath: previous.path) {

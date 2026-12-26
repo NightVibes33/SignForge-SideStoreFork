@@ -34,6 +34,9 @@ with tempfile.TemporaryDirectory() as temp:
         + imports[imports.index("enum IPAImportStaging"):imports.index("// MARK: - End local import staging")]
         + console[console.index("enum ConsoleLogFile"):console.index("// MARK: - End console log file")]
         + streams[streams.index("public protocol OutputStream"):streams.index("// NOTE:")])
+    temp_policy = (root / "SideStore/Core/Operations/StandaloneOperations/ClearAppCacheOperation.swift").read_text()
+    with more.open("a") as out:
+        out.write(temp_policy[temp_policy.index("enum TemporaryCachePolicy"):temp_policy.index("// MARK: - End temporary cleanup policy")])
     prefetch = (root / "AltStore/Core/DataSources/CellContentPrefetchingDataSource.swift").read_text()
     with more.open("a") as out:
         out.write(prefetch[prefetch.index("@MainActor\nfunc visiblePrefetchResult"):prefetch.index("// MARK: - End displayed prefetch outcome")])

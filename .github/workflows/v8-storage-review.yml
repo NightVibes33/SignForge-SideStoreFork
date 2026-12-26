@@ -1,0 +1,18 @@
+name: V8 snapshot recovery
+on:
+  push:
+    branches: [audit/v8-storage-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/v7-storage/run.py
+      - run: python3 scripts/tests/v8-storage/run.py
+      - run: python3 Tests/UIReliability/run.py

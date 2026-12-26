@@ -41,6 +41,11 @@ try write("current", dir: current)
 do { try BackupSnapshotPromotion.promote(previous: previous, current: current); fatalError("missing previous must fail") }
 catch { check(try read(current) == "current", "missing source erased current") }
 try write("prior", dir: previous)
+do { try BackupSnapshotPromotion.promote(previous: previous, current: current); fatalError("invalid directory replaced a valid current") }
+catch { check(try read(current) == "current", "invalid layout erased prior current") }
+for required in ["App/Documents", "App/Library"] {
+    try fm.createDirectory(at: previous.appendingPathComponent(required), withIntermediateDirectories: true)
+}
 try write("old-only", dir: current, at: "old.txt")
 try BackupSnapshotPromotion.promote(previous: previous, current: current)
 check(try read(current) == "prior", "promotion did not replace")

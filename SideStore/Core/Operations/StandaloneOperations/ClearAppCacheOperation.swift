@@ -221,10 +221,20 @@ extension NSFileCoordinator {
 
 // MARK: - Temporary cleanup policy
 enum TemporaryCachePolicy {
+    // All pending Files exports from this process use this namespace until the
+    // picker finishes. Abandoned exports from a previous process remain reclaimable.
+    private static let exportPrefix = "SideStore-backup-export-" + UUID().uuidString + "-"
+    static func newBackupExportDirectory(in parent: URL) -> URL {
+        parent.appendingPathComponent(exportPrefix + UUID().uuidString, isDirectory: true)
+    }
+    static func isCurrentExportDirectory(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return name.hasPrefix(exportPrefix) && UUID(uuidString: String(name.dropFirst(exportPrefix.count))) != nil
+    }
     static func clearableItems(in directory: URL, fileManager: FileManager = .default) throws -> [URL] {
         try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
                                             options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles])
-            .filter { !IPAImportStaging.isStagedDirectory($0) }
+            .filter { !IPAImportStaging.isStagedDirectory($0) && !isCurrentExportDirectory($0) }
     }
 }
 // MARK: - End temporary cleanup policy
@@ -232,6 +242,9 @@ enum TemporaryCachePolicy {
 enum BackupDirectoryPolicy {
     static func isOrphan(_ name: String, installed: Set<String>) -> Bool {
         // "Temp" is the live staging area written by SideBackup, not an uninstalled app.
-        return name != "Temp" && !installed.contains(name)
+        if name == "Temp" || installed.contains(name) { return false }
+        // ImportExport rotates the previous usable snapshot to '<bundle-id>.bak'.
+        if name.hasSuffix(".bak") && installed.contains(String(name.dropLast(4))) { return false }
+        return true
     }
 }

@@ -24,6 +24,7 @@ import Nuke
 // atomically exchange directory names so readers never see a missing/partial backup.
 enum BackupSnapshotPromotion {
     static func promote(previous: URL, current: URL, manager: FileManager = .default) throws {
+        try BackupImportTransaction.recoverInterrupted(current: current, previous: previous, manager: manager)
         var isDirectory: ObjCBool = false
         guard manager.fileExists(atPath: previous.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw CocoaError(.fileReadNoSuchFile)
@@ -34,6 +35,7 @@ enum BackupSnapshotPromotion {
         defer { try? manager.removeItem(at: staging) }
         let candidate = staging.appendingPathComponent("snapshot", isDirectory: true)
         try manager.copyItem(at: previous, to: candidate)
+        try BackupImportTransaction.validateAppLayout(at: candidate)
         if manager.fileExists(atPath: current.path) {
             let code: Int32 = candidate.withUnsafeFileSystemRepresentation { from in
                 current.withUnsafeFileSystemRepresentation { to in
@@ -60,7 +62,7 @@ struct BackupActionGate {
 enum BackupExportStaging {
     static func prepare(name: String, parent: URL = FileManager.default.temporaryDirectory,
                         write: (URL) throws -> Void) throws -> URL {
-        let folder = parent.appendingPathComponent("SideStore-backup-export-\(UUID().uuidString)", isDirectory: true)
+        let folder = TemporaryCachePolicy.newBackupExportDirectory(in: parent)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let fileName = name.replacingOccurrences(of: "/", with: "-")
         let output = folder.appendingPathComponent("\(fileName) Backup.zip")
