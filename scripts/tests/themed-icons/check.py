@@ -26,6 +26,16 @@ THEMED = [
     ("Ice", "Ice"),
     ("Ruby", "Ruby"),
     ("Iridescent", "Iridescent"),
+    ("Thunderstorm", "Thunderstorm"),
+    ("OceanAbyss", "Ocean Abyss"),
+    ("ObsidianEclipse", "Obsidian Eclipse"),
+    ("CyberCircuit", "Cyber Circuit"),
+    ("RoseQuartz", "Rose Quartz"),
+    ("Amethyst", "Amethyst"),
+    ("Sandstone", "Sandstone"),
+    ("Aurora", "Aurora"),
+    ("LiquidMercury", "Liquid Mercury"),
+    ("Sakura", "Sakura"),
 ]
 ORIGINAL = ["Blue", "Dark", "Honeydew", "Pride", "Sandy", "Sky", "Snow",
             "Starburst", "Storm", "Vista", "Winter"]
@@ -75,6 +85,7 @@ def verify_source():
     assert list(plist) == ["classic", "modern", "themed"]
     assert plist["classic"] == [{"name": "Original", "imageName": "App", "iconName": "AppIcon"}]
     assert plist["modern"] == [record(slug) for slug in ORIGINAL]
+    assert len(THEMED) == 20 and len({slug for slug, _ in THEMED}) == 20
     assert plist["themed"] == [record(slug, label) for slug, label in THEMED]
     icons = resource / "Icons.xcassets"
     assert (icons / "AppIcon.appiconset/Contents.json").is_file()
@@ -105,7 +116,7 @@ def verify_source():
     assert "case themed" in controller and 'case .themed: return NSLocalizedString("Themed"' in controller
     assert "self.populatedSections[indexPath.section]" in controller
     assert "self.populatedSections.compactMap" in controller
-    print("PASS: all 10 unique, opaque 1024x1024 PNGs; preview bytes match alternate icons; old choices retained.")
+    print(f"PASS: all {len(THEMED)} unique, opaque 1024x1024 PNGs; preview bytes match alternate icons; old choices retained.")
     return plist
 
 
@@ -146,7 +157,7 @@ def verify_ipa(ipa_path, source_plist):
                 names = {x.get("Name") for x in catalog if isinstance(x, dict)}
                 missing = {slug for slug, _ in THEMED} - names
                 assert not missing, f"compiled catalog is missing themed preview renditions: {missing}"
-                print("PASS: all 10 themed preview images are packaged as named asset catalog renditions.")
+                print(f"PASS: all {len(THEMED)} themed preview images are packaged as named asset catalog renditions.")
         else:
             print("NOTE: assetutil unavailable; preview metadata validated at source, not introspected in Assets.car.")
 

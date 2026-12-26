@@ -19,7 +19,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Validate all 10 new app-icon source assets
+      - name: Validate all 20 themed app-icon source assets
         run: python3 scripts/tests/themed-icons/check.py
       - name: CI failure propagation regression
         run: python3 scripts/ci/test_build_pipeline.py

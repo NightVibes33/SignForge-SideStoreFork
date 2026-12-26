@@ -186,6 +186,86 @@
 			<key>iconName</key>
 			<string>IridescentIcon</string>
 		</dict>
+		<dict>
+			<key>name</key>
+			<string>Thunderstorm</string>
+			<key>imageName</key>
+			<string>Thunderstorm</string>
+			<key>iconName</key>
+			<string>ThunderstormIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Ocean Abyss</string>
+			<key>imageName</key>
+			<string>OceanAbyss</string>
+			<key>iconName</key>
+			<string>OceanAbyssIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Obsidian Eclipse</string>
+			<key>imageName</key>
+			<string>ObsidianEclipse</string>
+			<key>iconName</key>
+			<string>ObsidianEclipseIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Cyber Circuit</string>
+			<key>imageName</key>
+			<string>CyberCircuit</string>
+			<key>iconName</key>
+			<string>CyberCircuitIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Rose Quartz</string>
+			<key>imageName</key>
+			<string>RoseQuartz</string>
+			<key>iconName</key>
+			<string>RoseQuartzIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Amethyst</string>
+			<key>imageName</key>
+			<string>Amethyst</string>
+			<key>iconName</key>
+			<string>AmethystIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Sandstone</string>
+			<key>imageName</key>
+			<string>Sandstone</string>
+			<key>iconName</key>
+			<string>SandstoneIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Aurora</string>
+			<key>imageName</key>
+			<string>Aurora</string>
+			<key>iconName</key>
+			<string>AuroraIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Liquid Mercury</string>
+			<key>imageName</key>
+			<string>LiquidMercury</string>
+			<key>iconName</key>
+			<string>LiquidMercuryIcon</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Sakura</string>
+			<key>imageName</key>
+			<string>Sakura</string>
+			<key>iconName</key>
+			<string>SakuraIcon</string>
+		</dict>
 	</array>
 </dict>
 </plist>
