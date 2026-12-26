@@ -1,0 +1,78 @@
+name: Publish verified SideStore nightly
+on:
+  push:
+    branches: [release/nightly-20261226-appearance-favorites]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-nightly-20261226-appearance-favorites
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'NightVibes33/SideStore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_SHA: 'aa98f5987bb5fcbbc17f056c29a139e0a0178b08'
+      ARCHIVE_RUN: '51896750753'
+      ARTIFACT_ID: '17893410281'
+      EXPECTED_ZIP_SHA: 'd18893d90bc8eb4a82ce97341dfd0a088485602d0cb9af437e108724d4177e76'
+      TAG: 'nightly-20261226-appearance-favorites'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'aa98f5987bb5fcbbc17f056c29a139e0a0178b08'
+          persist-credentials: false
+      - name: Validate producing run and artifact, download exact ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" > run.json
+          jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .conclusion == "success" and .run_number == 14' run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          jq -e --arg sha "$EXPECTED_SHA" --arg digest "sha256:$EXPECTED_ZIP_SHA" --arg run "$ARCHIVE_RUN" '.name == "SideStore-Nightly" and .expired == false and .workflow_run.head_sha == $sha and (.workflow_run.id|tostring) == $run and .digest == $digest' artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          printf '%s  artifact.zip\n' "$EXPECTED_ZIP_SHA" | sha256sum --check
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          with ZipFile("artifact.zip") as z:
+              assert z.namelist() == ["SideStore.ipa"], z.namelist()
+              assert z.testzip() is None
+              Path("SideStore.ipa").write_bytes(z.read("SideStore.ipa"))
+          PY
+          python3 scripts/ci/check_nightly_payload.py SideStore.ipa --commit "$EXPECTED_SHA" --run-number 14
+          sha256sum SideStore.ipa > SideStore.ipa.sha256
+      - name: Publish the verified IPA and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Community nightly from NightVibes33, based on official SideStore. This is not an upstream release.
+
+          ## What's new
+          - Faster Browse with incremental loading, large-source performance fixes, and predictive artwork caching.
+          - Favorites with real outline/filled hearts, saved-app library, search and filters, import/export, and a live optional tab.
+          - Full appearance customization, separate light/dark palettes, presets, saved themes, Liquid Glass controls and News border toggle.
+          - 20 new theme icons, selected-icon splash, improved My Apps/Settings headings, News scrolling and compact pill rendering.
+          - Inline preview no longer grabs the page while scrolling; full-screen native preview remains available.
+
+          ## Verification
+          - Exact source: [aa98f598](https://github.com/NightVibes33/SideStore/commit/aa98f5987bb5fcbbc17f056c29a139e0a0178b08).
+          - [Archive run 51896750753](https://github.com/NightVibes33/SideStore/actions/runs/51896750753): all 30 steps passed; payload identity, icon and regression checks passed.
+          - Actual simulator preview scrolling and full-screen Browse/My Apps navigation passed, as did several theme controls. Complete Favorites and process-relaunch verification remain pending; an unsigned simulator lacked the shared App Group container.
+          - This is an unsigned nightly. Sign it with your existing SideStore setup; do not uninstall or erase your source library to update.
+          - [Previous Browse Fix nightly](https://github.com/NightVibes33/SideStore/releases/tag/nightly-20261225-browse-fix) remains available for rollback.
+          NOTES
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$TAG" SideStore.ipa SideStore.ipa.sha256 --repo "$GITHUB_REPOSITORY" --target "$EXPECTED_SHA" --title "SideStore Nightly – Appearance & Favorites" --notes-file release-notes.md --prerelease --draft
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft > draft.json
+          jq -e '.isDraft and (.assets|map(.name)|sort) == ["SideStore.ipa","SideStore.ipa.sha256"]' draft.json
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isDraft,isPrerelease,assets
