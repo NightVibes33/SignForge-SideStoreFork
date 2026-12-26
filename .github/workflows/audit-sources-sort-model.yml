@@ -1,0 +1,27 @@
+name: Sources sort model
+on:
+  push:
+    branches:
+      - audit/sources-sort-model
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native sort, preference and timestamp tests
+        run: |
+          swiftc SideStore/Core/Sources/SourceSorting.swift scripts/ci/sources-sort-model/main.swift -o "$RUNNER_TEMP/sources-sort-model"
+          "$RUNNER_TEMP/sources-sort-model"
+  core-data:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native model and committed child-parent insertion test
+        run: |
+          swiftc SideStore/Core/Sources/SourceSorting.swift scripts/ci/sources-sort-model/main.swift -o "$RUNNER_TEMP/sources-sort-model"
+          "$RUNNER_TEMP/sources-sort-model"
