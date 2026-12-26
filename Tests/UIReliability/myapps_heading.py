@@ -41,7 +41,7 @@ assert "super.scrollViewDidScroll" not in scroll and "invalidateLayout(" not in 
 geometry = source[source.index("private enum MyAppsHeadingGeometry"):source.index("// MARK: - End owned My Apps heading geometry")]
 
 harness = "import Foundation\n" + geometry + """
-let policy = MyAppsHeadingGeometry.self
+private let policy = MyAppsHeadingGeometry.self
 precondition(!policy.showsInline(relativeOffset: 0, headerHeight: 60))
 precondition(!policy.showsInline(relativeOffset: 30, headerHeight: 60))
 precondition(policy.showsInline(relativeOffset: 60, headerHeight: 60))

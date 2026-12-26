@@ -25,7 +25,11 @@ assert "navigationTitleColor(for: traits)" in chrome and "bar.largeTitleTextAttr
 assert "appearance.largeTitleTextAttributes[.foregroundColor] = titleColor" in chrome
 myapps = read("AltStore/My Apps/MyAppsViewController.swift")
 assert "self.refreshMyAppsHeading()" in myapps and 'self.navigationItem.title = NSLocalizedString("My Apps"' in myapps
-assert "SideStoreChrome.navigationTitleColor(for: bar.traitCollection)" in myapps
+assert "let navTraits = self.navigationController?.navigationBar.traitCollection ?? self.traitCollection" in myapps
+assert "SideStoreChrome.navigationTitleColor(for: navTraits)" in myapps
+assert "self.navigationItem.titleView = self.inlineHeading" in myapps
+assert "MyAppsHeadingHeaderView" in myapps and "self.navigationItem.largeTitleDisplayMode = .never" in myapps
+assert "largeTitleView" not in myapps
 settings = read("AltStore/Settings/SettingsViewController.swift")
 assert "tableView.backgroundColor = .themeBackground" in settings
 assert '"settings.userCustomizations"' in settings
