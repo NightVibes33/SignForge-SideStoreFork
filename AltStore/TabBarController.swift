@@ -296,7 +296,7 @@ private extension TabBarController
         }
     }
 
-    func currentTabIdentity() -> Tab? {
+    private func currentTabIdentity() -> Tab? {
         if #available(iOS 18.0, *), self.sidebarTabsActive {
             let child = (self.selectedTab as? UITabGroup)?.selectedChild ?? self.selectedTab
             if let id = child?.identifier, let tab = Tab.allCases.first(where: { $0.identifier == id }) {
@@ -381,7 +381,7 @@ private extension TabBarController
         SideStoreChrome.updateVisibleChrome(self)
     }
 
-    func updateClassicFavorites(enabled: Bool, previous: Tab?, supportsSidebar: Bool) -> Bool {
+    private func updateClassicFavorites(enabled: Bool, previous: Tab?, supportsSidebar: Bool) -> Bool {
         let order = FavoritesTabPreference.orderedTabs(enabled: enabled, supportsSidebar: supportsSidebar)
         let controllers = order.compactMap { self.navigationControllersByIdentifier[$0.identifier] }
         guard controllers.count == order.count else { return false }
@@ -502,7 +502,7 @@ private extension TabBarController
     
     #if os(iOS)
     @available(iOS 18.0, *)
-    func makeSidebarTab(_ tab: Tab) -> UITab? {
+    private func makeSidebarTab(_ tab: Tab) -> UITab? {
         guard let viewController = self.navigationControllersByIdentifier[tab.identifier] else { return nil }
         // Asset icons and SF Symbols have different intrinsic sizes; normalize
         // to one canvas so the sidebar label layout stays unchanged.
@@ -523,7 +523,7 @@ private extension TabBarController
     }
 
     @available(iOS 18.0, *)
-    func updateSidebarFavorites(enabled: Bool, previous: Tab?) -> Bool {
+    private func updateSidebarFavorites(enabled: Bool, previous: Tab?) -> Bool {
         let group = self.groupActive ? self.sidebarTabsByIdentifier["group.main"] as? UITabGroup : nil
         if self.groupActive && group == nil { return false }
         let current = group?.children ?? self.tabs
