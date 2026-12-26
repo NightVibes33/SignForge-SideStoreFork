@@ -35,7 +35,15 @@ assert manager.index("NotificationCenter.default.post(name: AppManager.didFetchS
 source = (base / "AltStore/Core/Model/Source.swift").read_text()
 row = (base / "AltStore/Sources/SourcesViewController.swift").read_text()
 assert "source.apps.filter" not in row and "source.lastUpdatedDate" not in row
-assert "StoreApp.visibleAppsPredicate" in row and "try context.count(for: request)" in row
+# The shared local summary reader serves both displayed rows and the sort
+# snapshot. Count errors remain unknown (nil), never a fabricated zero.
+summary = region(row, "    nonisolated static func readSourceSummary(", "    func loadSummary(")
+assert "StoreApp.visibleAppsPredicate" in summary and "let count = try? context.count(for: request)" in summary
+assert "context.performAndWait" in summary and "defer { context.reset() }" in summary
+assert "record.mostRecentCatalogDate(unlessCancelled: cancelled)" in summary
+assert "SourceListSummary(visibleCount: count, updatedDate: updated)" in summary
+assert "container.newBackgroundContext()" in row
+assert 'summary.visibleCount.map(String.init) ?? "—"' in row
 dates = region(source, "    internal func mostRecentCatalogDate(", "\n}\n\npublic extension Source")
 
 
