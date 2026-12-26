@@ -24,6 +24,6 @@ PY
 { printf 'import Foundation\nimport CoreData\n'; sed -n '/^\/\/ MARK: - Legacy database preflight$/,/^\/\/ MARK: - End legacy database preflight$/p' "$db"; } > "$d/Legacy.swift"
 sed -n '/^\/\/ MARK: - Launch attempt state$/,/^\/\/ MARK: - End launch attempt state$/p' "$launch" > "$d/Attempt.swift"
 { printf 'import Foundation\n'; sed -n '/^final class DatabaseStartupGate:/,$p' "$container"; } > "$d/Gate.swift"
-{ printf 'import CoreData\nfunc exerciseReconciliationRead(_ dbBackgroundContext: NSManagedObjectContext, onRows: ([InstalledApp]) throws -> Void) throws {\n'; grep -F 'let installedApps: [InstalledApp] = try dbBackgroundContext.fetch(InstalledApp.fetchRequest())' "$manager"; printf 'try onRows(installedApps)\n}\n'; } > "$d/Reconciliation.swift"
+{ printf 'import CoreData\nfunc exerciseReconciliationRead(_ dbBackgroundContext: FailingContext, onRows: ([InstalledApp]) throws -> Void) throws {\n'; grep -F 'let installedApps: [InstalledApp] = try dbBackgroundContext.fetch(InstalledApp.fetchRequest())' "$manager"; printf 'try onRows(installedApps)\n}\n'; } > "$d/Reconciliation.swift"
 swiftc -swift-version 5 -parse-as-library "$d/Legacy.swift" "$d/Attempt.swift" "$d/Gate.swift" "$d/Reconciliation.swift" scripts/tests/startup-retention/StartupRegression.swift -o "$d/check"
 "$d/check"

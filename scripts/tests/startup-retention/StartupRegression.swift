@@ -20,8 +20,8 @@ final class InstalledApp: NSManagedObject {
     }
 }
 
-private final class FailingContext: NSManagedObjectContext {
-    override func fetch<T>(_ request: NSFetchRequest<T>) throws -> [T] where T : NSFetchRequestResult {
+struct FailingContext {
+    func fetch(_ request: NSFetchRequest<InstalledApp>) throws -> [InstalledApp] {
         throw Injected.failed
     }
 }
@@ -130,17 +130,15 @@ private final class FailingContext: NSManagedObjectContext {
         print("PASS: twelve consecutive visible Retry attempts run; duplicate in-flight and post-success attempts rejected")
 
         // Exercise the exact production installed-app throwing fetch expression
-        // with an injected Core Data fetch failure and a synthetic cache sentinel.
+        // with an injected fetch failure and a synthetic cache sentinel.
         let cache = temp.appendingPathComponent("CachedApp")
         try Data("cache data".utf8).write(to: cache)
-        let failure = FailingContext(concurrencyType: .privateQueueConcurrencyType)
+        let failure = FailingContext()
         var calledPrune = false
         do {
-            try failure.performAndWait {
-                try exerciseReconciliationRead(failure) { _ in
-                    calledPrune = true
-                    try fm.removeItem(at: cache)
-                }
+            try exerciseReconciliationRead(failure) { _ in
+                calledPrune = true
+                try fm.removeItem(at: cache)
             }
             fatalError("failed fetch produced an authoritative empty inventory")
         } catch Injected.failed {}
