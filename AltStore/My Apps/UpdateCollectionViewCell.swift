@@ -41,6 +41,7 @@ extension UpdateCollectionViewCell
     
     private var originalTintColor: UIColor?
     private var publisherTint: UIColor?
+    private let cardMaterial = MyAppsCardMaterial()
 
     func configureTheme(publisherTint: UIColor?) {
         self.publisherTint = publisherTint
@@ -48,23 +49,23 @@ extension UpdateCollectionViewCell
     }
 
     func refreshTheme() {
-        tintColor = ThemeManager.shared.configuration == .standard ? (publisherTint ?? .altPrimary) : .themePrimary
+        tintColor = ThemeManager.shared.configuration.isClassicAppearance ? (publisherTint ?? .altPrimary) : .themePrimary
         applyCardAppearance()
     }
 
     private func applyCardAppearance() {
         guard let blurView, let bannerView else { return } // Outlets may not yet exist during nib loading.
         let config = ThemeManager.shared.configuration
-        if config == .standard {
+        cardMaterial.apply(to: blurView, configuration: config)
+        if config.isClassicAppearance && config.glassStyle == .system && !SideStoreChrome.usesOpaqueMaterial {
             blurView.backgroundColor = originalTintColor ?? tintColor
             blurView.contentView.backgroundColor = UIColor(resource: .blurTint)
-            bannerView.button.progressTintColor = originalTintColor ?? tintColor
         } else {
-            let opacity: CGFloat = UIAccessibility.isReduceTransparencyEnabled ? 1 : CGFloat(config.materialOpacity)
             blurView.backgroundColor = nil
-            blurView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(opacity)
-            bannerView.button.progressTintColor = .themePrimary
+            blurView.contentView.backgroundColor = UIColor.themeCard.withAlphaComponent(SideStoreChrome.materialTintOpacity)
         }
+        // Material selection doesn't override the classic publisher progress tint.
+        bannerView.button.progressTintColor = config.isClassicAppearance ? (originalTintColor ?? tintColor) : .themePrimary
     }
             
     override func awakeFromNib()
@@ -79,9 +80,20 @@ extension UpdateCollectionViewCell
         
         self.blurView.layer.cornerRadius = 20
         self.blurView.layer.masksToBounds = true
+        #if !os(tvOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceTransparencyChanged(_:)),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        #endif
         
         self.update()
     }
+
+    #if !os(tvOS)
+    @objc private func reduceTransparencyChanged(_ notification: Notification) {
+        guard window != nil else { return }
+        applyCardAppearance()
+    }
+    #endif
     
     override func tintColorDidChange()
     {

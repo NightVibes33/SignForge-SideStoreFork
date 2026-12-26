@@ -145,7 +145,7 @@ struct SideStoreWidgetColors {
     let background, card, text, secondaryText, primary, secondary: Color
 
     init?(_ configuration: ThemeConfiguration, dark: Bool) {
-        guard configuration != .standard else { return nil }
+        guard !configuration.isClassicAppearance else { return nil }
         let palette = configuration.effectivePalette(dark: dark)
         func color(_ role: ThemeColorRole) -> Color? {
             let hex = palette[role]
