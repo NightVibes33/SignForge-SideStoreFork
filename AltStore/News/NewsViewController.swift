@@ -108,6 +108,7 @@ private final class NewsSizingCache<Key: AnyObject> {
     }
     private let entries = NSCache<Key, Entry>()
     init() { entries.countLimit = 2048 }
+    func removeAll() { entries.removeAllObjects() }
     func size(for key: Key, inputs: Inputs) -> CGSize? {
         guard let entry = entries.object(forKey: key), entry.inputs == inputs else { return nil }
         return entry.size
@@ -264,6 +265,12 @@ class NewsViewController: UICollectionViewController
         }
     }
     
+    // Real memory pressure may evict cached sizes; normal scrolling must not.
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        self.cachedCellSizes.removeAll()
+    }
+
     override func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView)
     {
         // Large-title collapse and pull-to-refresh change the *vertical*
