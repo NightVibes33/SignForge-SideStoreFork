@@ -208,15 +208,15 @@ class HeaderContentViewController<Header: UIView, Content: ScrollableContentView
         
         self.navigationBarButton = PillButton(type: .system)
         self.navigationBarButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        self.navigationBarButton.setContentHuggingPriority(.required, for: .horizontal)
+        self.navigationBarButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         
         if #available(iOS 16.0, *) {
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(customView: self.navigationBarButton)
+            self.navigationItem.rightBarButtonItem = self.navigationBarButton.makeNavigationBarItem()
         } else {
             // Embed navigationBarButton in container view with Auto Layout to ensure it can automatically update its size.
             let buttonContainerView = UIView()
             buttonContainerView.addSubview(self.navigationBarButton, pinningEdgesWith: .zero)
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(customView: buttonContainerView)
+            self.navigationItem.rightBarButtonItem = self.navigationBarButton.makeNavigationBarItem(customView: buttonContainerView)
         }
         
         NSLayoutConstraint.activate([

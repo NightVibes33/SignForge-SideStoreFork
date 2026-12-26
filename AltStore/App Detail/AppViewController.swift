@@ -22,6 +22,7 @@ final class AppViewController: UIViewController
     
     private var contentSizeObservation: NSKeyValueObservation?
     private var downloadButtonWidthConstraint: NSLayoutConstraint?
+    private var navigationBarDownloadItem: UIBarButtonItem!
     private var navigationFavoriteAvailable = false
     private lazy var navigationFavoriteItem: UIBarButtonItem = {
         let item = UIBarButtonItem(image: UIImage(systemName: "heart"), style: .plain, target: self, action: #selector(toggleNavigationFavorite))
@@ -76,7 +77,11 @@ final class AppViewController: UIViewController
         
         self.navigationBarDownloadButton = PillButton(type: .system)
         self.navigationBarDownloadButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        self.navigationBarDownloadButton.setContentHuggingPriority(.required, for: .horizontal)
+        // The minimum-width constraint adds room beyond intrinsic size. Required
+        // hugging would demand a conflicting maximum width during collapse.
+        self.navigationBarDownloadButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        self.navigationBarDownloadButton.accessibilityIdentifier = "AppDetailCompactDownloadButton"
+        self.navigationBarDownloadItem = self.navigationBarDownloadButton.makeNavigationBarItem()
         self.navigationBarDownloadButton.addTarget(self, action: #selector(AppViewController.performAppAction(_:)), for: .primaryActionTriggered)
                         
         self.navigationBarTitleView.sizeToFit()
@@ -118,6 +123,7 @@ final class AppViewController: UIViewController
         self.bannerView.tintColor = .themePrimary
         self.bannerView.accessibilityTraits.remove(.button)
         
+        self.bannerView.button.accessibilityIdentifier = "AppDetailBannerDownloadButton"
         self.bannerView.button.addTarget(self, action: #selector(AppViewController.performAppAction(_:)), for: .primaryActionTriggered)
         self.bannerView.favoriteStateDidChange = { [weak self] available, selected, label in
             self?.updateNavigationFavorite(available: available, selected: selected, label: label)
@@ -339,7 +345,9 @@ final class AppViewController: UIViewController
                 range = maximumContentY - (maximumContentY - padding - headerFrame.height) - inset
             }
             
-            let fractionComplete = min(difference, range) / range
+            // A compact navigation bar can change height during layout. Never
+            // feed an out-of-range fraction or NaN into its collapse animation.
+            let fractionComplete = range.isFinite && range > 0 ? min(max(difference / range, 0), 1) : 1
             self.navigationBarAnimator?.fractionComplete = fractionComplete
             self.navigationBarDownloadButton.alpha = fractionComplete
         }
@@ -453,6 +461,10 @@ private extension AppViewController
         self.navigationBarDownloadButton.setTitle(title, for: .normal)
         self.navigationBarDownloadButton.progress = self.bannerView.button.progress
         self.navigationBarDownloadButton.countdownDate = self.bannerView.button.countdownDate
+        self.navigationBarDownloadButton.isEnabled = self.bannerView.button.isEnabled
+        self.navigationBarDownloadButton.accessibilityLabel = self.bannerView.button.accessibilityLabel
+        self.navigationBarDownloadButton.accessibilityValue = self.bannerView.button.accessibilityValue
+        self.navigationBarDownloadButton.invalidateIntrinsicContentSize()
         
         let currentSizeWidth = max(PillButton.minimumSize.width, self.navigationBarDownloadButton.intrinsicContentSize.width)
         let targetWidth = currentSizeWidth + 2
@@ -462,8 +474,10 @@ private extension AppViewController
         }
         else
         {
-            let constraint = self.navigationBarDownloadButton.widthAnchor.constraint(greaterThanOrEqualToConstant: targetWidth)
-            constraint.priority = .required
+            let constraint = self.navigationBarDownloadButton.widthAnchor.constraint(equalToConstant: targetWidth)
+            // Keep that measured width while scrolling. If a localized/disabled
+            // title needs more space, required content compression can grow it.
+            constraint.priority = UILayoutPriority(rawValue: 999)
             constraint.isActive = true
             self.downloadButtonWidthConstraint = constraint
         }
@@ -508,10 +522,16 @@ private extension AppViewController
 
     func setNavigationActionItems()
     {
-        var items = [UIBarButtonItem(customView: self.navigationBarDownloadButton)]
+        var items = [self.navigationBarDownloadItem!]
         if self.navigationFavoriteAvailable { items.append(self.navigationFavoriteItem) }
-        self.navigationItem.rightBarButtonItems = nil
-        self.navigationItem.rightBarButtonItems = items
+        // Retain the original bar item instead of replacing the custom-view
+        // host on every update while a scroll transition is in flight.
+        let current = self.navigationItem.rightBarButtonItems ?? []
+        if current.count != items.count || !zip(current, items).allSatisfy({ $0.0 === $0.1 }) {
+            self.navigationItem.rightBarButtonItems = items
+        }
+        self.navigationBarDownloadButton.setNeedsLayout()
+        self.navigationController?.navigationBar.setNeedsLayout()
     }
 
     func showNavigationBar()

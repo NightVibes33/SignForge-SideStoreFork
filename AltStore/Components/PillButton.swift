@@ -126,6 +126,7 @@ class PillButton: UIButton
         case .pill:
             size.width = max(size.width, PillButton.minimumSize.width)
             size.height = max(size.height, PillButton.minimumSize.height)
+            if self.usesCompactNavigationAppearance { size.height = self.compactNavigationHeight }
         case .custom:
             break
         }
@@ -141,6 +142,7 @@ class PillButton: UIButton
         case .pill:
             size.width = max(size.width, PillButton.minimumSize.width)
             size.height = max(size.height, PillButton.minimumSize.height)
+            if self.usesCompactNavigationAppearance { size.height = self.compactNavigationHeight }
             
         case .custom: break
         }
@@ -155,7 +157,13 @@ class PillButton: UIButton
     }
     
     private var storyboardFontSize: CGFloat?
-    
+    private var usesCompactNavigationAppearance = false
+    private var compactNavigationHeightConstraint: NSLayoutConstraint?
+    private var compactNavigationHeight: CGFloat {
+        let font = UIFont.boldSystemFont(ofSize: self.fontSize ?? self.storyboardFontSize ?? 14)
+        return max(Self.minimumSize.height, ceil(font.lineHeight + Self.contentInsets.top + Self.contentInsets.bottom))
+    }
+
     private let progressView = UIProgressView(progressViewStyle: .default)
     
     private lazy var displayLink: CADisplayLink = {
@@ -218,6 +226,23 @@ class PillButton: UIButton
     override func layoutSubviews()
     {
         super.layoutSubviews()
+
+        if self.usesCompactNavigationAppearance
+        {
+            let layout = CompactPillLayout(size: self.bounds.size,
+                                           trackHeight: self.progressView.bounds.height,
+                                           preferredTrackHeight: self.progressView.intrinsicContentSize.height)
+            // Keep the progress layer and the native capsule clipped as the
+            // collapsed navigation item is resized or animated in and out.
+            self.layer.masksToBounds = true
+            self.layer.cornerCurve = .continuous
+            self.layer.cornerRadius = layout.cornerRadius
+            self.progressView.transform = .identity
+            self.progressView.bounds.size = CGSize(width: layout.width, height: layout.trackHeight)
+            self.progressView.transform = CGAffineTransform(scaleX: 1, y: layout.progressScale)
+            self.progressView.center = CGPoint(x: self.bounds.midX, y: self.bounds.midY)
+            return
+        }
         
         self.progressView.bounds.size.width = self.bounds.width
         
@@ -238,6 +263,34 @@ class PillButton: UIButton
 }
 
 extension PillButton {
+    /// A compact bar item owns one native UIButton capsule. On iOS 26+, the
+    /// navigation bar would otherwise put another shared glass capsule behind
+    /// the custom view. Keep the nearby system heart/button backgrounds native.
+    func makeNavigationBarItem(customView: UIView? = nil) -> UIBarButtonItem {
+        if !self.usesCompactNavigationAppearance {
+            self.usesCompactNavigationAppearance = true
+            self.layer.masksToBounds = true
+            self.update()
+            let height = self.heightAnchor.constraint(equalToConstant: self.compactNavigationHeight)
+            // Stay stable in the scroll animator. Allow a truly compact system
+            // navigation bar (for example landscape) to impose its required limit.
+            height.priority = UILayoutPriority(rawValue: 999)
+            height.isActive = true
+            self.compactNavigationHeightConstraint = height
+            self.invalidateIntrinsicContentSize()
+            self.setNeedsLayout()
+        }
+
+        let item = UIBarButtonItem(customView: customView ?? self)
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            item.sharesBackground = false
+            item.hidesSharedBackground = true
+        }
+        #endif
+        return item
+    }
+
     func configure(for installedApp: InstalledApp) {
         let currentDate = Date()
         let expirationDate = installedApp.expirationDate
@@ -331,10 +384,20 @@ private extension PillButton
 
     func update()
     {
-        if self.progress == nil && !self.isIndicatingActivity
+        let active = self.progress != nil || self.isIndicatingActivity
+        let fillColor = active ? self.tintColor.withAlphaComponent(0.15) : self.tintColor
+
+        if self.usesCompactNavigationAppearance {
+            self.compactNavigationHeightConstraint?.constant = self.compactNavigationHeight
+        }
+
+        if !active
         {
             self.setTitleColor(self.readableTitleColor, for: .normal)
-            self.backgroundColor = self.tintColor
+            if self.usesCompactNavigationAppearance {
+                self.setTitleColor(self.readableTitleColor, for: .disabled)
+            }
+            self.backgroundColor = self.usesCompactNavigationAppearance ? .clear : fillColor
             self.progressView.progressTintColor = self.progressTintColor ?? self.tintColor
             self.layer.borderColor = self.borderColor?.resolvedColor(with: self.traitCollection).cgColor
             self.layer.borderWidth = self.borderWidth
@@ -343,7 +406,7 @@ private extension PillButton
         {
             self.setTitleColor(.clear, for: .normal)
             self.setTitleColor(.clear, for: .disabled)
-            self.backgroundColor = self.tintColor.withAlphaComponent(0.15)
+            self.backgroundColor = self.usesCompactNavigationAppearance ? .clear : fillColor
             self.progressView.progressTintColor = self.progressTintColor ?? self.tintColor
             self.layer.borderColor = nil
             self.layer.borderWidth = 0
@@ -363,6 +426,13 @@ private extension PillButton
         case .pill:
             var config = self.configuration ?? UIButton.Configuration.plain()
             config.cornerStyle = .capsule
+            if self.usesCompactNavigationAppearance {
+                // A UIView background can become a rectangular tint overlay
+                // when UIKit snapshots this custom bar item. Draw the fill
+                // through the native button's capsule configuration instead.
+                config.background = .clear()
+                config.background.backgroundColor = fillColor
+            }
             config.titleLineBreakMode = .byClipping
             config.contentInsets = NSDirectionalEdgeInsets(
                 top: Self.contentInsets.top,

@@ -1,0 +1,25 @@
+name: Compact navigation pill regression
+on:
+  push:
+    paths:
+      - AltStore/Components/PillButton.swift
+      - AltStore/Components/CompactPillLayout.swift
+      - AltStore/Components/HeaderContentViewController.swift
+      - AltStore/App Detail/AppViewController.swift
+      - scripts/ci/test_compact_pill_layout.swift
+      - .github/workflows/compact-pill-checks.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compact-pill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run actual production geometry and route wiring regressions
+        run: |
+          swiftc AltStore/Components/CompactPillLayout.swift scripts/ci/test_compact_pill_layout.swift -o "$RUNNER_TEMP/compact-pill-tests"
+          "$RUNNER_TEMP/compact-pill-tests"
+      - name: Parse changed UIKit sources
+        run: swiftc -frontend -parse AltStore/Components/PillButton.swift AltStore/Components/HeaderContentViewController.swift "AltStore/App Detail/AppViewController.swift"
