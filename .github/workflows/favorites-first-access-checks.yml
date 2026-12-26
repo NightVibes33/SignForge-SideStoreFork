@@ -1,0 +1,35 @@
+name: Favorites first access crash regression
+on:
+  push:
+    paths:
+      - SideStore/Core/Favorites/FavoritesManager.swift
+      - SideStore/Core/Favorites/FavoritesCatalogAdapters.swift
+      - SideStore/Core/Favorites/FavoritesModel.swift
+      - AltStore/Components/AppBannerView.swift
+      - scripts/ci/favorites-first-access/**
+      - .github/workflows/favorites-first-access-checks.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run real Darwin Foundation and Combine first-access regression
+        run: |
+          swiftc -parse-as-library SideStore/Core/Favorites/FavoritesModel.swift SideStore/Core/Favorites/FavoritesManager.swift scripts/ci/favorites-first-access/main.swift -o "$RUNNER_TEMP/favorites-first-access"
+          "$RUNNER_TEMP/favorites-first-access"
+  source-and-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test shipping Favorites persistence/model
+        run: |
+          swiftc SideStore/Core/Favorites/FavoritesModel.swift scripts/ci/favorites-model/main.swift -o "$RUNNER_TEMP/favorites-model-tests"
+          "$RUNNER_TEMP/favorites-model-tests"
+      - name: Parse changed production Swift
+        run: |
+          swiftc -frontend -parse SideStore/Core/Favorites/FavoritesManager.swift SideStore/Core/Favorites/FavoritesCatalogAdapters.swift AltStore/Components/AppBannerView.swift scripts/ci/favorites-first-access/main.swift

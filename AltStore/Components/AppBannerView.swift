@@ -459,7 +459,11 @@ extension AppBannerView
         ])
 
         self.favoriteButton = favorite
-        NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged(_:)), name: FavoritesManager.changedNotification, object: nil)
+        // Initialize the singleton before attaching any banner observer. Its
+        // first disk load is silent, and this ordering also prevents an
+        // observer from re-entering the static accessor during construction.
+        let manager = FavoritesManager.shared
+        NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged(_:)), name: FavoritesManager.changedNotification, object: manager)
     }
 
     @objc private func favoritesChanged(_ notification: Notification)
