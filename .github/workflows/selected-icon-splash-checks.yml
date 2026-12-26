@@ -1,0 +1,25 @@
+name: Selected icon splash regression
+on:
+  push:
+    paths:
+      - SideStore/Views/SplashView.swift
+      - SideStore/Views/SplashIconCatalog.swift
+      - AltStore/Resources/AltIcons.plist
+      - AltStore/Resources/Icons.xcassets/**
+      - scripts/ci/test_splash_icon_catalog.swift
+      - .github/workflows/selected-icon-splash-checks.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test shipped icon mapping and fallback cases
+        run: |
+          swiftc SideStore/Views/SplashIconCatalog.swift scripts/ci/test_splash_icon_catalog.swift -o "$RUNNER_TEMP/splash-icon-tests"
+          "$RUNNER_TEMP/splash-icon-tests"
+      - name: Parse actual SwiftUI cover
+        run: swiftc -frontend -parse SideStore/Views/SplashView.swift
