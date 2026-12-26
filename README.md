@@ -9,7 +9,7 @@
 
 **Community fork maintained by NightVibes33.** This is a modified nightly of [official SideStore](https://github.com/SideStore/SideStore), not an official upstream distribution.
 
-[**Download the newest nightly IPA**](https://github.com/NightVibes33/SideStore/releases/download/nightly-20261226-appearance-favorites/SideStore.ipa) · [Release notes](https://github.com/NightVibes33/SideStore/releases/tag/nightly-20261226-appearance-favorites) · [All releases](https://github.com/NightVibes33/SideStore/releases)
+**Downloads temporarily withdrawn:** a reported Browse crash is being investigated. A replacement nightly will be published after a verified fix.
 
 ## About SideStore
 
@@ -27,11 +27,11 @@ For setup, installation and troubleshooting, see the [official SideStore documen
 
 ### Verification & installation
 
-The current unsigned nightly was built from [`aa98f59`](https://github.com/NightVibes33/SideStore/commit/aa98f5987bb5fcbbc17f056c29a139e0a0178b08) on Xcode 27.2. [All 30 archive steps passed](https://github.com/NightVibes33/SideStore/actions/runs/51896750753), including native regression suites, payload identity and alternate icon checks. Actual simulator checks verified preview scrolling, Browse/My Apps preview navigation and several theme controls; full simulator Favorites and relaunch verification remain pending. A prior unsigned simulator session could not access the App Group container. A green build is not a guarantee of physical-device behavior.
+The withdrawn unsigned nightly was built from [`aa98f59`](https://github.com/NightVibes33/SideStore/commit/aa98f5987bb5fcbbc17f056c29a139e0a0178b08) on Xcode 27.2. [All 30 archive steps passed](https://github.com/NightVibes33/SideStore/actions/runs/51896750753), including native regression suites, payload identity and alternate icon checks. Actual simulator checks verified preview scrolling, Browse/My Apps preview navigation and several theme controls; full simulator Favorites and relaunch verification remain pending. A prior unsigned simulator session could not access the App Group container. A green build is not a guarantee of physical-device behavior.
 
 Use the same Apple ID/signing setup as your existing SideStore installation. Do not uninstall or clear the app's data just to update. The IPA is unsigned and requires normal signing before installation. Back up your sources/favorites before experimenting with nightly builds.
 
-The previous [Browse Fix nightly](https://github.com/NightVibes33/SideStore/releases/tag/nightly-20261225-browse-fix) remains available as a rollback.
+Both previous nightly downloads have been withdrawn pending investigation. Avoid reinstalling them as a workaround.
 
 ## Requirements and compilation
 
