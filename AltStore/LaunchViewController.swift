@@ -15,8 +15,9 @@ import SwiftUI
 
 final class LaunchViewController: UIViewController {
     private var didFinishLaunching = false
-    private var retries = 0
-    private var maxRetries = 3
+    private var launchAttempt = LaunchAttemptState()
+    private var didScheduleInitialLaunch = false
+    private var didTransitionToMain = false
     private var splashViewModel = SplashViewModel()
     private var destinationViewController: TabBarController?
     private var startTime: Date!
@@ -30,7 +31,7 @@ final class LaunchViewController: UIViewController {
             if !UserDefaults.standard.hasCompletedOnboarding {
                 let hostingController = UIHostingController(rootView: OnboardingView { [weak self] in
                     Task { @MainActor in
-                        self?.transitionToMainInterface()
+                        self?.transitionToMainInterfaceIfReady()
                     }
                 })
                 embed(child: hostingController)
@@ -61,12 +62,13 @@ final class LaunchViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         debugLog("LaunchViewController.viewDidAppear() invoked")
         super.viewDidAppear(animated)
-        guard !didFinishLaunching else { return }
+        guard !didScheduleInitialLaunch else { return }
+        didScheduleInitialLaunch = true
         startTime = Date()
         splashViewModel.updateStatus(NSLocalizedString("Starting…", comment: ""))
         
-        // spin off the startup sequence concurrently
-        Task.detached { [weak self] in
+        // Startup gate is claimed on the main actor before any suspension.
+        Task { [weak self] in
             await self?.runLaunchSequence()
         }
         Task.detached { [weak self] in
@@ -74,16 +76,19 @@ final class LaunchViewController: UIViewController {
         }
     }
 
-    private nonisolated func runLaunchSequence() async {
-        guard await retries < maxRetries else { return }
-        await MainActor.run{
-            retries += 1
-        }
+    @MainActor
+    private func runLaunchSequence() async {
+        guard launchAttempt.begin() else { return }
         do {
             try await DatabaseManager.shared.start()
             await self.finishLaunching()
+            launchAttempt.finish(success: true)
         } catch {
-            await self.handleLaunchError(error, retryCallback: self.runLaunchSequence)
+            launchAttempt.finish(success: false)
+            // Each explicit Retry may start a new attempt; there is no silent cap.
+            self.handleLaunchError(error, retryCallback: { [weak self] in
+                await self?.runLaunchSequence()
+            })
         }
     }
 
@@ -121,9 +126,13 @@ final class LaunchViewController: UIViewController {
 
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         extraActions.forEach { alert.addAction($0) }
-        alert.addAction(UIAlertAction(title: NSLocalizedString("Retry", comment: ""), style: .default) { _ in
-            Task { await retryCallback?() }
-        })
+        if let retryCallback {
+            alert.addAction(UIAlertAction(title: NSLocalizedString("Retry", comment: ""), style: .default) { _ in
+                Task { await retryCallback() }
+            })
+        } else {
+            alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default))
+        }
         present(alert, animated: true)
     }
 
@@ -132,12 +141,9 @@ final class LaunchViewController: UIViewController {
         if let dbError = error as? DatabaseError {
             switch dbError {
             case .databaseDowngradeDetected(let reason):
-                let resetAction = UIAlertAction(title: NSLocalizedString("Reset Database", comment: ""), style: .destructive) { [weak self] _ in
+                let resetAction = UIAlertAction(title: NSLocalizedString("Reset Database", comment: ""), style: .destructive) { _ in
                     DatabaseManager.recreateDatabase()
-                    Task {
-                        await MainActor.run { self?.retries = 0 }
-                        await retryCallback?()
-                    }
+                    Task { await retryCallback?() }
                 }
                 return (
                     title: dbError.errorDescription ?? NSLocalizedString("Database Downgrade Detected", comment: ""),
@@ -169,12 +175,11 @@ final class LaunchViewController: UIViewController {
                 AppManager.shared.updateAllSources { _ in }
                 updateKnownSources()
                 didFinishLaunching = true
+                transitionToMainInterfaceIfReady()
                 return
             }
         #endif
 
-        didFinishLaunching = true
-        
         splashViewModel.updateStatus(NSLocalizedString("Loading apps…", comment: ""))
         await AppManager.shared.reconcileInstalledApps()
         splashViewModel.updateStatus(NSLocalizedString("Updating sources…", comment: ""))
@@ -196,6 +201,17 @@ final class LaunchViewController: UIViewController {
         let remaining = elapsed >= 1 ? 0 : 1 - elapsed
         try? await Task.sleep(nanoseconds: UInt64(remaining * 500_000_000))
 
+        didFinishLaunching = true
+        transitionToMainInterfaceIfReady()
+    }
+
+    @MainActor
+    private func transitionToMainInterfaceIfReady() {
+        #if !os(tvOS)
+        guard UserDefaults.standard.hasCompletedOnboarding else { return }
+        #endif
+        guard didFinishLaunching, !didTransitionToMain else { return }
+        didTransitionToMain = true
         transitionToMainInterface()
     }
 
@@ -262,3 +278,21 @@ final class LaunchViewController: UIViewController {
         }
     }
 }
+
+// MARK: - Launch attempt state
+struct LaunchAttemptState {
+    private(set) var isRunning = false
+    private(set) var isComplete = false
+
+    mutating func begin() -> Bool {
+        guard !isRunning, !isComplete else { return false }
+        isRunning = true
+        return true
+    }
+
+    mutating func finish(success: Bool) {
+        isRunning = false
+        if success { isComplete = true }
+    }
+}
+// MARK: - End launch attempt state

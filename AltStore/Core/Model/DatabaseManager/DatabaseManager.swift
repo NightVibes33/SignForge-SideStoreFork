@@ -105,6 +105,22 @@ public class DatabaseManager: @unchecked Sendable
 
     private func loadDatabaseStores() async throws
     {
+        // Every caller (launch UI, background fetch, extensions and retries) must
+        // finish the filename preflight before Core Data can create a new store.
+        #if !os(tvOS)
+        if FileManager.default.altstoreSharedDirectory != nil {
+            try LegacyDatabasePreparation.prepare(directory: PersistentContainer.defaultDirectoryURL(),
+                                                   legacyName: AppConstants.Database.legacyFileName,
+                                                   targetName: AppConstants.Database.fileName,
+                                                   model: self.persistentContainer.managedObjectModel)
+        }
+        #else
+        try LegacyDatabasePreparation.prepare(directory: PersistentContainer.defaultDirectoryURL(),
+                                               legacyName: AppConstants.Database.legacyFileName,
+                                               targetName: AppConstants.Database.fileName,
+                                               model: self.persistentContainer.managedObjectModel)
+        #endif
+
         if self.persistentContainer.isMigrationRequired
         {
             // Quit any other running AltStore processes to prevent concurrent database access during and after migration.
@@ -432,3 +448,93 @@ enum FeaturedOrderWriter {
     }
 }
 // MARK: - End featured order writer
+
+// MARK: - Legacy database preflight
+enum LegacyDatabasePreparation {
+    private static let receiptBytes = Data("SideStore legacy database snapshot complete v1\n".utf8)
+
+    /// Copy the legacy store using Core Data's WAL-aware snapshot API. Keep its
+    /// original path and sidecars intact for recovery, and commit a small receipt
+    /// only after validating the destination. Return errors before opening a store.
+    static func prepare(directory: URL, legacyName: String, targetName: String, model: NSManagedObjectModel,
+                        copyOverride: ((URL, URL) throws -> Void)? = nil) throws {
+        let destination = directory.appendingPathComponent(targetName)
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var outcome: Result<Void, Error>?
+        // Every process running preflight uses the same directory coordination.
+        // This also serializes the initial probe of a not-yet-existing destination.
+        coordinator.coordinate(writingItemAt: directory, options: .forMerging, error: &coordinationError) { coordinatedDirectory in
+            outcome = Result {
+                let fm = FileManager.default
+                let old = coordinatedDirectory.appendingPathComponent(legacyName)
+                let new = coordinatedDirectory.appendingPathComponent(targetName)
+                let receipt = coordinatedDirectory.appendingPathComponent(".legacy-database-snapshot-" + targetName)
+                if fm.fileExists(atPath: receipt.path) {
+                    guard try Data(contentsOf: receipt) == receiptBytes else {
+                        throw DatabaseError.migrationFailed(reason: "Legacy database migration receipt is unreadable. Both database paths have been left untouched.")
+                    }
+                    // A completed migration is never repeated, including after an
+                    // explicit database reset; the retained old snapshot is historical.
+                    return
+                }
+
+                let hasLegacy = fm.fileExists(atPath: old.path)
+                let legacyWAL = old.path + "-wal"
+                if !hasLegacy {
+                    guard !fm.fileExists(atPath: legacyWAL) else {
+                        throw DatabaseError.migrationFailed(reason: "A legacy database WAL exists without its main file. The database files have been left untouched for recovery.")
+                    }
+                    return
+                }
+
+                // If both exist without our receipt, either could contain later
+                // data. Never guess or overwrite the destination.
+                let targetComponents = [new.path, new.path + "-wal", new.path + "-shm",
+                                         new.path + "_SUPPORT",
+                                         new.deletingLastPathComponent().appendingPathComponent("." + new.lastPathComponent + "_SUPPORT").path]
+                guard !targetComponents.contains(where: { fm.fileExists(atPath: $0) }) else {
+                    throw DatabaseError.migrationFailed(reason: "Both legacy and current database files exist. Neither was modified; backup and recovery are required before migration.")
+                }
+
+                let snapshot = NSPersistentStoreCoordinator(managedObjectModel: model)
+                do {
+                    if let copyOverride {
+                        try copyOverride(old, new)
+                    } else {
+                        try snapshot.replacePersistentStore(at: new, destinationOptions: nil,
+                                                            withPersistentStoreFrom: old, sourceOptions: nil,
+                                                            ofType: NSSQLiteStoreType)
+                    }
+                    // A legacy store may require a later schema migration. Check
+                    // metadata without opening it against the current schema.
+                    let oldMetadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(ofType: NSSQLiteStoreType, at: old, options: nil)
+                    let newMetadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(ofType: NSSQLiteStoreType, at: new, options: nil)
+                    guard let oldHashes = oldMetadata[NSStoreModelVersionHashesKey] as? [String: Data],
+                          let newHashes = newMetadata[NSStoreModelVersionHashesKey] as? [String: Data],
+                          oldHashes == newHashes else {
+                        throw DatabaseError.migrationFailed(reason: "The legacy snapshot model metadata did not match.")
+                    }
+                    try receiptBytes.write(to: receipt, options: .atomic)
+                } catch let copyError {
+                    // The target was absent under the coordination lock. Only
+                    // remove that newly-created snapshot, not the legacy files.
+                    if fm.fileExists(atPath: new.path) {
+                        do {
+                            try snapshot.destroyPersistentStore(at: new, ofType: NSSQLiteStoreType, options: nil)
+                        } catch {
+                            throw DatabaseError.migrationFailed(reason: "Legacy database snapshot failed and its partial destination could not be removed. Original legacy files were retained. \(copyError.localizedDescription); \(error.localizedDescription)")
+                        }
+                    }
+                    throw copyError
+                }
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let outcome else {
+            throw DatabaseError.migrationFailed(reason: "Could not coordinate legacy database preparation at \(destination.lastPathComponent).")
+        }
+        try outcome.get()
+    }
+}
+// MARK: - End legacy database preflight

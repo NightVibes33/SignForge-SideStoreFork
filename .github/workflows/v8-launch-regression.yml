@@ -1,0 +1,17 @@
+name: V8 startup and data-retention regression
+on:
+  push:
+    branches: [audit/v8-launch-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise legacy database preparation, launch retry and failed inventory
+        run: bash scripts/tests/startup-retention/run.sh

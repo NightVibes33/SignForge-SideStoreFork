@@ -70,16 +70,23 @@ final class AppManager: ObservableObject, @unchecked Sendable
     }
 
     func reconcileInstalledApps() async {
+        let database = DatabaseManager.shared
+        guard database.isStarted else {
+            debugLog("[AppManager] Skipping reconcileInstalledApps: database not ready")
+            return
+        }
         guard !self.isActivelyManagingAnyApp else {
             debugLog("[AppManager] Skipping reconcileInstalledApps: operations in progress")
             return
         }
 
-        let dbBackgroundContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        let dbBackgroundContext = database.persistentContainer.newBackgroundContext()
 
         do {
             let (activeBundleIDs, activeSignatures, altStoreApp) = try await dbBackgroundContext.perform {
-                let installedApps = InstalledApp.all(in: dbBackgroundContext)
+                // A failed fetch is not an authoritative empty inventory. Propagate
+                // errors so no cleanup can run with an empty placeholder.
+                let installedApps: [InstalledApp] = try dbBackgroundContext.fetch(InstalledApp.fetchRequest())
                 var altStore: InstalledApp?
 
                 #if !targetEnvironment(simulator)
@@ -120,6 +127,9 @@ final class AppManager: ObservableObject, @unchecked Sendable
 
             await scheduleExpirationWarning(for: altStoreApp, in: dbBackgroundContext)
 
+            // An install might have started while notification scheduling suspended.
+            guard DatabaseManager.shared === database, database.isStarted,
+                  !self.isActivelyManagingAnyApp else { return }
             CacheAppOperation.pruneUnusedCaches(activeSignatures: activeSignatures, activeBundleIDs: activeBundleIDs) { [weak self] in
                 self?.isActivelyManagingApp(withBundleID: $0) ?? false
             }
