@@ -341,14 +341,18 @@ private struct FavoriteRow: View {
                 }
                 Spacer(minLength: 4)
                 SwiftUI.Button(action: onRemove) {
-                    Image(systemName: "heart.fill")
+                    Image(systemName: FavoriteHeartGlyph.symbolName(saved: true))
+                        .symbolRenderingMode(.monochrome)
                         .foregroundColor(colors.action)
-                        .font(.title3)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRemove)
                 .accessibilityLabel("Remove \(app.name) from favorites")
+                .accessibilityValue(Text(FavoriteHeartGlyph.accessibilityValue(saved: true)))
+                .accessibilityAddTraits(.isSelected)
                 .accessibilityIdentifier("favorites.remove")
             }
 

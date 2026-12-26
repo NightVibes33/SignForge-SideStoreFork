@@ -1,0 +1,25 @@
+name: Favorite heart glyph regression
+on:
+  push:
+    paths:
+      - AltStore/Components/FavoriteHeartGlyph.swift
+      - AltStore/Components/AppBannerView.swift
+      - AltStore/App Detail/AppViewController.swift
+      - SideStore/Views/Favorites/FavoritesView.swift
+      - scripts/ci/test_favorite_heart_glyph.swift
+      - .github/workflows/favorite-heart-glyph-checks.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  glyph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test actual production heart state mapping and all UI wiring
+        run: |
+          swiftc AltStore/Components/FavoriteHeartGlyph.swift scripts/ci/test_favorite_heart_glyph.swift -o "$RUNNER_TEMP/favorite-heart-tests"
+          "$RUNNER_TEMP/favorite-heart-tests"
+      - name: Parse updated UIKit and SwiftUI views
+        run: swiftc -frontend -parse AltStore/Components/FavoriteHeartGlyph.swift AltStore/Components/AppBannerView.swift "AltStore/App Detail/AppViewController.swift" SideStore/Views/Favorites/FavoritesView.swift

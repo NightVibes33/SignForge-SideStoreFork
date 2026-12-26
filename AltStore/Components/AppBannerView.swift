@@ -438,15 +438,13 @@ extension AppBannerView
 
     private func installFavoriteButton()
     {
-        let favorite = UIButton(type: .system)
+        let favorite = UIButton(type: .custom)
         favorite.translatesAutoresizingMaskIntoConstraints = false
-        favorite.tintColor = .themeSecondaryText
+        favorite.contentHorizontalAlignment = .center
+        favorite.contentVerticalAlignment = .center
         favorite.isHidden = true
         favorite.accessibilityIdentifier = "FavoriteHeartButton"
-        favorite.setImage(UIImage(systemName: "heart"), for: .normal)
-        favorite.setImage(UIImage(systemName: "heart.fill"), for: .selected)
-        favorite.setPreferredSymbolConfiguration(.init(pointSize: 20, weight: .semibold), forImageIn: .normal)
-        favorite.setPreferredSymbolConfiguration(.init(pointSize: 20, weight: .semibold), forImageIn: .selected)
+        FavoriteHeartGlyph.apply(to: favorite, saved: false)
         favorite.addTarget(self, action: #selector(toggleFavorite), for: .primaryActionTriggered)
 
         self.stackView.addArrangedSubview(favorite)
@@ -474,10 +472,12 @@ extension AppBannerView
         var accessibilityItems: [Any] = [self.accessibilityView, self.button].compactMap { $0 }
         guard let record = self.favoriteRecord, let favorite = self.favoriteButton else
         {
-            self.favoriteButton?.isHidden = true
-            self.favoriteButton?.isSelected = false
-            self.favoriteButton?.accessibilityLabel = nil
-            self.favoriteButton?.accessibilityTraits = [.button]
+            if let favorite = self.favoriteButton {
+                favorite.isHidden = true
+                FavoriteHeartGlyph.apply(to: favorite, saved: false)
+                favorite.accessibilityLabel = nil
+                favorite.accessibilityValue = nil
+            }
             self.accessibilityElements = accessibilityItems
             self.favoriteStateDidChange?(false, false, nil)
             return
@@ -489,10 +489,8 @@ extension AppBannerView
             : NSLocalizedString("Add %@ to Favorites", comment: "Favorite app action")
         let label = String(format: format, record.name)
         favorite.isHidden = false
-        favorite.isSelected = selected
-        favorite.tintColor = selected ? .themePrimary : .themeSecondaryText
+        FavoriteHeartGlyph.apply(to: favorite, saved: selected)
         favorite.accessibilityLabel = label
-        favorite.accessibilityTraits = selected ? [.button, .selected] : [.button]
         accessibilityItems.append(favorite)
         self.accessibilityElements = accessibilityItems
         self.favoriteStateDidChange?(true, selected, label)
