@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 88cddd4d6d78230d1cee1c691d081d9402148870. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit c5492078c591f5777bc77318b13502c514ed4cb4. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -15,6 +15,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.droiddeck.ios-f31cbf245891.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "v0.3.22",
+          "date": "2026-12-26T11:46:56Z",
+          "downloadURL": "https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.22/DroidDeck.ipa",
+          "size": 5392034,
+          "buildVersion": "131",
+          "sha256": "a6b764f321ca0d1e39014d68f5d76b2f9b07f8613f62c77003fc7845451e79eb"
+        },
         {
           "version": "59ea9b4ab5e0a7c77fd4dde6e756d020215ee4fb",
           "date": "2026-12-26T11:19:46Z",
@@ -910,6 +918,14 @@
       "category": "Sideloading",
       "versions": [
         {
+          "version": "v1.4.2-build324",
+          "date": "2026-12-26T12:23:40Z",
+          "downloadURL": "https://github.com/pcgger/alink-apps-plus/releases/download/v1.4.2-build324/ALink-Apps-Plus-1.4.2-build324.ipa",
+          "size": 580172949,
+          "buildVersion": "324",
+          "sha256": "c3f98a0c491d4da5cebeaa033efb460c9f1ec53342266139cc4e064f4e9f8400"
+        },
+        {
           "version": "v1.4.1-build323",
           "date": "2026-12-26T11:24:07Z",
           "downloadURL": "https://github.com/pcgger/alink-apps-plus/releases/download/v1.4.1-build323/ALink-Apps-Plus-1.4.1-build323.ipa",
@@ -1097,6 +1113,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.iamgasgass.iloaderx-07675004c46a.png",
       "category": "Sideloading",
       "versions": [
+        {
+          "version": "f55bb44c74b25ddc4aa2d6aff0d9e22c0c9f0a81",
+          "date": "2026-12-26T11:42:05Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-c3280a565e64904b82daa079694428b3-f55bb44c74b25ddc4aa2d6aff0d9e22c0c9f0a81-e10f99167174.ipa",
+          "size": 26920036,
+          "buildVersion": "98",
+          "sha256": "e10f99167174e3ee7d219be7107c6b6cf40bd0c03a59fc386046a5e095fcdc29"
+        },
         {
           "version": "33baa3214a8ac2691746bbe29e1b5ce4b5c03dbf",
           "date": "2026-12-26T10:36:25Z",
@@ -1524,6 +1548,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/org.ipawatch.app-512c14ab13d2.png",
       "category": "Tools",
       "versions": [
+        {
+          "version": "v1.4",
+          "date": "2026-12-26T12:35:30Z",
+          "downloadURL": "https://github.com/ahalotaibi/IPA-Watch/releases/download/v1.4/IPA-Watch-1.4-unsigned.ipa",
+          "size": 116155425,
+          "buildVersion": "11",
+          "sha256": "16ed279b933278d1dbb0d31a283f361e4d5a4e62c4852219523c4c36775db3a8"
+        },
         {
           "version": "v1.3.8",
           "date": "2026-12-24T08:59:41Z",
@@ -16179,9 +16211,9 @@
       "versions": [
         {
           "version": "0.441.2",
-          "date": "2026-12-22T00:00:00Z",
-          "downloadURL": "https://ipogo.app/download/ipogo-4.8.4.ipa",
-          "size": 148655361
+          "date": "2026-12-26T00:00:00Z",
+          "downloadURL": "https://ipogo.app/download/ipogo-4.8.5.ipa",
+          "size": 148665861
         },
         {
           "version": "0.441.1",
