@@ -207,7 +207,7 @@ private extension AppIDsViewController
             if self.collectionView.refreshControl == nil
             {
                 let refreshControl = UIRefreshControl()
-                refreshControl.addTarget(self, action: #selector(AppIDsViewController.fetchAppIDs), for: .primaryActionTriggered)
+                refreshControl.addTarget(self, action: #selector(AppIDsViewController.fetchAppIDs), for: .valueChanged)
                 self.collectionView.refreshControl = refreshControl
             }
             #endif

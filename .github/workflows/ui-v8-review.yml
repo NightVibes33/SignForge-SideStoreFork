@@ -1,0 +1,21 @@
+name: UI V8 review
+on:
+  push:
+    branches: [audit/v8-interface-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test production console model and file watcher
+        run: python3 Tests/UIReliability/interface_state.py
+      - name: Test icon gate and UI wiring
+        run: python3 Tests/UIReliability/interface_v8.py
+      - name: Test production widget selection and timeline
+        run: python3 audit-tests/extensions-settings/widget-visible-items.py
+      - name: Parse updated view controllers
+        run: xcrun swiftc -frontend -parse 'AltStore/News/NewsViewController.swift' 'AltStore/App IDs/AppIDsViewController.swift' 'AltStore/App Detail/Screenshots/AppScreenshotCollectionViewCell.swift' 'AltStore/Settings/AltAppIconsViewController.swift' 'SideStore/Views/Settings/TechyThings/ErrorLog/ConsoleLogView.swift'

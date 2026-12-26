@@ -47,7 +47,7 @@ extension AppScreenshotCollectionViewCell
 class AppScreenshotCollectionViewCell: UICollectionViewCell
 {
     let imageView: UIImageView
-    let reloadImageView: UIImageView
+    let reloadImageView: UIButton
     private let retryWorker = ReusableArtworkRequest()
     private var retryLoad: (@MainActor () async throws -> UIImage)?
 
@@ -86,7 +86,7 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
         self.imageView.layer.cornerCurve = .continuous
         self.imageView.layer.borderColor = UIColor.tertiaryLabel.cgColor
         
-        self.reloadImageView = UIImageView()
+        self.reloadImageView = UIButton(type: .system)
         
         super.init(frame: frame)
         
@@ -110,9 +110,10 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
         
         let reloadConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
         let reloadImage = UIImage(systemName: "arrow.clockwise", withConfiguration: reloadConfig)
-        self.reloadImageView.image = reloadImage?.withRenderingMode(.alwaysTemplate)
+        self.reloadImageView.setImage(reloadImage?.withRenderingMode(.alwaysTemplate), for: .normal)
         self.reloadImageView.tintColor = .label
-        self.reloadImageView.contentMode = .scaleAspectFit
+        self.reloadImageView.imageView?.contentMode = .scaleAspectFit
+        self.reloadImageView.accessibilityLabel = NSLocalizedString("Retry Screenshot", comment: "Accessibility label for failed screenshot download retry")
         self.reloadImageView.isUserInteractionEnabled = true
         self.reloadImageView.isHidden = true
         self.reloadImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -121,12 +122,11 @@ class AppScreenshotCollectionViewCell: UICollectionViewCell
         NSLayoutConstraint.activate([
             self.reloadImageView.centerXAnchor.constraint(equalTo: self.contentView.centerXAnchor),
             self.reloadImageView.centerYAnchor.constraint(equalTo: self.contentView.centerYAnchor),
-            self.reloadImageView.widthAnchor.constraint(equalToConstant: 24),
-            self.reloadImageView.heightAnchor.constraint(equalToConstant: 24)
+            self.reloadImageView.widthAnchor.constraint(equalToConstant: 44),
+            self.reloadImageView.heightAnchor.constraint(equalToConstant: 44)
         ])
         
-        let tap = UITapGestureRecognizer(target: self, action: #selector(AppScreenshotCollectionViewCell.reloadButtonTapped))
-        self.reloadImageView.addGestureRecognizer(tap)
+        self.reloadImageView.addTarget(self, action: #selector(AppScreenshotCollectionViewCell.reloadButtonTapped), for: .primaryActionTriggered)
         
         self.updateAspectRatio()
         self.updateTraits()

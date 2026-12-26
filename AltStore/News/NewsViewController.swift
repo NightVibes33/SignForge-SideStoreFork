@@ -155,7 +155,7 @@ class NewsViewController: UICollectionViewController
         self.registerForPreviewing(with: self, sourceView: self.collectionView)
         
         let refreshControl = UIRefreshControl(frame: .zero)
-        refreshControl.addTarget(self, action: #selector(NewsViewController.updateSources), for: .primaryActionTriggered)
+        refreshControl.addTarget(self, action: #selector(NewsViewController.updateSources), for: .valueChanged)
         self.collectionView.refreshControl = refreshControl
         #endif
         

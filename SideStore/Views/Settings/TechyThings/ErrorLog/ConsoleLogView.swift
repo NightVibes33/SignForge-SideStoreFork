@@ -7,6 +7,7 @@
 //
 import SwiftUI
 import UniformTypeIdentifiers
+import Darwin
 
 enum LogSource: Equatable {
     case console
@@ -41,6 +42,69 @@ enum ConsoleByteWindow {
         return (truncated ? size - limit : start, reset || truncated, truncated)
     }
 }
+// Preserve split UTF-8 scalars and unfinished rows between append notifications.
+struct ConsoleLineBuffer {
+    private var tail = Data()
+
+    mutating func append(_ data: Data, limit: Int) -> (replacesTail: Bool, lines: [String]) {
+        let replacesTail = !tail.isEmpty
+        var bytes = tail
+        bytes.append(data)
+        let boundary = Self.lastNewlineBoundary(in: bytes)
+        let complete = bytes[..<boundary]
+        // A single unbounded line must not defeat the read-size cap.
+        tail = Data(bytes[boundary...].suffix(limit))
+        var lines = String(decoding: complete, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+        if !tail.isEmpty {
+            lines.append(String(decoding: tail, as: UTF8.self))
+        }
+        return (replacesTail, lines)
+    }
+
+    // Search UTF-8 delimiters without decoding the still-incomplete tail. This
+    // preserves Character.isNewline behavior (including NEL, LS and PS).
+    private static func lastNewlineBoundary(in bytes: Data) -> Data.Index {
+        var index = bytes.endIndex
+        while index > bytes.startIndex {
+            index -= 1
+            switch bytes[index] {
+            case 10, 11, 12, 13:
+                return index + 1
+            case 0x85 where index >= bytes.startIndex + 1 && bytes[index - 1] == 0xC2:
+                return index + 1
+            case 0xA8, 0xA9:
+                if index >= bytes.startIndex + 2 && bytes[index - 1] == 0x80 && bytes[index - 2] == 0xE2 {
+                    return index + 1
+                }
+            default:
+                continue
+            }
+        }
+        return bytes.startIndex
+    }
+}
+
+struct ConsoleFileIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+
+    init?(_ descriptor: Int32) {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+    }
+}
+
+// Device/inode identifies replacements; a short boundary sample detects in-place
+// truncate-and-rewrite operations whose new file is already larger than the old offset.
+struct ConsoleReadCursor {
+    let identity: ConsoleFileIdentity
+    let offset: UInt64
+    let suffix: Data
+
+    static let sampleSize = 64
+}
 // MARK: - End console read coordination
 
 @MainActor
@@ -57,10 +121,13 @@ class ConsoleLogViewModel: ObservableObject {
     private let safeSizeLimit: UInt64 = 15 * 1024 * 1024
     
     private var fileWatcher: DispatchSourceFileSystemObject?
+    private var directoryWatcher: DispatchSourceFileSystemObject?
+    private var watchedFileIdentity: ConsoleFileIdentity?
     let consoleLogURL: URL
     let widgetLogURL: URL
     private var currentSecurityScopedURL: URL?
-    private var lastReadOffset: UInt64 = 0
+    private var readCursor: ConsoleReadCursor?
+    private var lineBuffer = ConsoleLineBuffer()
     
     var activeLogURL: URL {
         switch activeSource {
@@ -128,9 +195,9 @@ class ConsoleLogViewModel: ObservableObject {
     
     private func resetAndReload() {
         readGate.reset()
-        fileWatcher?.cancel()
-        fileWatcher = nil
-        lastReadOffset = 0
+        cancelFileWatchers()
+        readCursor = nil
+        lineBuffer = ConsoleLineBuffer()
         logLines = []
         searchTerm = ""
         searchResults = []
@@ -145,28 +212,67 @@ class ConsoleLogViewModel: ObservableObject {
     }
     
     private func startFileWatcher() {
-        let targetURL = activeLogURL
-        let fileDescriptor = open(targetURL.path, O_RDONLY)
-        guard fileDescriptor != -1 else {
-            debugLog("Unable to open file for reading at \(targetURL.path)")
-            return
+        // A rename/delete can leave an FD observing the original inode forever.
+        // Watch its containing directory as well so a recreated path is noticed.
+        let parent = activeLogURL.deletingLastPathComponent()
+        let descriptor = open(parent.path, O_EVTONLY)
+        if descriptor != -1 {
+            directoryWatcher = makeWatcher(descriptor: descriptor, directory: true)
         }
-        
-        let queue = DispatchQueue(label: "com.myapp.backgroundQueue", qos: .background)
-        fileWatcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fileDescriptor, eventMask: .write, queue: queue)
+        refreshFileWatcher()
+    }
+
+    @discardableResult
+    private func refreshFileWatcher() -> Bool {
+        let descriptor = open(activeLogURL.path, O_EVTONLY)
+        guard descriptor != -1 else {
+            let changed = fileWatcher != nil
+            fileWatcher?.cancel()
+            fileWatcher = nil
+            watchedFileIdentity = nil
+            return changed
+        }
+        guard let identity = ConsoleFileIdentity(descriptor) else {
+            close(descriptor)
+            return false
+        }
+        guard identity != watchedFileIdentity || fileWatcher == nil else {
+            close(descriptor)
+            return false
+        }
+        fileWatcher?.cancel()
+        watchedFileIdentity = identity
+        fileWatcher = makeWatcher(descriptor: descriptor)
+        return true
+    }
+
+    private func makeWatcher(descriptor: Int32, directory: Bool = false) -> DispatchSourceFileSystemObject {
+        let queue = DispatchQueue(label: "com.sidestore.logWatcher", qos: .background)
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
+            eventMask: [.write, .extend, .rename, .delete, .revoke], queue: queue)
         let token = readGate.generation
-        fileWatcher?.setEventHandler { [weak self] in
+        watcher.setEventHandler { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, token == self.readGate.generation else { return }
+                let changed = self.refreshFileWatcher()
+                // Ordinary activity in the containing directory is unrelated.
+                guard !directory || changed else { return }
                 await self.reloadLogData(isInitial: false)
             }
         }
-        fileWatcher?.setCancelHandler {
-            close(fileDescriptor)
-        }
-        fileWatcher?.resume()
+        watcher.setCancelHandler { close(descriptor) }
+        watcher.resume()
+        return watcher
     }
-    
+
+    private func cancelFileWatchers() {
+        fileWatcher?.cancel()
+        directoryWatcher?.cancel()
+        fileWatcher = nil
+        directoryWatcher = nil
+        watchedFileIdentity = nil
+    }
+
     private func reloadLogData(isInitial: Bool) async {
         guard let token = readGate.begin() else { return }
         var initial = isInitial
@@ -178,52 +284,82 @@ class ConsoleLogViewModel: ObservableObject {
 
     private func readOnce(isInitial: Bool, token: UUID) async {
         let targetURL = self.activeLogURL
-        let lastReadOffset = self.lastReadOffset
+        let previousCursor = self.readCursor
+        let previousBuffer = self.lineBuffer
         let safeSizeLimit = self.safeSizeLimit
-        
-        let result = await Task.detached(priority: .userInitiated) { () -> (lines: [String], newOffset: UInt64, isReset: Bool)? in
+
+        let result = await Task.detached(priority: .userInitiated) {
+            () -> (lines: [String], cursor: ConsoleReadCursor, buffer: ConsoleLineBuffer, isReset: Bool, replacesTail: Bool)? in
             do {
                 let fileHandle = try FileHandle(forReadingFrom: targetURL)
                 defer { try? fileHandle.close() }
-                
+                guard let identity = ConsoleFileIdentity(fileHandle.fileDescriptor) else { return nil }
                 let currentSize = try fileHandle.seekToEnd()
-                
-                let window = ConsoleByteWindow.range(size: currentSize, offset: lastReadOffset, initial: isInitial, limit: safeSizeLimit)
-                if currentSize == window.start {
-                    return window.reset ? ([], currentSize, true) : nil
+                let lastReadOffset = previousCursor?.offset ?? 0
+                var initial = isInitial || previousCursor?.identity != identity
+
+                if !initial, let cursor = previousCursor, currentSize >= cursor.offset, !cursor.suffix.isEmpty {
+                    try fileHandle.seek(toOffset: cursor.offset - UInt64(cursor.suffix.count))
+                    let precedingBytes = try fileHandle.read(upToCount: cursor.suffix.count)
+                    // Same inode, but a rotation/rewrite changed the old boundary.
+                    initial = precedingBytes != cursor.suffix
                 }
+
+                let window = ConsoleByteWindow.range(size: currentSize, offset: lastReadOffset, initial: initial, limit: safeSizeLimit)
+                if currentSize == window.start && !window.reset { return nil }
+
                 try fileHandle.seek(toOffset: window.start)
                 // Do not read past sampled EOF or advance past bytes actually read.
-                let data = try fileHandle.read(upToCount: Int(currentSize - window.start)) ?? Data()
-                var lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+                let data = currentSize > window.start
+                    ? (try fileHandle.read(upToCount: Int(currentSize - window.start)) ?? Data())
+                    : Data()
+                if data.isEmpty && !window.reset { return nil }
+
+                var buffer = window.reset ? ConsoleLineBuffer() : previousBuffer
+                let decoded = buffer.append(data, limit: Int(safeSizeLimit))
+                var lines = decoded.lines
                 if window.truncated {
                     let limit = ByteCountFormatter.string(fromByteCount: Int64(safeSizeLimit), countStyle: .file)
                     lines.insert("--- [File truncated: showing last \(limit) of log] ---", at: 0)
                 }
-                return (lines, window.start + UInt64(data.count), window.reset)
+                let sample: Data
+                if data.count >= ConsoleReadCursor.sampleSize || window.reset {
+                    sample = Data(data.suffix(ConsoleReadCursor.sampleSize))
+                } else {
+                    sample = Data(((previousCursor?.suffix ?? Data()) + data).suffix(ConsoleReadCursor.sampleSize))
+                }
+                let cursor = ConsoleReadCursor(identity: identity, offset: window.start + UInt64(data.count), suffix: sample)
+                return (lines, cursor, buffer, window.reset, decoded.replacesTail)
             } catch {
                 debugLog("Error reading log file at \(targetURL.path): \(error)")
+                return nil
             }
-            return nil
         }.value
-        
+
         guard token == readGate.generation, let result = result else { return }
-        
-        self.lastReadOffset = result.newOffset
+
+        self.readCursor = result.cursor
+        self.lineBuffer = result.buffer
         if result.isReset {
             self.logLines = result.lines
             performSearch()
         } else {
+            if result.replacesTail && !logLines.isEmpty {
+                self.logLines.removeLast()
+            }
             let base = self.logLines.count
             self.logLines.append(contentsOf: result.lines)
             if !searchTerm.isEmpty {
+                if result.replacesTail { self.searchResults.removeAll { $0 >= base } }
                 self.searchResults += result.lines.indices.compactMap { result.lines[$0].localizedCaseInsensitiveContains(searchTerm) ? base + $0 : nil }
+                currentSearchIndex = min(currentSearchIndex, max(0, searchResults.count - 1))
             }
         }
     }
-    
+
     deinit {
         fileWatcher?.cancel()
+        directoryWatcher?.cancel()
         currentSecurityScopedURL?.stopAccessingSecurityScopedResource()
     }
     

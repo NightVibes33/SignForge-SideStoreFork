@@ -22,7 +22,7 @@ enum WidgetLogManager { static let widgetLogURL: URL? = nil }
 func debugLog(_ value: String) {}
 """ + model + """
 extension ConsoleLogViewModel {
-    func stopWatcherForTest() { fileWatcher?.cancel(); fileWatcher = nil }
+    func stopWatcherForTest() { cancelFileWatchers() }
     func pollForTest() async { await reloadLogData(isInitial: false) }
 }
 @main struct Runner {
@@ -72,6 +72,66 @@ extension ConsoleLogViewModel {
         for _ in 0..<100 where model.logLines != ["old source"] { try await Task.sleep(nanoseconds: 10_000_000) }
         precondition(model.searchTerm.isEmpty && model.searchResults.isEmpty && model.logLines == ["old source"])
         print("PASS: coalesced duplicate reads, stale-generation invalidation, bounded growing file, search across append/truncate and source replacement")
+
+        // Start with an unterminated line and split a scalar between write notifications.
+        func append(_ data: Data, to path: URL) throws {
+            let handle = try FileHandle(forWritingTo: path)
+            defer { try? handle.close() }
+            _ = try handle.seekToEnd()
+            try handle.write(contentsOf: data)
+        }
+        try Data("part".utf8).write(to: a)
+        await model.pollForTest()
+        precondition(model.logLines == ["part"])
+        model.searchTerm = "partial"
+        let scalar = Array("😀".utf8)
+        try append(Data("ial ".utf8) + Data(scalar.prefix(2)), to: a)
+        await model.pollForTest()
+        precondition(model.logLines.count == 1 && model.searchResults == [0])
+        try append(Data(scalar.suffix(2)) + Data([13]), to: a)
+        await model.pollForTest()
+        precondition(model.logLines == ["partial 😀"] && model.searchResults == [0])
+        try append(Data([10]) + Data("more".utf8) + Data([0xE2,0x80]), to: a)
+        await model.pollForTest()
+        try append(Data([0xA8]) + Data("last".utf8), to: a)
+        await model.pollForTest()
+        precondition(model.logLines == ["partial 😀", "more", "last"])
+        // In-place rewrite larger than the previous offset, with the same inode.
+        let rewrite = try FileHandle(forWritingTo: a)
+        let before = ConsoleFileIdentity(rewrite.fileDescriptor)
+        try rewrite.truncate(atOffset: 0)
+        try rewrite.seek(toOffset: 0)
+        let replacement = String(repeating: "new ", count: 100)
+        try rewrite.write(contentsOf: Data(replacement.utf8))
+        precondition(ConsoleFileIdentity(rewrite.fileDescriptor) == before)
+        try rewrite.close()
+        await model.pollForTest()
+        precondition(model.logLines == [replacement] && model.searchResults.isEmpty)
+        print("PASS: split scalars and CRLF/Unicode newlines, partial row/search update, in-place rewrite")
+
+        // Exercise actual vnode/directory notifications; do not manually poll.
+        let watched = folder.appendingPathComponent("live.log")
+        try Data("initial".utf8).write(to: watched)
+        let live = ConsoleLogViewModel(logURL: watched)
+        @MainActor func waitFor(_ expected: [String]) async throws {
+            for _ in 0..<300 {
+                if live.logLines == expected { return }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            fatalError("watcher did not publish expected source")
+        }
+        try await waitFor(["initial"])
+        try Data("atomic replacement longer than original".utf8).write(to: watched, options: .atomic)
+        try await waitFor(["atomic replacement longer than original"])
+        let moved = folder.appendingPathComponent("moved.log")
+        try FileManager.default.moveItem(at: watched, to: moved)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try Data("recreated".utf8).write(to: watched)
+        try await waitFor(["recreated"])
+        try append(Data(" and appended".utf8), to: watched)
+        try await waitFor(["recreated and appended"])
+        live.stopWatcherForTest()
+        print("PASS: actual atomic file replacement, rename/recreate, and reattached watcher")
     }
 }
 """
@@ -80,4 +140,4 @@ with tempfile.TemporaryDirectory() as d:
     exe = Path(d) / "verify"
     source.write_text(code)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", str(source), "-o", str(exe)], check=True, timeout=90)
-    subprocess.run([str(exe), d], check=True, timeout=15)
+    subprocess.run([str(exe), d], check=True, timeout=25)

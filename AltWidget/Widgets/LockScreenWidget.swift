@@ -22,7 +22,7 @@ struct TextLockScreenWidget: Widget
         {
             return IntentConfiguration(kind: kind,
                                        intent: ViewAppIntent.self,
-                                       provider: AppsTimelineProvider()) { (entry) in
+                                       provider: AppsTimelineProvider(defaultToStore: true)) { (entry) in
                 ComplicationView(apps: entry.apps, date: entry.date, isPlaceholder: entry.isPlaceholder, style: .text)
             }
             .supportedFamilies([.accessoryCircular])
@@ -54,7 +54,7 @@ struct IconLockScreenWidget: Widget
         {
             return IntentConfiguration(kind: kind,
                                        intent: ViewAppIntent.self,
-                                       provider: AppsTimelineProvider()) { (entry) in
+                                       provider: AppsTimelineProvider(defaultToStore: true)) { (entry) in
                 ComplicationView(apps: entry.apps, date: entry.date, isPlaceholder: entry.isPlaceholder, style: .icon)
             }
             .supportedFamilies([.accessoryCircular])

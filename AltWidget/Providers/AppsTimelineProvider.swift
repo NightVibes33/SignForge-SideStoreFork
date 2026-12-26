@@ -122,11 +122,22 @@ typealias Intent = ViewAppIntent
 
 class AppsTimelineProvider: AppsTimelineProviderBase<Intent>, IntentTimelineProvider
 {
+    private let defaultToStore: Bool
+
+    init(defaultToStore: Bool = false) {
+        self.defaultToStore = defaultToStore
+        super.init()
+    }
+
+    private func selection(for intent: Intent) -> WidgetAppSelection {
+        defaultToStore ? .hostUnlessSelected(intent.app?.identifier) : .selected(intent.app?.identifier)
+    }
+
     func getSnapshot(for intent: Intent, in context: Context, completion: @escaping (AppsEntry<Intent>) -> Void)
     {
         debugLog("[AppsTimelineProvider] Legacy getSnapshot for app: \(intent.app?.identifier ?? "default")")
         Task {
-            let snapshot = await self.snapshot(for: .selected(intent.app?.identifier), in: intent)
+            let snapshot = await self.snapshot(for: self.selection(for: intent), in: intent)
             completion(snapshot)
         }
     }
@@ -135,7 +146,7 @@ class AppsTimelineProvider: AppsTimelineProviderBase<Intent>, IntentTimelineProv
     {
         debugLog("[AppsTimelineProvider] Legacy getTimeline for app: \(intent.app?.identifier ?? "default")")
         Task {
-            let timeline = await self.timeline(for: .selected(intent.app?.identifier), in: intent)
+            let timeline = await self.timeline(for: self.selection(for: intent), in: intent)
             completion(timeline)
         }
     }
@@ -183,11 +194,15 @@ enum WidgetRelevancePolicy {
 enum WidgetAppSelection {
     case active
     case selected(String?)
+    case hostUnlessSelected(String?)
 
     func items(in snapshot: WidgetDataSnapshot, fallback: String) -> [WidgetAppItem] {
         switch self {
         case .selected(let explicit):
             let id = explicit ?? snapshot.activeApps.first?.bundleIdentifier ?? fallback
+            return snapshot.allApps.first { $0.bundleIdentifier == id }.map { [$0] } ?? []
+        case .hostUnlessSelected(let explicit):
+            let id = explicit ?? fallback
             return snapshot.allApps.first { $0.bundleIdentifier == id }.map { [$0] } ?? []
         case .active:
             guard !snapshot.activeApps.isEmpty else {

@@ -20,6 +20,8 @@ assert 'let policy: TimelineReloadPolicy = entries.count > 1 ? .atEnd : .after('
 assert 'entry.date >= app.expirationDate' in widget
 assert 'date >= app.expirationDate' in src('AltWidget/Widgets/AppDetailWidget.swift')
 assert 'self.date >= expirationDate' in src('AltWidget/Widgets/LockScreenWidget.swift')
+assert src('AltWidget/Widgets/LockScreenWidget.swift').count('AppsTimelineProvider(defaultToStore: true)') == 2
+assert provider.count('for: self.selection(for: intent), in: intent') == 2
 
 swift = src('SideStore/Widget/WidgetData/WidgetModels.swift') + '\n'
 swift += src('AltWidget/Manager/PageInfoManager.swift') + '\n'
@@ -76,8 +78,15 @@ swift += r'''
         precondition(read(.selected(items[4].bundleIdentifier)) == [items[4].bundleIdentifier])
         precondition(read(.selected("removed")).isEmpty)
         var storeApp = items[0]; storeApp.bundleIdentifier = "store"
+        manager.state = WidgetDataSnapshot(activeApps: [items[3], storeApp], allApps: items + [storeApp])
+        precondition(read(.selected(nil)) == [items[3].bundleIdentifier])
+        precondition(read(.hostUnlessSelected(nil)) == ["store"])
+        precondition(read(.hostUnlessSelected(items[4].bundleIdentifier)) == [items[4].bundleIdentifier])
+        precondition(read(.hostUnlessSelected("removed")).isEmpty)
+        manager.state = WidgetDataSnapshot(activeApps: [items[3]], allApps: items)
+        precondition(read(.hostUnlessSelected(nil)).isEmpty)
         manager.state = WidgetDataSnapshot(activeApps: [], allApps: [storeApp])
-        precondition(read(.active) == ["store"] && read(.selected(nil)) == ["store"])
+        precondition(read(.active) == ["store"] && read(.selected(nil)) == ["store"] && read(.hostUnlessSelected(nil)) == ["store"])
         manager.state = WidgetDataSnapshot()
         precondition(read(.active).isEmpty)
         for (remaining,total,expected) in [(0,0,0.0),(3,0,0.0),(2,-1,0.0),(-1,7,0.0),(35,7,1.0),(3,6,0.5)] {

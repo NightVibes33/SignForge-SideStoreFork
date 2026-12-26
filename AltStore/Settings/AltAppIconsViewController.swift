@@ -61,6 +61,20 @@ extension AltAppIconsViewController
     }
 }
 
+// MARK: - Alternate icon change coordination
+struct AlternateIconChangeGate {
+    private(set) var inFlight = false
+
+    mutating func begin(current: String?, requested: String?) -> Bool {
+        guard !inFlight, current != requested else { return false }
+        inFlight = true
+        return true
+    }
+
+    mutating func finish() { inFlight = false }
+}
+// MARK: - End alternate icon change coordination
+
 class AltAppIconsViewController: UICollectionViewController
 {
     private lazy var dataSource = self.makeDataSource()
@@ -70,7 +84,17 @@ class AltAppIconsViewController: UICollectionViewController
     private var headerRegistration: UICollectionView.SupplementaryRegistration<UICollectionViewListCell>!
     
     private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
+    private var iconChangeGate = AlternateIconChangeGate()
         
+    override func viewWillAppear(_ animated: Bool)
+    {
+        super.viewWillAppear(animated)
+        if !iconChangeGate.inFlight {
+            self.currentAlternateIconName = UIApplication.shared.alternateIconName
+            self.collectionView.reloadData()
+        }
+    }
+
     override func viewDidLoad()
     {
         super.viewDidLoad()
@@ -206,35 +230,35 @@ extension AltAppIconsViewController
         let icon = self.dataSource.item(at: indexPath)
         let iconName = (icon.name == AltIcon.defaultName) ? nil : icon.iconName
         
-        guard self.currentAlternateIconName != iconName else { return }
-        
-        // Optimistically update selected icon name and reload UI so checkmark moves INSTANTLY
+        guard iconChangeGate.begin(current: self.currentAlternateIconName, requested: iconName) else { return }
+
+        // Do not accept another icon request while the system dialog is unresolved.
         self.currentAlternateIconName = iconName
         collectionView.reloadData()
-        
-        // If assigning primary icon, pass "nil" as alternate icon name.
+
         UIApplication.shared.setAlternateIconName(iconName) { [weak self] error in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                
-                if let error
-                {
-                    // Revert checkmark if icon change failed
+                if let self {
+                    self.iconChangeGate.finish()
+                    // The system is authoritative on success, failure and cancellation.
                     self.currentAlternateIconName = UIApplication.shared.alternateIconName
                     self.collectionView.reloadData()
-                    
-                    let alertController = UIAlertController(title: NSLocalizedString("Unable to Change App Icon", comment: ""),
-                                                            message: error.localizedDescription,
-                                                            preferredStyle: .alert)
-                    alertController.addAction(.ok)
-                    self.present(alertController, animated: true)
+
+                    if let error, self.viewIfLoaded?.window != nil
+                    {
+                        let alertController = UIAlertController(title: NSLocalizedString("Unable to Change App Icon", comment: ""),
+                                                                message: error.localizedDescription,
+                                                                preferredStyle: .alert)
+                        alertController.addAction(.ok)
+                        self.present(alertController, animated: true)
+                    }
                 }
-                else
-                {
+
+                // Other screens may remain visible after this controller is dismissed.
+                if error == nil {
                     NotificationCenter.default.post(name: UIApplication.didChangeAppIconNotification, object: icon)
                 }
             }
         }
     }
 }
-
