@@ -29,6 +29,8 @@ jobs:
         run: |
           xcodebuild -version
           brew install ldid xcbeautify
+      - name: News large-feed performance regressions
+        run: python3 scripts/tests/news-performance/check.py
       - name: Native palette, persistence and preset regressions
         run: |
           swiftc Shared/Theme/ThemeConfiguration.swift scripts/ci/theme-core/main.swift -o "$RUNNER_TEMP/theme-model-tests"

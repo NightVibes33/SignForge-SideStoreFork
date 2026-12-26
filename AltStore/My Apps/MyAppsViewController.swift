@@ -237,6 +237,7 @@ class MyAppsViewController: UICollectionViewController
     override func viewIsAppearing(_ animated: Bool)
     {
         super.viewIsAppearing(animated)
+        self.refreshMyAppsHeading()
         
         Task { @MainActor [weak self] in
             guard let self = self else { return }
@@ -398,7 +399,7 @@ class MyAppsViewController: UICollectionViewController
                 label.translatesAutoresizingMaskIntoConstraints = false
                 label.text = NSLocalizedString("My Apps", comment: "")
                 label.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
-                label.textColor = .themeText
+                label.textColor = SideStoreChrome.navigationTitleColor(for: self.traitCollection)
                 
                 let dot = UIView()
                 dot.translatesAutoresizingMaskIntoConstraints = false
@@ -524,6 +525,19 @@ class MyAppsViewController: UICollectionViewController
     }
     
     /// A palette change is purely visual: do not reload cells, refetch icons or reset an active refresh.
+    // Keep the native large/inline title intact and protect it from a palette
+    // update that occurred while this tab was offscreen. No private UIKit
+    // labels, new overlays, or collection-view reloads are needed.
+    private func refreshMyAppsHeading() {
+        if self.navigationItem.title?.isEmpty != false {
+            self.navigationItem.title = NSLocalizedString("My Apps", comment: "")
+        }
+        guard let bar = self.navigationController?.navigationBar else { return }
+        SideStoreChrome.apply(to: bar)
+        let titleColor = SideStoreChrome.navigationTitleColor(for: bar.traitCollection)
+        self.inlineTitleView?.subviews.compactMap { $0 as? UILabel }.forEach { $0.textColor = titleColor }
+    }
+
     @objc private func refreshTheme() {
         guard isViewLoaded else { return }
         collectionView.backgroundColor = .themeBackground
@@ -533,7 +547,9 @@ class MyAppsViewController: UICollectionViewController
         #endif
         sideloadingProgressView?.progressTintColor = .themePrimary
         sideloadingProgressView?.trackTintColor = .themeSeparator
-        inlineTitleView?.subviews.compactMap { $0 as? UILabel }.forEach { $0.textColor = .themeText }
+        if viewIfLoaded?.window != nil, navigationController?.topViewController === self {
+            refreshMyAppsHeading()
+        }
         for cell in collectionView.visibleCells {
             (cell as? NoUpdatesCollectionViewCell)?.refreshTheme()
             (cell as? UpdateCollectionViewCell)?.refreshTheme()

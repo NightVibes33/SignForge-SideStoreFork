@@ -48,6 +48,15 @@ class NavigationBar: UINavigationBar
         SideStoreChrome.apply(to: self)
     }
     
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
+    {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if let previousTraitCollection,
+           previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle {
+            SideStoreChrome.apply(to: self)
+        }
+    }
+
     override func layoutSubviews()
     {
         super.layoutSubviews()

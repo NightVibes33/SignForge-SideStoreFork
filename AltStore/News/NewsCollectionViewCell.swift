@@ -43,12 +43,15 @@ final class NewsCollectionViewCell: UICollectionViewCell
         }
     }
 
+    func updateTitleFont() {
+        let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .title2).bolded()
+        titleLabel.font = UIFont(descriptor: descriptor, size: 0.0)
+    }
+
     override func awakeFromNib()
     {
         super.awakeFromNib()
-        
-        let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .title2).bolded()
-        self.titleLabel.font = UIFont(descriptor: descriptor, size: 0.0)
+        self.updateTitleFont()
         
         self.contentView.preservesSuperviewLayoutMargins = true
         
