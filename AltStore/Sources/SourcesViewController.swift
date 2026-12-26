@@ -23,6 +23,12 @@ private extension UIAction.Identifier
     static let showError = UIAction.Identifier("io.sidestore.showError")
 }
 
+private struct SourceListSummary: Sendable
+{
+    let visibleCount: Int?
+    let updatedDate: Date?
+}
+
 final class SourcesViewController: UICollectionViewController
 {
     var deepLinkSourceURL: URL? {
@@ -31,8 +37,37 @@ final class SourcesViewController: UICollectionViewController
         }
     }
     
+    // The FRC remains the authoritative membership/default-order observer.
+    // UIKit's diffable snapshot owns display order independently of FRC indices.
+    private lazy var fetchedResultsController = self.makeFetchedResultsController()
     private lazy var dataSource = self.makeDataSource()
-    
+    private var sourcesByID: [NSManagedObjectID: Source] = [:]
+    private var sortOption = SourceSortOption.current
+    private var sortButton: UIBarButtonItem?
+    private var snapshotInFlight = false
+    private var snapshotPending = false
+    private var pendingReconfigureIDs: Set<NSManagedObjectID> = []
+    private var frcReconfigureIDs: Set<NSManagedObjectID> = []
+
+    private let visibleIconRequests = CellPrefetchRequests<ObjectIdentifier>()
+    private let iconWarmups = CellPrefetchRequests<NSManagedObjectID>()
+    private var prefetchedSourceIDs: [IndexPath: NSManagedObjectID] = [:]
+    private var representedSourceIDs: [ObjectIdentifier: NSManagedObjectID] = [:]
+
+    // One background catalog scan precomputes local sort fields. Never walk app
+    // or version relationships from a sort comparison on the UI thread.
+    private let catalogSummaryQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        return queue
+    }()
+    private var summaryCache: [NSManagedObjectID: SourceListSummary] = [:]
+    private var catalogSummaryJob: BlockOperation?
+    private var catalogSummaryDebounce: DispatchWorkItem?
+    private var catalogSummaryGeneration = 0
+    private var catalogSummaryNeedsRefresh = false
+
     // Only one row summary may fault catalog data at a time; reused cells cancel stale work.
     private let summaryQueue: OperationQueue = {
         let queue = OperationQueue()
@@ -73,10 +108,19 @@ final class SourcesViewController: UICollectionViewController
         
         self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
         
-        self.collectionView.dataSource = self.dataSource
-        self.collectionView.prefetchDataSource = self.dataSource
-        self.dataSource.contentView = self.collectionView
+        // Creating the native diffable data source installs it as the collection's data source.
+        _ = self.dataSource
+        self.collectionView.prefetchDataSource = self
         self.collectionView.allowsSelectionDuringEditing = false
+        do
+        {
+            try self.fetchedResultsController.performFetch()
+        }
+        catch
+        {
+            debugLog("[Sources] Unable to fetch source list: \(error.localizedDescription)")
+        }
+        self.installSortMenu()
         
         let backgroundView = UIView(frame: .zero)
         backgroundView.backgroundColor = .themeBackground
@@ -121,10 +165,23 @@ final class SourcesViewController: UICollectionViewController
         // self.navigationItem.rightBarButtonItem = self.editButtonItem
         
         NotificationCenter.default.addObserver(self, selector: #selector(SourcesViewController.showInstallingAppToastView(_:)), name: AppManager.willInstallAppFromNewSourceNotification, object: nil)
-        
+        NotificationCenter.default.addObserver(self, selector: #selector(sourceAddedDatesChanged(_:)), name: SourceAddedDates.changedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(catalogObjectsChanged(_:)), name: .NSManagedObjectContextObjectsDidChange, object: DatabaseManager.shared.viewContext)
+        NotificationCenter.default.addObserver(self, selector: #selector(sourceCatalogDidFetch(_:)), name: AppManager.didFetchSourceNotification, object: nil)
+
+        self.applySourceSnapshot()
+        self.scheduleCatalogSummaryRefresh(immediate: true)
         self.update()
     }
     
+    deinit
+    {
+        self.catalogSummaryDebounce?.cancel()
+        self.catalogSummaryJob?.cancel()
+        self.summaryQueue.cancelAllOperations()
+        self.catalogSummaryQueue.cancelAllOperations()
+    }
+
     override func viewDidAppear(_ animated: Bool)
     {
         super.viewDidAppear(animated)
@@ -182,6 +239,7 @@ final class SourcesViewController: UICollectionViewController
         let maxY = layoutAttributes.frame.maxY
         
         let constant = maxY / 2
+        guard self.placeholderViewCenterYConstraint != nil else { return }
         if self.placeholderViewCenterYConstraint.constant != constant
         {
             self.placeholderViewCenterYConstraint.constant = constant
@@ -203,7 +261,7 @@ private extension SourcesViewController
         configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
             guard let self else { return UISwipeActionsConfiguration(actions: []) }
             
-            let source = self.dataSource.item(at: indexPath)
+            guard let source = self.source(at: indexPath) else { return UISwipeActionsConfiguration(actions: []) }
             var actions: [UIContextualAction] = []
             
             if source.identifier != Source.altStoreIdentifier
@@ -246,171 +304,459 @@ private extension SourcesViewController
         return layout
     }
     
-    func makeDataSource() -> FetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>
+    func makeFetchedResultsController() -> NSFetchedResultsController<Source>
     {
-        // TODO: @mahee96: Need implementation to keep SideStore-Official source always on top
-        let fetchRequest = Source.fetchRequest() as NSFetchRequest<Source>
+        let fetchRequest = Source.fetchRequest()
         fetchRequest.returnsObjectsAsFaults = false
+        // Preserve the exact existing Default order and one-section grouping.
         fetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \Source.name, ascending: true),
-                                        
-                                        // Can't sort by URLs or else app will crash.
-                                        // NSSortDescriptor(keyPath: \Source.sourceURL, ascending: true),
-                                        
                                         NSSortDescriptor(keyPath: \Source.identifier, ascending: true)]
-        
-        let fetchedResultsController = NSFetchedResultsController(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: nil, cacheName: nil)
-        fetchedResultsController.delegate = self
-        
-        let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>(fetchedResultsController: fetchedResultsController)
-        dataSource.proxy = self
-        dataSource.cellConfigurationHandler = { [weak self] (cell, source, indexPath) in
-            guard let self else { return }
-                        
-            let cell = cell as! AppBannerCollectionViewCell
-            cell.layoutMargins.top = 5
-            cell.layoutMargins.bottom = 5
-            cell.applyHorizontalMargins(from: self.view)
-            
-            cell.bannerView.configure(for: source)
-            
-            cell.bannerView.iconImageView.image = nil
-            cell.bannerView.iconImageView.isIndicatingActivity = true
-            
-            // Display the row immediately. Counts and dates come from a private context.
-            
-            UIView.performWithoutAnimation {
-                cell.bannerView.button.style = .custom
-                
-                let contentWidth: CGFloat
-                if let error = source.error
-                {
-                    let image = UIImage(systemName: "exclamationmark")?.withTintColor(.black, renderingMode: .alwaysOriginal)
-                    cell.bannerView.button.setImage(image, for: .normal)
-                    cell.bannerView.button.setTitle(nil, for: .normal)
-                    cell.bannerView.button.tintColor = .systemYellow.withAlphaComponent(0.75)
-                    contentWidth = image?.size.width ?? 7.0
-                    
-                    let action = UIAction(identifier: .showError) { [weak self] _ in
-                        self?.present(error)
-                    }
-                    cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
-                    cell.bannerView.button.removeAction(identifiedBy: .showDetails, for: .primaryActionTriggered)
-                }
-                else
-                {
-                    let text = "…"
-                    cell.bannerView.button.setImage(nil, for: .normal)
-                    cell.bannerView.button.setTitle(text, for: .normal)
-                    cell.bannerView.button.tintColor = .themeSecondary
-                    
-                    let font = UIFont.boldSystemFont(ofSize: 14)
-                    contentWidth = (text as NSString).size(withAttributes: [.font: font]).width
-                    
-                    let action = UIAction(identifier: .showDetails) { [weak self, weak source] _ in
-                        guard let source, !source.isDeleted, source.managedObjectContext != nil else { return }
-                        self?.showSourceDetails(for: source)
-                    }
-                    cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
-                    cell.bannerView.button.removeAction(identifiedBy: .showError, for: .primaryActionTriggered)
-                }
-                
-                var config = cell.bannerView.button.configuration ?? UIButton.Configuration.plain()
-                config.cornerStyle = .capsule
-                let horizontalPadding = max(0, (31.0 - contentWidth) / 2.0)
-                config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: horizontalPadding, bottom: 0, trailing: horizontalPadding)
-                cell.bannerView.button.configuration = config
-            }
-            
-            cell.bannerView.subtitleLabel.text = String(format: NSLocalizedString("Last Updated: %@", comment: ""), "…")
-            cell.bannerView.subtitleLabel.numberOfLines = 1
-            cell.bannerView.accessibilityLabel = source.name
-            self.loadSummary(for: source, in: cell)
+        let controller = NSFetchedResultsController(fetchRequest: fetchRequest,
+                                                     managedObjectContext: DatabaseManager.shared.viewContext,
+                                                     sectionNameKeyPath: nil, cacheName: nil)
+        controller.delegate = self
+        return controller
+    }
 
-            if source.identifier != Source.altStoreIdentifier
+    func makeDataSource() -> UICollectionViewDiffableDataSource<Int, NSManagedObjectID>
+    {
+        UICollectionViewDiffableDataSource<Int, NSManagedObjectID>(collectionView: self.collectionView) { [weak self] collectionView, indexPath, sourceID in
+            guard let self else { return nil }
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CellContentGenericCellIdentifier, for: indexPath) as! AppBannerCollectionViewCell
+            guard let source = self.liveSource(with: sourceID) else {
+                self.clearSourceCell(cell)
+                return cell
+            }
+            self.configureSourceCell(cell, for: source)
+            return cell
+        }
+    }
+
+    func liveSource(with id: NSManagedObjectID) -> Source?
+    {
+        guard let source = sourcesByID[id], !source.isDeleted, source.managedObjectContext != nil else { return nil }
+        return source
+    }
+
+    func source(at indexPath: IndexPath) -> Source?
+    {
+        guard let id = self.dataSource.itemIdentifier(for: indexPath) else { return nil }
+        return liveSource(with: id)
+    }
+
+    func installSortMenu()
+    {
+        let image = UIImage(systemName: "arrow.up.arrow.down")
+        let button = UIBarButtonItem(title: NSLocalizedString("Sort by…", comment: "Sources sort menu"), image: image, primaryAction: nil, menu: nil)
+        button.tintColor = .themePrimary
+        button.accessibilityIdentifier = "SourcesSortMenu"
+        button.accessibilityLabel = NSLocalizedString("Sort Sources", comment: "")
+        self.sortButton = button
+        self.updateSortMenu()
+        // Keep the storyboard's existing +/deep-link spinner as the first left
+        // item, and append Sort beside it without replacing its segue/action.
+        let existing = self.navigationItem.leftBarButtonItems ?? (self.navigationItem.leftBarButtonItem.map { [$0] } ?? [])
+        self.navigationItem.leftBarButtonItems = existing + [button]
+    }
+
+    func updateSortMenu()
+    {
+        let actions = SourceSortOption.allCases.map { option in
+            UIAction(title: option.title, state: self.sortOption == option ? .on : .off) { [weak self] _ in
+                guard let self, self.sortOption != option else { return }
+                self.sortOption = option
+                SourceSortOption.current = option
+                self.updateSortMenu()
+                self.applySourceSnapshot()
+            }
+        }
+        self.sortButton?.menu = UIMenu(title: NSLocalizedString("Sort by…", comment: "Sources sort menu"),
+                                      options: [.singleSelection], children: actions)
+        self.sortButton?.accessibilityValue = self.sortOption.title
+        switch self.sortOption {
+        case .added:
+            self.sortButton?.accessibilityHint = NSLocalizedString("Sources added before dates were recorded appear last.", comment: "")
+        case .updated:
+            self.sortButton?.accessibilityHint = NSLocalizedString("Uses the latest app release or news date in each source.", comment: "")
+        default:
+            self.sortButton?.accessibilityHint = nil
+        }
+    }
+
+    var usesCatalogSortSummary: Bool
+    {
+        switch sortOption {
+        case .updated, .mostApps, .fewestApps: return true
+        default: return false
+        }
+    }
+
+    func applySourceSnapshot(reconfiguring ids: Set<NSManagedObjectID> = [])
+    {
+        self.pendingReconfigureIDs.formUnion(ids)
+        guard !self.snapshotInFlight else {
+            self.snapshotPending = true
+            return
+        }
+        self.snapshotPending = false
+        let sources = (self.fetchedResultsController.fetchedObjects ?? []).filter { !$0.isDeleted && $0.managedObjectContext != nil }
+        let added = SourceAddedDates.snapshot()
+        let values = sources.enumerated().map { index, source in
+            let summary = self.summaryCache[source.objectID]
+            return SourceSortSnapshot(identifier: source.identifier, name: source.name, defaultIndex: index,
+                                      addedDate: added[source.identifier], updatedDate: summary?.updatedDate,
+                                      visibleCount: summary?.visibleCount)
+        }
+        let ordered = SourceSortSnapshot.sorted(values, by: self.sortOption).map { sources[$0.defaultIndex].objectID }
+        let current = self.dataSource.snapshot()
+        let previousIDs = Set(current.itemIdentifiers)
+        let nextIDs = Set(ordered)
+        // Keep any still-displayed old IDs available for the duration of a
+        // diffable transition. Deleted rows are guarded when resolving an ID.
+        for source in sources { self.sourcesByID[source.objectID] = source }
+        self.summaryCache = self.summaryCache.filter { nextIDs.contains($0.key) }
+        for id in previousIDs.subtracting(nextIDs) { self.iconWarmups.cancel(id) }
+        self.prefetchedSourceIDs = self.prefetchedSourceIDs.filter { nextIDs.contains($0.value) }
+        let updates = self.pendingReconfigureIDs.intersection(previousIDs).intersection(nextIDs)
+        self.pendingReconfigureIDs.removeAll()
+        
+        guard current.sectionIdentifiers != [0] || current.itemIdentifiers != ordered || !updates.isEmpty else {
+            self.sourcesByID = self.sourcesByID.filter { nextIDs.contains($0.key) }
+            self.update()
+            return
+        }
+        var snapshot = NSDiffableDataSourceSnapshot<Int, NSManagedObjectID>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(ordered, toSection: 0)
+        if !updates.isEmpty { snapshot.reconfigureItems(Array(updates)) }
+        self.snapshotInFlight = true
+        // On iOS 15+ a nonanimated apply still uses the identity diff, not a
+        // reloadData, so a user sort does not invalidate existing artwork.
+        self.dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
+            guard let self else { return }
+            self.snapshotInFlight = false
+            self.sourcesByID = self.sourcesByID.filter { nextIDs.contains($0.key) }
+            self.update()
+            if self.snapshotPending || !self.pendingReconfigureIDs.isEmpty {
+                self.applySourceSnapshot()
+            }
+        }
+    }
+
+    @objc func sourceAddedDatesChanged(_ notification: Notification)
+    {
+        if self.sortOption == .added { self.applySourceSnapshot() }
+    }
+
+    func configureSourceCell(_ cell: AppBannerCollectionViewCell, for source: Source)
+    {
+        let key = ObjectIdentifier(cell)
+        self.visibleIconRequests.cancel(key)
+        self.summaryJobs.removeValue(forKey: key)?.cancel()
+        self.representedSourceIDs[key] = source.objectID
+
+        cell.layoutMargins.top = 5
+        cell.layoutMargins.bottom = 5
+        cell.applyHorizontalMargins(from: self.view)
+        
+        cell.bannerView.configure(for: source)
+        cell.bannerView.button.isHidden = false
+        
+        self.loadSourceIcon(for: source, in: cell)
+        
+        // Display the row immediately. Counts and dates come from a private context.
+        
+        UIView.performWithoutAnimation {
+            cell.bannerView.button.style = .custom
+            
+            let contentWidth: CGFloat
+            if let error = source.error
             {
-                cell.accessories = [.delete(displayed: .whenEditing)]
+                let image = UIImage(systemName: "exclamationmark")?.withTintColor(.black, renderingMode: .alwaysOriginal)
+                cell.bannerView.button.setImage(image, for: .normal)
+                cell.bannerView.button.setTitle(nil, for: .normal)
+                cell.bannerView.button.tintColor = .systemYellow.withAlphaComponent(0.75)
+                contentWidth = image?.size.width ?? 7.0
+                
+                let action = UIAction(identifier: .showError) { [weak self] _ in
+                    self?.present(error)
+                }
+                cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
+                cell.bannerView.button.removeAction(identifiedBy: .showDetails, for: .primaryActionTriggered)
             }
             else
             {
-                cell.accessories = []
+                let text = "…"
+                cell.bannerView.button.setImage(nil, for: .normal)
+                cell.bannerView.button.setTitle(text, for: .normal)
+                cell.bannerView.button.tintColor = .themeSecondary
+                
+                let font = UIFont.boldSystemFont(ofSize: 14)
+                contentWidth = (text as NSString).size(withAttributes: [.font: font]).width
+                
+                let action = UIAction(identifier: .showDetails) { [weak self, weak source] _ in
+                    guard let source, !source.isDeleted, source.managedObjectContext != nil else { return }
+                    self?.showSourceDetails(for: source)
+                }
+                cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
+                cell.bannerView.button.removeAction(identifiedBy: .showError, for: .primaryActionTriggered)
             }
             
-            cell.bannerView.accessibilityTraits.remove(.button)
-            
-            // Make sure refresh button is correct size.
-            cell.layoutIfNeeded()
-        }
-        dataSource.prefetchHandler = { (source, indexPath) in
-            guard let imageURL = source.effectiveIconURL else { return nil }
-            return try await ImagePipeline.shared.image(for: imageURL)
-        }
-        dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
-            let cell = cell as! AppBannerCollectionViewCell
-            cell.bannerView.iconImageView.isIndicatingActivity = false
-            cell.bannerView.iconImageView.image = image
-            
-            if let error = error
-            {
-                debugLog("Error loading image: \(error)")
-            }
+            var config = cell.bannerView.button.configuration ?? UIButton.Configuration.plain()
+            config.cornerStyle = .capsule
+            let horizontalPadding = max(0, (31.0 - contentWidth) / 2.0)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: horizontalPadding, bottom: 0, trailing: horizontalPadding)
+            cell.bannerView.button.configuration = config
         }
         
-        return dataSource
+        cell.bannerView.subtitleLabel.text = String(format: NSLocalizedString("Last Updated: %@", comment: ""), "…")
+        cell.bannerView.subtitleLabel.numberOfLines = 1
+        cell.bannerView.accessibilityLabel = source.name
+        self.loadSummary(for: source, in: cell)
+
+        if source.identifier != Source.altStoreIdentifier
+        {
+            cell.accessories = [.delete(displayed: .whenEditing)]
+        }
+        else
+        {
+            cell.accessories = []
+        }
+        
+        cell.bannerView.accessibilityTraits.remove(.button)
+        
+        // Make sure refresh button is correct size.
+        cell.layoutIfNeeded()
+
     }
-    
-    func loadSummary(for source: Source, in cell: AppBannerCollectionViewCell) {
+
+    func clearSourceCell(_ cell: AppBannerCollectionViewCell)
+    {
         let key = ObjectIdentifier(cell)
-        summaryJobs[key]?.cancel()
-        let job = BlockOperation()
-        summaryJobs[key] = job
-        // Only IDs and values cross queues; the private context is discarded with this job.
+        self.visibleIconRequests.cancel(key)
+        self.summaryJobs.removeValue(forKey: key)?.cancel()
+        self.representedSourceIDs.removeValue(forKey: key)
+        cell.bannerView.titleLabel.text = NSLocalizedString("Source unavailable", comment: "")
+        cell.bannerView.accessibilityLabel = cell.bannerView.titleLabel.text
+        cell.bannerView.subtitleLabel.text = nil
+        cell.bannerView.iconImageView.image = nil
+        cell.bannerView.iconImageView.isIndicatingActivity = false
+        cell.bannerView.button.isHidden = true
+        cell.bannerView.button.removeAction(identifiedBy: .showDetails, for: .primaryActionTriggered)
+        cell.bannerView.button.removeAction(identifiedBy: .showError, for: .primaryActionTriggered)
+        cell.accessories = []
+    }
+
+    func loadSourceIcon(for source: Source, in cell: AppBannerCollectionViewCell)
+    {
+        let key = ObjectIdentifier(cell)
         let sourceID = source.objectID
-        let name = source.name
-        let hasError = source.error != nil
+        self.visibleIconRequests.cancel(key)
+        cell.bannerView.iconImageView.image = nil
+        guard let url = source.effectiveIconURL else {
+            cell.bannerView.iconImageView.isIndicatingActivity = false
+            return
+        }
+        if let cached = ImagePipeline.shared.cache[url] {
+            cell.bannerView.iconImageView.image = cached.image
+            cell.bannerView.iconImageView.isIndicatingActivity = false
+            return
+        }
+        cell.bannerView.iconImageView.isIndicatingActivity = true
+        self.visibleIconRequests.start(key) { [weak self, weak cell] token in
+            let result = await visiblePrefetchResult { try await ImagePipeline.shared.image(for: url) }
+            guard let self, let cell, !Task.isCancelled,
+                  self.visibleIconRequests.owns(token, for: key),
+                  self.representedSourceIDs[key] == sourceID else { return }
+            cell.bannerView.iconImageView.isIndicatingActivity = false
+            switch result {
+            case .success(let image): cell.bannerView.iconImageView.image = image
+            case .failure(let error): debugLog("Error loading image: \(error)")
+            }
+        }
+    }
+
+    nonisolated static func readSourceSummary(for sourceID: NSManagedObjectID,
+                                               in context: NSManagedObjectContext,
+                                               cancelled: @escaping () -> Bool) -> SourceListSummary?
+    {
+        guard !sourceID.isTemporaryID, !cancelled() else { return nil }
+        return try? context.performAndWait {
+            // Reset between source scans so a large catalog doesn't retain every
+            // app/version/news fault in the sorting worker's context.
+            defer { context.reset() }
+            guard !cancelled(), let record = try context.existingObject(with: sourceID) as? Source else {
+                throw CancellationError()
+            }
+            let request = StoreApp.fetchRequest()
+            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                NSPredicate(format: "%K == %@", #keyPath(StoreApp._source), record),
+                StoreApp.visibleAppsPredicate
+            ])
+            let count = try? context.count(for: request)
+            let updated = record.mostRecentCatalogDate(unlessCancelled: cancelled)
+            guard !cancelled() else { throw CancellationError() }
+            return SourceListSummary(visibleCount: count, updatedDate: updated)
+        }
+    }
+
+    func loadSummary(for source: Source, in cell: AppBannerCollectionViewCell)
+    {
+        let key = ObjectIdentifier(cell)
+        self.summaryJobs.removeValue(forKey: key)?.cancel()
+        let sourceID = source.objectID
+        if let cached = self.summaryCache[sourceID] {
+            self.renderSummary(cached, for: source, in: cell)
+            return
+        }
+
+        let job = BlockOperation()
+        self.summaryJobs[key] = job
+        let generation = self.catalogSummaryGeneration
         let container = DatabaseManager.shared.persistentContainer
         job.addExecutionBlock { [weak self, weak cell, weak job] in
             guard let job, !job.isCancelled else { return }
             let context = container.newBackgroundContext()
-            let summary: (Int, Date?)? = try? context.performAndWait {
-                guard !job.isCancelled, let record = try context.existingObject(with: sourceID) as? Source else {
-                    throw CancellationError()
-                }
-                let request = StoreApp.fetchRequest()
-                request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-                    NSPredicate(format: "%K == %@", #keyPath(StoreApp._source), record),
-                    StoreApp.visibleAppsPredicate
-                ])
-                let count = try context.count(for: request)
-                return (count, record.mostRecentCatalogDate(unlessCancelled: { job.isCancelled }))
-            }
+            let summary = Self.readSourceSummary(for: sourceID, in: context, cancelled: { job.isCancelled })
             guard !job.isCancelled else { return }
             DispatchQueue.main.async { [weak self, weak cell] in
                 guard let self, self.summaryJobs[key] === job else { return }
                 self.summaryJobs.removeValue(forKey: key)
-                guard let cell else { return }
-                guard let (count, lastUpdated) = summary else {
-                    cell.bannerView.subtitleLabel.text = NSLocalizedString("Catalog details unavailable", comment: "")
-                    if !hasError { cell.bannerView.button.setTitle("—", for: .normal) }
-                    return
+                guard let cell, self.representedSourceIDs[key] == sourceID,
+                      self.catalogSummaryGeneration == generation,
+                      let current = self.liveSource(with: sourceID) else { return }
+                if let summary { self.summaryCache[sourceID] = summary }
+                self.renderSummary(summary, for: current, in: cell)
+            }
+        }
+        self.summaryQueue.addOperation(job)
+    }
+
+    func renderSummary(_ summary: SourceListSummary?, for source: Source, in cell: AppBannerCollectionViewCell)
+    {
+        let hasError = source.error != nil
+        guard let summary else {
+            cell.bannerView.subtitleLabel.text = NSLocalizedString("Catalog details unavailable", comment: "")
+            if !hasError { cell.bannerView.button.setTitle("—", for: .normal) }
+            return
+        }
+        let date = summary.updatedDate.map { Date().relativeDateString(since: $0, dateFormatter: Date.shortDateFormatter) }
+            ?? NSLocalizedString("Never", comment: "")
+        let subtitle = String(format: NSLocalizedString("Last Updated: %@", comment: ""), date)
+        cell.bannerView.subtitleLabel.text = subtitle
+        if let count = summary.visibleCount {
+            let noun = AttributedString(localized: "^[\(count) app](inflect: true)")
+            cell.bannerView.accessibilityLabel = source.name + "\n" + subtitle + ".\n" + String(noun.characters)
+        } else {
+            cell.bannerView.accessibilityLabel = source.name + "\n" + subtitle
+        }
+        if !hasError {
+            let text = summary.visibleCount.map(String.init) ?? "—"
+            cell.bannerView.button.setTitle(text, for: .normal)
+            let width = (text as NSString).size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14)]).width
+            let padding = max(0, (31.0 - width) / 2.0)
+            var config = cell.bannerView.button.configuration ?? .plain()
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: padding, bottom: 0, trailing: padding)
+            cell.bannerView.button.configuration = config
+        }
+    }
+
+    @objc nonisolated func sourceCatalogDidFetch(_ notification: Notification)
+    {
+        // AppManager may post from its completed background fetch/save. This
+        // only refreshes local summaries; it never starts a network refresh.
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduleCatalogSummaryRefresh()
+        }
+    }
+
+    @objc func catalogObjectsChanged(_ notification: Notification)
+    {
+        // App/news/version changes may not modify a Source's scalar fields,
+        // but they can change its exact visible count or publisher update date.
+        let keys = [NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey,
+                    NSRefreshedObjectsKey, NSInvalidatedObjectsKey]
+        let relevant = keys.contains { key in
+            (notification.userInfo?[key] as? Set<NSManagedObject>)?.contains {
+                $0 is Source || $0 is StoreApp || $0 is AppVersion || $0 is NewsItem
+            } ?? false
+        }
+        if relevant || notification.userInfo?[NSInvalidatedAllObjectsKey] != nil {
+            self.scheduleCatalogSummaryRefresh()
+        }
+    }
+
+    func scheduleCatalogSummaryRefresh(immediate: Bool = false)
+    {
+        // Source refresh can merge hundreds of changes. Let the one current
+        // pass finish and coalesce a follow-up instead of restarting its full
+        // scan on every notification and never producing a complete snapshot.
+        if self.catalogSummaryJob != nil {
+            self.catalogSummaryNeedsRefresh = true
+            return
+        }
+        self.catalogSummaryGeneration += 1
+        let generation = self.catalogSummaryGeneration
+        self.catalogSummaryDebounce?.cancel()
+        if immediate {
+            self.beginCatalogSummaryScan(generation: generation)
+        } else {
+            let work = DispatchWorkItem { [weak self] in
+                self?.beginCatalogSummaryScan(generation: generation)
+            }
+            self.catalogSummaryDebounce = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+    }
+
+    func beginCatalogSummaryScan(generation: Int)
+    {
+        guard generation == self.catalogSummaryGeneration else { return }
+        self.catalogSummaryDebounce = nil
+        let ids = (self.fetchedResultsController.fetchedObjects ?? []).map(\.objectID).filter { !$0.isTemporaryID }
+        let job = BlockOperation()
+        self.catalogSummaryJob = job
+        let container = DatabaseManager.shared.persistentContainer
+        job.addExecutionBlock { [weak self, weak job] in
+            guard let job, !job.isCancelled else { return }
+            let context = container.newBackgroundContext()
+            var summaries: [NSManagedObjectID: SourceListSummary] = [:]
+            summaries.reserveCapacity(ids.count)
+            // Compute once per source and generation, never inside the order
+            // comparator. One private-context read lane stays bounded.
+            for id in ids {
+                guard !job.isCancelled else { return }
+                if let summary = Self.readSourceSummary(for: id, in: context, cancelled: { job.isCancelled }) {
+                    summaries[id] = summary
                 }
-                let date = lastUpdated.map { Date().relativeDateString(since: $0, dateFormatter: Date.shortDateFormatter) }
-                    ?? NSLocalizedString("Never", comment: "")
-                let subtitle = String(format: NSLocalizedString("Last Updated: %@", comment: ""), date)
-                cell.bannerView.subtitleLabel.text = subtitle
-                let noun = AttributedString(localized: "^[\(count) app](inflect: true)")
-                cell.bannerView.accessibilityLabel = name + "\n" + subtitle + ".\n" + String(noun.characters)
-                if !hasError {
-                    let text = String(count)
-                    cell.bannerView.button.setTitle(text, for: .normal)
-                    let width = (text as NSString).size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14)]).width
-                    let padding = max(0, (31.0 - width) / 2)
-                    var config = cell.bannerView.button.configuration ?? .plain()
-                    config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: padding, bottom: 0, trailing: padding)
-                    cell.bannerView.button.configuration = config
+            }
+            guard !job.isCancelled else { return }
+            let result = summaries
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.catalogSummaryJob === job,
+                      self.catalogSummaryGeneration == generation, !job.isCancelled else { return }
+                self.catalogSummaryJob = nil
+                let currentIDs = Set((self.fetchedResultsController.fetchedObjects ?? []).map(\.objectID))
+                self.summaryCache = self.summaryCache.filter { currentIDs.contains($0.key) }
+                for id in ids where currentIDs.contains(id) {
+                    self.summaryCache[id] = result[id]
+                }
+                // Repaint only the already-displayed identity. No data-source
+                // reload, artwork restart or stale index path.
+                for case let cell as AppBannerCollectionViewCell in self.collectionView.visibleCells {
+                    let key = ObjectIdentifier(cell)
+                    guard let id = self.representedSourceIDs[key], let source = self.liveSource(with: id) else { continue }
+                    self.summaryJobs.removeValue(forKey: key)?.cancel()
+                    self.renderSummary(self.summaryCache[id], for: source, in: cell)
+                }
+                if self.usesCatalogSortSummary { self.applySourceSnapshot() }
+                if self.catalogSummaryNeedsRefresh {
+                    self.catalogSummaryNeedsRefresh = false
+                    self.scheduleCatalogSummaryRefresh()
                 }
             }
         }
-        summaryQueue.addOperation(job)
+        self.catalogSummaryQueue.addOperation(job)
     }
 
     @IBSegueAction
@@ -524,7 +870,8 @@ private extension SourcesViewController
     
     func update()
     {
-        let sources = self.dataSource.fetchedResultsController.fetchedObjects ?? []
+        guard self.placeholderView != nil else { return }
+        let sources = self.fetchedResultsController.fetchedObjects ?? []
         let hasOtherSources = sources.contains { $0.identifier != Source.altStoreIdentifier }
         
         if !hasOtherSources
@@ -570,40 +917,70 @@ extension SourcesViewController
     {
         // UIKit can already have reassigned the cell during a batch update.
         guard collectionView.indexPath(for: cell) == nil else { return }
-        summaryJobs.removeValue(forKey: ObjectIdentifier(cell))?.cancel()
+        let key = ObjectIdentifier(cell)
+        self.summaryJobs.removeValue(forKey: key)?.cancel()
+        self.visibleIconRequests.cancel(key)
+        self.representedSourceIDs.removeValue(forKey: key)
     }
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
         self.collectionView.deselectItem(at: indexPath, animated: true)
         
-        let source = self.dataSource.item(at: indexPath)
+        guard let source = self.source(at: indexPath) else { return }
         self.showSourceDetails(for: source)
+    }
+}
+
+extension SourcesViewController: UICollectionViewDataSourcePrefetching
+{
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath])
+    {
+        for path in indexPaths {
+            guard let id = self.dataSource.itemIdentifier(for: path),
+                  let source = self.liveSource(with: id),
+                  let url = source.effectiveIconURL else { continue }
+            self.prefetchedSourceIDs[path] = id
+            guard ImagePipeline.shared.cache[url] == nil, !self.iconWarmups.contains(id) else { continue }
+            self.iconWarmups.start(id) { _ in
+                _ = try? await ImagePipeline.shared.image(for: url)
+            }
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath])
+    {
+        for path in indexPaths {
+            // Cancellation refers to the identity captured at prefetch time,
+            // never the row that moved into that index after a sort.
+            guard let id = self.prefetchedSourceIDs.removeValue(forKey: path),
+                  !self.prefetchedSourceIDs.values.contains(id) else { continue }
+            self.iconWarmups.cancel(id)
+        }
     }
 }
 
 extension SourcesViewController: NSFetchedResultsControllerDelegate
 {
-    func controllerWillChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>) 
+    func controllerWillChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>)
     {
-        self.dataSource.controllerWillChangeContent(controller)
+        self.frcReconfigureIDs.removeAll()
     }
-    
-    func controllerDidChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>) 
+
+    func controllerDidChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>)
     {
-        self.dataSource.controllerDidChangeContent(controller)
-        
-        self.update()
+        // FRC paths describe Default order, not the displayed sort order.
+        // Reconcile membership by ID instead of forwarding its index updates.
+        let changed = self.frcReconfigureIDs
+        self.frcReconfigureIDs.removeAll()
+        self.applySourceSnapshot(reconfiguring: changed)
+        self.scheduleCatalogSummaryRefresh()
     }
-    
-    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange anObject: Any, at indexPath: IndexPath?, for type: NSFetchedResultsChangeType, newIndexPath: IndexPath?) 
+
+    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange anObject: Any,
+                    at indexPath: IndexPath?, for type: NSFetchedResultsChangeType, newIndexPath: IndexPath?)
     {
-        self.dataSource.controller(controller, didChange: anObject, at: indexPath, for: type, newIndexPath: newIndexPath)
-    }
-    
-    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange sectionInfo: NSFetchedResultsSectionInfo, atSectionIndex sectionIndex: Int, for type: NSFetchedResultsChangeType) 
-    {
-        self.dataSource.controller(controller, didChange: sectionInfo, atSectionIndex: sectionIndex, for: type)
+        guard let source = anObject as? Source else { return }
+        if type == .update || type == .move { self.frcReconfigureIDs.insert(source.objectID) }
     }
 }
-

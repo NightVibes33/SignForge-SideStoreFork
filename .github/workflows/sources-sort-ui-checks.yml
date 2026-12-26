@@ -1,0 +1,19 @@
+name: Sources sort UI wiring regression
+on:
+  push:
+    paths:
+      - AltStore/Sources/SourcesViewController.swift
+      - AltStore/Sources/Sources.storyboard
+      - scripts/ci/test_sources_sort_ui.py
+      - .github/workflows/sources-sort-ui-checks.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check real Sources menu, identity, local summaries and Swift syntax
+        run: python3 scripts/ci/test_sources_sort_ui.py
