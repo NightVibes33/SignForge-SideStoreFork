@@ -7,7 +7,7 @@ public enum ThemeAppearance: String, Codable, CaseIterable, Identifiable, Sendab
 }
 
 public enum ThemeColorRole: String, Codable, CaseIterable, Identifiable, Sendable {
-    case primary, secondary, background, card, text, secondaryText, separator, navigation
+    case primary, secondary, background, card, text, secondaryText, separator, navigation, healthyExpiry
     public var id: Self { self }
     public var title: String {
         switch self {
@@ -16,6 +16,7 @@ public enum ThemeColorRole: String, Codable, CaseIterable, Identifiable, Sendabl
         case .secondaryText: return "Secondary text"
         case .card: return "Cards"
         case .navigation: return "Navigation bars"
+        case .healthyExpiry: return "Expiration badge (6+ days)"
         default: return rawValue.capitalized
         }
     }
@@ -105,12 +106,14 @@ public enum ThemeRGB {
 
 public struct ThemePalette: Codable, Equatable, Sendable {
     private var colors: [String: String]
+    public static let defaultHealthyExpiry = "#34C759"
 
     public init(primary: String, secondary: String, background: String, card: String, text: String,
-                secondaryText: String, separator: String, navigation: String) {
+                secondaryText: String, separator: String, navigation: String,
+                healthyExpiry: String = ThemePalette.defaultHealthyExpiry) {
         let values: [ThemeColorRole: String] = [.primary:primary, .secondary:secondary, .background:background,
                                                .card:card, .text:text, .secondaryText:secondaryText,
-                                               .separator:separator, .navigation:navigation]
+                                               .separator:separator, .navigation:navigation, .healthyExpiry:healthyExpiry]
         self.colors = Dictionary(uniqueKeysWithValues: ThemeColorRole.allCases.map {
             ($0.rawValue, ThemeRGB.normalized(values[$0] ?? "") ?? "#000000")
         })
@@ -123,9 +126,19 @@ public struct ThemePalette: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode([String:String].self)
-        guard raw.count == ThemeColorRole.allCases.count else { throw ThemeError.invalidTheme }
+        // Existing eight-role documents and saved palettes gain the original green
+        // expiry color without resetting any custom colors. Unknown and missing
+        // original roles remain invalid, as do malformed explicit expiry values.
+        let currentKeys = Set(ThemeColorRole.allCases.map(\.rawValue))
+        let legacyKeys = currentKeys.subtracting([ThemeColorRole.healthyExpiry.rawValue])
+        let keys = Set(raw.keys)
+        guard keys == currentKeys || keys == legacyKeys else { throw ThemeError.invalidTheme }
         var validated: [String:String] = [:]
         for role in ThemeColorRole.allCases {
+            if role == .healthyExpiry && keys == legacyKeys {
+                validated[role.rawValue] = Self.defaultHealthyExpiry
+                continue
+            }
             guard let s = raw[role.rawValue], let hex = ThemeRGB.normalized(s) else { throw ThemeError.invalidColor }
             validated[role.rawValue] = hex
         }
@@ -251,7 +264,7 @@ public struct ThemePreset: Identifiable, Equatable, Sendable {
                                 text: ThemeRGB.mix(base, endpoint, 0.92),
                                 secondaryText: ThemeRGB.readable(ThemeRGB.mix(base,endpoint,0.51), on:surfaces, toward:endpoint),
                                 separator: ThemeRGB.mix(base, dark ? "#77777C" : "#AEABB4", 0.65),
-                                navigation:nav)
+                                navigation:nav, healthyExpiry:accent)
         }
         self.configuration = ThemeConfiguration(light:palette(false), dark:palette(true), appearance:.system, materialOpacity:0.82)
     }

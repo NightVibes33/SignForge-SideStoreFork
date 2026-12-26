@@ -98,12 +98,40 @@ let badVersion = try mutated(example) { $0.removeValue(forKey: "version") }
 mustReject("missing version") { _ = try ThemeConfiguration.decode(badVersion) }
 for role in ThemeColorRole.allCases {
     let absent = try mutated(example) { json in mutatePalette(&json, "light") { $0.removeValue(forKey: role.rawValue) } }
-    mustReject("missing \(role.rawValue)") { _ = try ThemeConfiguration.decode(absent) }
+    if role == .healthyExpiry {
+        let restored = try ThemeConfiguration.decode(absent)
+        require(restored.light[.healthyExpiry] == ThemePalette.defaultHealthyExpiry, "Legacy palette lost its green badge")
+        for previousRole in ThemeColorRole.allCases where previousRole != .healthyExpiry {
+            require(restored.light[previousRole] == example.light[previousRole], "Migration changed legacy color")
+        }
+        require(restored.dark == example.dark, "Migration changed unrelated dark palette")
+    } else {
+        mustReject("missing \(role.rawValue)") { _ = try ThemeConfiguration.decode(absent) }
+    }
     let wrong = try mutated(example) { json in mutatePalette(&json, "dark") { $0[role.rawValue] = 1234 } }
     mustReject("nonstring \(role.rawValue)") { _ = try ThemeConfiguration.decode(wrong) }
     let malformed = try mutated(example) { json in mutatePalette(&json, "light") { $0[role.rawValue] = "#12345Z" } }
     mustReject("invalid RGB \(role.rawValue)") { _ = try ThemeConfiguration.decode(malformed) }
 }
+let legacyDocument = try mutated(example) { json in
+    mutatePalette(&json, "light") { $0.removeValue(forKey: "healthyExpiry") }
+    mutatePalette(&json, "dark") { $0.removeValue(forKey: "healthyExpiry") }
+}
+let legacyRestored = try ThemeConfiguration.decode(legacyDocument)
+require(legacyRestored == example, "Existing eight-role theme import did not preserve custom colors")
+let legacyConfigJSON = (try JSONSerialization.jsonObject(with: legacyDocument) as! [String: Any])["configuration"]!
+let savedLegacyID = UUID()
+let savedLegacyJSON: [[String: Any]] = [["id": savedLegacyID.uuidString, "name": "Legacy palette", "configuration": legacyConfigJSON]]
+let savedLegacyData = try JSONSerialization.data(withJSONObject: savedLegacyJSON)
+let savedLegacy = try JSONDecoder().decode([SavedTheme].self, from: savedLegacyData)
+require(savedLegacy.count == 1 && savedLegacy[0].id == savedLegacyID && savedLegacy[0].configuration == example,
+        "Existing saved theme library did not migrate")
+var expiryEdited = legacyRestored
+expiryEdited.light[.healthyExpiry] = "#FF00D0"
+expiryEdited.dark[.healthyExpiry] = "#11BBDD"
+let expiryReloaded = try ThemeConfiguration.decode(expiryEdited.encoded())
+require(expiryReloaded == expiryEdited, "Separate expiry colors failed roundtrip")
+require(expiryEdited.light[.primary] == example.light[.primary] && expiryEdited.dark[.primary] == example.dark[.primary], "Expiry editing changed accent")
 let extraRole = try mutated(example) { json in mutatePalette(&json, "dark") { $0["unknownColor"] = "#123456" } }
 mustReject("extra palette role") { _ = try ThemeConfiguration.decode(extraRole) }
 for invalid in [-0.0001, 1.0001, "NaN", "Infinity", true, NSNull()] as [Any] {

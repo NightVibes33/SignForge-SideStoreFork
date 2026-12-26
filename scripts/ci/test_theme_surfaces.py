@@ -31,6 +31,14 @@ assert "NavigationLink(destination: ThemePickerView())" not in custom
 assert "Color.white.opacity" not in custom
 assert "cell.successLabel.textColor = .refreshRed" in read("AltStore/Settings/RefreshAttemptsViewController.swift")
 assert "self.titleLabel.textColor = .systemOrange" in read("SideStore/Views/Settings/Auth/AccountVerificationRow.swift")
+pill = read("AltStore/Components/PillButton.swift")
+assert pill.count("case 6...: self.tintColor = .themeHealthyExpiry") == 2
+assert pill.count("case 2...3: self.tintColor = .refreshOrange") == 2
+assert pill.count("case 4...5: self.tintColor = .refreshYellow") == 2
+assert "case .revoked:" in pill and "case .expired:" in pill
+assert "self.readableTitleColor" in pill
+editor = read("SideStore/Views/Settings/Advanced/UserCustomizations/ThemePickerView.swift")
+assert "ThemeColorRole.allCases" in editor and "screen == .installed ? .healthyExpiry : .primary" in editor
 views = Path("SideStore/Views")
 count = sum(p.read_text().count(".sideStoreListSurface()") for p in views.rglob("*.swift"))
 assert count >= 35, count

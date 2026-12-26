@@ -1,7 +1,7 @@
 name: Global SideStore appearance and reliability
 on:
   push:
-    branches: [audit/global-theme]
+    branches: [audit/global-theme, audit/theme-expiry-color]
   workflow_dispatch:
 permissions:
   contents: read

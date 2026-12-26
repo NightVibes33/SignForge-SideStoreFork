@@ -206,6 +206,7 @@ struct ThemePickerView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("theme.editPalette")
             caption("Changes apply immediately. Editing one palette leaves the other unchanged.")
+            caption("Expiration badge customizes the healthy 6+ day countdown. Shorter expiry warnings and revoked/expired states keep their warning colors.")
             if editDark && theme.configuration.appearance == .amoled {
                 caption("AMOLED overrides the background to black. Your dark background color is kept for Dark mode.")
             }
@@ -481,8 +482,8 @@ private struct ThemeBannerSample: UIViewRepresentable {
         view.backgroundEffectView.backgroundColor = .clear
         view.backgroundEffectView.contentView.backgroundColor = UIColor(hex: palette[.card])?.withAlphaComponent(opaque ? 1 : CGFloat(opacity))
         view.button.isHidden = isSource
-        view.button.setTitle(screen == .installed ? "OPEN" : "FREE", for: .normal)
-        view.button.tintColor = UIColor(hex: palette[.primary])
+        view.button.setTitle(screen == .installed ? "7 DAYS" : "FREE", for: .normal)
+        view.button.tintColor = UIColor(hex: palette[screen == .installed ? .healthyExpiry : .primary])
     }
 }
 

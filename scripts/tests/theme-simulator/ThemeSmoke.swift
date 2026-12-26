@@ -166,6 +166,19 @@ final class DisposableThemeSmoke: XCTestCase {
         if apply.isHittable { apply.tap() } else { field.typeText("\n") }
         XCTAssertEqual(field.value as? String,"#D8F2DA","HEX edit was not committed")
 
+        let expiry = app.textFields["theme.hex.healthyExpiry"]
+        reveal(expiry,in:scroll(),context:"Healthy expiration badge HEX")
+        write(expiry,value:"E62BFF")
+        let applyExpiry = app.buttons["theme.commit.healthyExpiry"]
+        XCTAssertTrue(applyExpiry.isEnabled,"Valid expiry HEX was rejected")
+        if applyExpiry.isHittable { applyExpiry.tap() } else { expiry.typeText("\n") }
+        XCTAssertEqual(expiry.value as? String,"#E62BFF","Expiration badge edit not committed")
+        menu("theme.preview.screen",choose:"My Apps")
+        let preview = id("theme.preview.canvas")
+        reveal(preview,in:scroll(),context:"My Apps expiration badge preview",downFirst:false)
+        XCTAssertGreaterThan(colorPixels(capture("Custom expiration badge in My Apps preview"),(230,43,255)),10,
+                             "Updated healthy expiry tint not visible in preview")
+        
         let name = app.textFields["theme.saved.name"]
         reveal(name,in:scroll(),context:"Save named theme")
         name.tap()
@@ -197,6 +210,8 @@ final class DisposableThemeSmoke: XCTestCase {
         XCTAssertEqual(opacity.value as? String,savedOpacity,"Material opacity did not persist")
         reveal(field,in:scroll(),context:"Persisted background hex")
         XCTAssertEqual(field.value as? String,"#D8F2DA","Palette did not persist")
+        reveal(expiry,in:scroll(),context:"Persisted expiration badge HEX")
+        XCTAssertEqual(expiry.value as? String,"#E62BFF","Expiration badge did not persist")
         reveal(saved,in:scroll(),context:"Persisted saved theme")
         XCTAssertTrue(saved.exists)
 

@@ -300,7 +300,7 @@ extension PillButton {
             switch daysRemaining {
             case 2...3: self.tintColor = .refreshOrange
             case 4...5: self.tintColor = .refreshYellow
-            case 6...: self.tintColor = .refreshGreen
+            case 6...: self.tintColor = .themeHealthyExpiry
             default: self.tintColor = .refreshRed
             }
             
@@ -312,7 +312,7 @@ extension PillButton {
             switch daysRemaining {
             case 2...3: self.tintColor = .refreshOrange
             case 4...5: self.tintColor = .refreshYellow
-            case 6...: self.tintColor = .refreshGreen
+            case 6...: self.tintColor = .themeHealthyExpiry
             default: self.tintColor = .refreshRed
             }
         }

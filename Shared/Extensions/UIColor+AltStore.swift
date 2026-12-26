@@ -44,6 +44,7 @@ public extension UIColor {
     static var themeSecondaryText: UIColor { themeColor(.secondaryText) }
     static var themeSeparator: UIColor { themeColor(.separator) }
     static var themeNavigation: UIColor { themeColor(.navigation) }
+    static var themeHealthyExpiry: UIColor { themeColor(.healthyExpiry) }
 
     static func themeLegibleForeground(on background: UIColor, traits: UITraitCollection) -> UIColor {
         let surface = background.resolvedColor(with: traits)
