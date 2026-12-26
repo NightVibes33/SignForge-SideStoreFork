@@ -1,0 +1,16 @@
+name: Cross-review fixed production theme model
+on:
+  push:
+    branches: [audit/theme-regression-model-fixed]
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swiftc --version
+      - run: python3 scripts/ci/theme-regression/run.py
