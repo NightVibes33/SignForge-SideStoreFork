@@ -22,6 +22,13 @@ final class AppViewController: UIViewController
     
     private var contentSizeObservation: NSKeyValueObservation?
     private var downloadButtonWidthConstraint: NSLayoutConstraint?
+    private var navigationFavoriteAvailable = false
+    private lazy var navigationFavoriteItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "heart"), style: .plain, target: self, action: #selector(toggleNavigationFavorite))
+        item.tintColor = .themeSecondaryText
+        item.accessibilityIdentifier = "NavigationFavoriteHeart"
+        return item
+    }()
     
     @IBOutlet private var scrollView: UIScrollView!
     @IBOutlet private var contentView: UIView!
@@ -112,6 +119,9 @@ final class AppViewController: UIViewController
         self.bannerView.accessibilityTraits.remove(.button)
         
         self.bannerView.button.addTarget(self, action: #selector(AppViewController.performAppAction(_:)), for: .primaryActionTriggered)
+        self.bannerView.favoriteStateDidChange = { [weak self] available, selected, label in
+            self?.updateNavigationFavorite(available: available, selected: selected, label: label)
+        }
         
         self.backButtonContainerView.isHidden = true
         
@@ -437,7 +447,7 @@ private extension AppViewController
             button.isIndicatingActivity = false
         }
         
-        self.bannerView.configure(for: self.app, action: buttonAction)
+        self.bannerView.configure(for: self.app, action: buttonAction, showsFavorite: true)
         
         let title = self.bannerView.button.title(for: .normal)
         self.navigationBarDownloadButton.setTitle(title, for: .normal)
@@ -462,26 +472,48 @@ private extension AppViewController
         
         if self.isNavigationBarHidden
         {
-            self.navigationItem.rightBarButtonItem = nil
+            self.navigationItem.rightBarButtonItems = nil
             self.navigationBarDownloadButton.alpha = 0.0
         }
         else
         {
-            if self.navigationItem.rightBarButtonItem == nil
-            {
-                self.navigationItem.rightBarButtonItem = UIBarButtonItem(customView: self.navigationBarDownloadButton)
-            }
-            else
-            {
-                // Force a layout refresh for the bar button item to update its width.
-                let barButtonItem = self.navigationItem.rightBarButtonItem
-                self.navigationItem.rightBarButtonItem = nil
-                self.navigationItem.rightBarButtonItem = barButtonItem
-            }
+            // Preserve the existing width refresh for the install/open button;
+            // include the heart while the primary banner is offscreen.
+            self.setNavigationActionItems()
             self.navigationBarDownloadButton.alpha = self.navigationBarAnimator?.fractionComplete ?? 1.0
         }
     }
     
+    @objc func toggleNavigationFavorite()
+    {
+        self.bannerView.toggleFavorite()
+    }
+
+    func updateNavigationFavorite(available: Bool, selected: Bool, label: String?)
+    {
+        let availabilityChanged = self.navigationFavoriteAvailable != available
+        self.navigationFavoriteAvailable = available
+        if available
+        {
+            self.navigationFavoriteItem.image = UIImage(systemName: selected ? "heart.fill" : "heart")
+            self.navigationFavoriteItem.tintColor = selected ? .themePrimary : .themeSecondaryText
+            self.navigationFavoriteItem.accessibilityLabel = label
+            self.navigationFavoriteItem.accessibilityTraits = selected ? [.button, .selected] : [.button]
+        }
+        if availabilityChanged, !self.isNavigationBarHidden
+        {
+            self.setNavigationActionItems()
+        }
+    }
+
+    func setNavigationActionItems()
+    {
+        var items = [UIBarButtonItem(customView: self.navigationBarDownloadButton)]
+        if self.navigationFavoriteAvailable { items.append(self.navigationFavoriteItem) }
+        self.navigationItem.rightBarButtonItems = nil
+        self.navigationItem.rightBarButtonItems = items
+    }
+
     func showNavigationBar()
     {
         self.isNavigationBarHidden = false
@@ -490,7 +522,7 @@ private extension AppViewController
         self.navigationBarAppNameLabel.alpha = 1.0
         self.navigationBarDownloadButton.alpha = 1.0
         
-        self.navigationItem.rightBarButtonItem = UIBarButtonItem(customView: self.navigationBarDownloadButton)
+        self.setNavigationActionItems()
         
         self.updateNavigationBarAppearance(isHidden: false)
         
@@ -519,7 +551,7 @@ private extension AppViewController
         self.navigationBarAppNameLabel.alpha = 0.0
         self.navigationBarDownloadButton.alpha = 0.0
         
-        self.navigationItem.rightBarButtonItem = nil
+        self.navigationItem.rightBarButtonItems = nil
         
         self.updateNavigationBarAppearance(isHidden: true)
         

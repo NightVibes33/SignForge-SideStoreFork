@@ -231,7 +231,7 @@ private extension SourceDetailContentViewController
             cell.contentView.layoutMargins = .zero
             
             cell.bannerView.button.isIndicatingActivity = false
-            cell.bannerView.configure(for: storeApp, showSourceIcon: false)
+            cell.bannerView.configure(for: storeApp, showSourceIcon: false, showsFavorite: true)
             
             cell.bannerView.button.tintColor = .themePrimary
             cell.bannerView.button.addTarget(self, action: #selector(SourceDetailContentViewController.performAppAction(_:)), for: .primaryActionTriggered)

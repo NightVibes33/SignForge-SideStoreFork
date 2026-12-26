@@ -119,6 +119,7 @@ class AppBannerCollectionViewCell: UICollectionViewListCell
     override func prepareForReuse()
     {
         super.prepareForReuse()
+        self.bannerView.clearFavorite()
         self.setEditing(false, isSelected: false)
     }
 }
