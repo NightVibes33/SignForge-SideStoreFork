@@ -87,6 +87,45 @@ final class DisposableFavoritesSmoke: XCTestCase {
             let empty = app.staticTexts["Nothing saved yet"]
             XCTAssertTrue(empty.waitForExistence(timeout:15),"Fresh Favorites library should be empty")
         }
+        func assertHeart(_ heart: XCUIElement, saved: Bool) {
+            XCTAssertTrue(heart.waitForExistence(timeout:15),"Favorite heart unavailable")
+            XCTAssertEqual(heart.value as? String,saved ? "Saved" : "Not saved")
+            XCTAssertEqual(heart.isSelected,saved,"Favorite accessibility selected state inconsistent")
+            XCTAssertGreaterThanOrEqual(heart.frame.width,43.5,"Heart width below 44pt target")
+            XCTAssertGreaterThanOrEqual(heart.frame.height,43.5,"Heart height below 44pt target")
+        }
+        func openUserCustomizations() {
+            openSettings()
+            if !app.navigationBars["User Customizations"].exists {
+                let row = element("settings.userCustomizations")
+                reveal(row,in:app.tables.firstMatch,"User Customizations")
+                row.tap()
+            }
+            XCTAssertTrue(app.navigationBars["User Customizations"].waitForExistence(timeout:15))
+        }
+        let dedicated = tabs.buttons["favorites.tab"]
+        let toggle = app.switches["favorites.separateTab"]
+        func setLiveFavoritesTab(enabled: Bool) {
+            reveal(toggle,in:app.scrollViews.firstMatch,"Show Favorites Tab")
+            let expected = enabled ? "1" : "0"
+            XCTAssertNotEqual(toggle.value as? String,expected,"Test must exercise an actual toggle transition")
+            // Use the actual trailing switch, not a row's blank center.
+            toggle.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap()
+            let changes = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",expected),object:toggle)
+            XCTAssertEqual(XCTWaiter.wait(for:[changes],timeout:10),.completed,"Favorites setting did not change")
+            XCTAssertTrue(app.navigationBars["User Customizations"].exists,"Live tab update lost Settings navigation stack")
+            XCTAssertTrue(tabs.buttons["Settings"].isSelected,"Live tab update changed selected Settings tab")
+            XCTAssertEqual(toggle.value as? String,expected)
+            if enabled {
+                XCTAssertTrue(dedicated.waitForExistence(timeout:15),"Favorites did not appear immediately")
+                XCTAssertTrue(tabs.buttons["More"].exists,"Enabled compact layout lacks native More")
+            } else {
+                let gone = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:dedicated)
+                XCTAssertEqual(XCTWaiter.wait(for:[gone],timeout:10),.completed,"Favorites tab did not disappear immediately")
+                XCTAssertTrue(tabs.buttons["Sources"].exists && tabs.buttons["News"].exists,"Original direct tabs did not return")
+            }
+            capture(enabled ? "Favorites enabled instantly on same Settings screen" : "Favorites disabled instantly on same Settings screen")
+        }
 
         openFavoritesFromSettings()
         assertEmptyFavorites()
@@ -130,37 +169,57 @@ final class DisposableFavoritesSmoke: XCTestCase {
 
         let addHeart = app.buttons.matching(identifier:"FavoriteHeartButton").matching(NSPredicate(format:"label == %@","Add \(appName) to Favorites")).firstMatch
         reveal(addHeart,in:app.collectionViews.firstMatch,"Fixture app favorite heart")
+        assertHeart(addHeart,saved:false)
+        let outlineFrame = addHeart.frame
+        capture("Source-backed favorite heart outline, not saved")
         addHeart.tap()
         let removeHeart = app.buttons.matching(identifier:"FavoriteHeartButton").matching(NSPredicate(format:"label == %@","Remove \(appName) from Favorites")).firstMatch
         XCTAssertTrue(removeHeart.waitForExistence(timeout:15),"Heart did not update after favoriting source app")
-        capture("Source-backed favorite heart selected")
+        assertHeart(removeHeart,saved:true)
+        XCTAssertEqual(removeHeart.frame.width,outlineFrame.width,accuracy:1)
+        XCTAssertEqual(removeHeart.frame.height,outlineFrame.height,accuracy:1)
+        capture("Source-backed favorite heart filled, saved")
         openFavoritesFromSettings()
         let favorite = app.staticTexts[appName]
         XCTAssertTrue(favorite.waitForExistence(timeout:20),"Favorited source app is missing from library")
-        XCTAssertTrue(app.buttons["favorites.openDetails"].waitForExistence(timeout:20),"Exact live source app action missing")
-        capture("Actual source app visible in Favorites")
+        let details = app.buttons["favorites.openDetails"]
+        XCTAssertTrue(details.waitForExistence(timeout:20),"Exact live source app action missing")
+        assertHeart(app.buttons["favorites.remove"],saved:true)
+        capture("Actual source app and filled heart visible in Favorites")
+        details.tap() // Opens metadata details only; never tap an install/download action.
+        let detailHeart = app.buttons.matching(identifier:"FavoriteHeartButton").matching(NSPredicate(format:"label == %@","Remove \(appName) from Favorites")).firstMatch
+        assertHeart(detailHeart,saved:true)
+        XCTAssertTrue(app.buttons["AppDetailBannerDownloadButton"].waitForExistence(timeout:15),"Actual detail route did not open")
+        capture("Same filled favorite heart on actual app details")
+        let favoriteBack = app.navigationBars.buttons["Favorites"].firstMatch
+        if favoriteBack.exists && favoriteBack.isHittable { favoriteBack.tap() }
+        else {
+            let genericBack = app.navigationBars.buttons["Back"].firstMatch
+            XCTAssertTrue(genericBack.exists && genericBack.isHittable,"No return from fixture detail")
+            genericBack.tap()
+        }
+        assertFavoritesPresented()
+        XCTAssertTrue(favorite.waitForExistence(timeout:15))
         backToSettings()
 
-        openSettings()
-        let userCustomizations = element("settings.userCustomizations")
-        reveal(userCustomizations,in:app.tables.firstMatch,"User Customizations")
-        userCustomizations.tap()
-        let toggle = app.switches["favorites.separateTab"]
+        openUserCustomizations()
         reveal(toggle,in:app.scrollViews.firstMatch,"Show Favorites Tab")
-        let before = toggle.value as? String
-        XCTAssertEqual(before,"0","Default optional Favorites tab should be disabled")
-        toggle.tap()
-        XCTAssertEqual(toggle.value as? String,"1","Favorites tab setting did not change")
-        capture("Optional Favorites tab enabled")
+        XCTAssertEqual(toggle.value as? String,"0","Default optional Favorites tab should be disabled")
+        setLiveFavoritesTab(enabled:true)
+        setLiveFavoritesTab(enabled:false)
+        setLiveFavoritesTab(enabled:true)
+        dedicated.tap()
+        assertFavoritesPresented()
+        XCTAssertTrue(favorite.waitForExistence(timeout:20),"Live Favorites route lost saved app")
+        capture("Dedicated Favorites used without restarting")
         app.terminate(); app.launch()
-        let dedicated = tabs.buttons["favorites.tab"]
         XCTAssertTrue(dedicated.waitForExistence(timeout:35),"Optional Favorites tab missing after relaunch")
         dedicated.tap()
         assertFavoritesPresented()
         XCTAssertTrue(favorite.waitForExistence(timeout:20),"Favorite lost across relaunch")
         capture("Optional Favorites tab and persisted app")
         let remove = app.buttons["favorites.remove"]
-        XCTAssertTrue(remove.waitForExistence(timeout:15),"Favorite removal control unavailable")
+        assertHeart(remove,saved:true)
         remove.tap()
         let removal = app.alerts["Remove favorite?"]
         XCTAssertTrue(removal.waitForExistence(timeout:15),"Expected explicit removal confirmation")
@@ -170,7 +229,19 @@ final class DisposableFavoritesSmoke: XCTestCase {
         // The optional tab supplements rather than replaces Settings access.
         openFavoritesFromSettings()
         assertEmptyFavorites()
-        print("PASS: actual Settings Favorites route, empty library, localhost source preview/add, source heart toggle, persisted optional tab and favorite, removal, Settings access preserved; no installation.")
+        backToSettings()
+        openUserCustomizations()
+        setLiveFavoritesTab(enabled:false)
+        // Removing the fixture favorite must restore the real source appearance, too.
+        tabs.buttons["Sources"].tap()
+        if !addHeart.exists {
+            XCTAssertTrue(source.waitForExistence(timeout:20),"Fixture source missing after relaunch")
+            source.tap()
+        }
+        reveal(addHeart,in:app.collectionViews.firstMatch,"Restored outline source heart")
+        assertHeart(addHeart,saved:false)
+        capture("Source heart restored to outline after removal")
+        print("PASS: actual Settings Favorites route, empty library, localhost source preview/add, outline/filled heart state and detail route, live optional tab enable/disable/re-enable, relaunch persistence, removal and synchronized source heart; no installation.")
         #else
         throw XCTSkip("This smoke test is simulator-only.")
         #endif

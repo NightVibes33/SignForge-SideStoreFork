@@ -135,12 +135,21 @@ struct UserCustomizationsView: View {
                     }
                     
                     #if os(iOS)
-                    Toggle(isOn: $showsFavoritesTab) {
+                    Toggle(isOn: Binding(
+                        get: { showsFavoritesTab },
+                        set: { enabled in
+                            guard enabled != showsFavoritesTab else { return }
+                            showsFavoritesTab = enabled
+                            // @AppStorage persists the same flag read by each scene.
+                            // Notify the active UIKit tab controller for a live layout update.
+                            NotificationCenter.default.post(name: FavoritesTabPreference.didChangeNotification, object: nil)
+                        }
+                    )) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Show Favorites Tab")
                                 .font(.headline)
                                 .foregroundColor(themeColor(.text))
-                            Text("Applies next launch. On iPhone, News and Settings move to More. Favorites stays available in Settings.")
+                            Text("Updates immediately. On iPhone, Sources and News move to More. Favorites stays available in Settings.")
                                 .font(.footnote)
                                 .foregroundColor(themeColor(.secondaryText))
                                 .fixedSize(horizontal: false, vertical: true)

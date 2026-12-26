@@ -1,7 +1,7 @@
 name: Favorites routes, source heart and persistence simulator
 on:
   push:
-    branches: [audit/favorites-candidate]
+    branches: [audit/favorites-candidate, audit/glass-candidate]
   workflow_dispatch:
 permissions:
   contents: read

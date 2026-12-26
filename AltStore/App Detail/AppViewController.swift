@@ -25,9 +25,17 @@ final class AppViewController: UIViewController
     private var navigationBarDownloadItem: UIBarButtonItem!
     private var navigationFavoriteAvailable = false
     private lazy var navigationFavoriteItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(image: UIImage(systemName: "heart"), style: .plain, target: self, action: #selector(toggleNavigationFavorite))
+        let item = UIBarButtonItem(image: FavoriteHeartGlyph.image(saved: false), style: .plain, target: self, action: #selector(toggleNavigationFavorite))
         item.tintColor = .themeSecondaryText
         item.accessibilityIdentifier = "NavigationFavoriteHeart"
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            // Leave the heart as a standalone glyph, not a selected square or
+            // shared backing with the adjacent download control.
+            item.sharesBackground = false
+            item.hidesSharedBackground = true
+        }
+        #endif
         return item
     }()
     
@@ -509,9 +517,10 @@ private extension AppViewController
         self.navigationFavoriteAvailable = available
         if available
         {
-            self.navigationFavoriteItem.image = UIImage(systemName: selected ? "heart.fill" : "heart")
+            self.navigationFavoriteItem.image = FavoriteHeartGlyph.image(saved: selected)
             self.navigationFavoriteItem.tintColor = selected ? .themePrimary : .themeSecondaryText
             self.navigationFavoriteItem.accessibilityLabel = label
+            self.navigationFavoriteItem.accessibilityValue = FavoriteHeartGlyph.accessibilityValue(saved: selected)
             self.navigationFavoriteItem.accessibilityTraits = selected ? [.button, .selected] : [.button]
         }
         if availabilityChanged, !self.isNavigationBarHidden

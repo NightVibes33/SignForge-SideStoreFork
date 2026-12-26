@@ -12,6 +12,7 @@
 enum FavoritesTabPreference
 {
     static let key = "SideStore.showsFavoritesTab"
+    static let didChangeNotification = Notification.Name("SideStoreFavoritesTabPreferenceDidChange")
     
     enum Tab: Int, CaseIterable
     {
@@ -46,8 +47,19 @@ enum FavoritesTabPreference
         guard enabled else { return originalTabs }
         if supportsSidebar { return originalTabs + [.favorites] }
         // UIKit replaces the fifth visible slot with More when six tabs are present.
-        // Keep Favorites directly reachable while preserving News & Settings in More.
-        return [.sources, .browse, .myApps, .favorites, .news, .settings]
+        // Keep Settings directly visible so toggling from User Customizations never
+        // relocates its active navigation controller into More mid-interaction.
+        return [.browse, .myApps, .favorites, .settings, .sources, .news]
+    }
+
+    static func restoredSelection(previous: Tab?, enabled: Bool, supportsSidebar: Bool,
+                                  hidden: Set<Tab> = []) -> Tab {
+        let visible = orderedTabs(enabled: enabled, supportsSidebar: supportsSidebar)
+            .filter { !hidden.contains($0) || $0 == .settings || $0 == .favorites }
+        if let previous, visible.contains(previous) { return previous }
+        // Another window can be on Favorites when it is disabled; move to Browse
+        // (or Settings if Browse was explicitly hidden in the iPad sidebar).
+        return visible.contains(.browse) ? .browse : .settings
     }
 }
 // MARK: - End favorites navigation layout
@@ -87,6 +99,10 @@ final class TabBarController: UITabBarController
     private var groupHealthChecks = 0
     private var tabFactory: (() -> [AnyObject])?
     private var navigationControllersByIdentifier = [String: UINavigationController]()
+    #if os(iOS)
+    private var favoritesUpdateScheduled = false
+    private var originalCustomizableControllers: [UIViewController]?
+    #endif
     
     /// Experimental: the system only lets users drag-reorder sidebar rows that live inside a `UITabGroup`
     /// with `allowsReordering`. The cost is that the tab bar layout then shows one "SideStore" tab (with a menu)
@@ -117,6 +133,12 @@ final class TabBarController: UITabBarController
         NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.importApp(_:)), name: AppDelegate.importAppDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.presentSources(_:)), name: AppDelegate.addSourceDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.openErrorLog(_:)), name: ToastView.openErrorLogNotification, object: nil)
+        #if os(iOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(favoritesPreferenceChanged(_:)),
+                                               name: FavoritesTabPreference.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(favoritesPreferenceChanged(_:)),
+                                               name: UIScene.didActivateNotification, object: nil)
+        #endif
     }
     
     override func viewDidLoad() 
@@ -136,7 +158,10 @@ final class TabBarController: UITabBarController
         self.navigationControllersByIdentifier[Tab.browse.identifier]?.tabBarItem.image = UIImage(systemName: "bag")
         self.sourcesViewController = self.navigationControllersByIdentifier[Tab.sources.identifier]?.viewControllers.first as? SourcesViewController
         
-        self.configureFavoritesTabIfNeeded()
+        #if os(iOS)
+        self.originalCustomizableControllers = self.customizableViewControllers
+        self.applyFavoritesPreference(atLaunch: true)
+        #endif
         self.configureSidebarIfNeeded()
     }
     
@@ -145,6 +170,9 @@ final class TabBarController: UITabBarController
         super.viewWillAppear(animated)
         self.showSidebarOnLaunchIfPossible()
         SideStoreChrome.apply(to: tabBar)
+        #if os(iOS)
+        self.scheduleFavoritesTabUpdate()
+        #endif
     }
     
     override func viewDidLayoutSubviews()
@@ -160,6 +188,9 @@ final class TabBarController: UITabBarController
         debugLog("[TabBarController] viewDidAppear() — TabBarController is now visible")
         
         _viewDidAppear = true
+        #if os(iOS)
+        self.scheduleFavoritesTabUpdate()
+        #endif
         
         self.showSidebarOnLaunchIfPossible()
         self.installSentinelIfNeeded()
@@ -235,45 +266,147 @@ private extension TabBarController
         self.select(.settings)
     }
     
-    /// The persisted opt-in is applied once at launch, not while Settings is being pushed
-    /// inside the native More controller or grouped sidebar. No active stack is torn down.
-    func configureFavoritesTabIfNeeded()
-    {
-        #if os(iOS)
-        guard FavoritesTabPreference.isEnabled(),
-              self.navigationControllersByIdentifier.count == FavoritesTabPreference.originalTabs.count,
-              self.viewControllers?.count == FavoritesTabPreference.originalTabs.count else { return }
-        
+    #if os(iOS)
+    @objc func favoritesPreferenceChanged(_ notification: Notification) {
+        guard self.isViewLoaded else { return }
+        if notification.name == UIScene.didActivateNotification,
+           let scene = notification.object as? UIScene,
+           scene !== self.viewIfLoaded?.window?.windowScene { return }
+        self.scheduleFavoritesTabUpdate()
+    }
+
+    func scheduleFavoritesTabUpdate() {
+        let enabled = FavoritesTabPreference.isEnabled()
+        let installed = self.navigationControllersByIdentifier[Tab.favorites.identifier] != nil
+        guard enabled != installed, !self.favoritesUpdateScheduled else { return }
+        self.favoritesUpdateScheduled = true
+        // Let the SwiftUI toggle finish its binding update before UIKit changes
+        // the tab layout. Coalesce rapid on/off changes into the last persisted value.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.favoritesUpdateScheduled = false
+            guard let window = self.viewIfLoaded?.window,
+                  window.windowScene?.activationState == .foregroundActive else { return }
+            if let transition = self.activeNavigationController?.transitionCoordinator ?? self.transitionCoordinator,
+               transition.isAnimated,
+               transition.animate(alongsideTransition: nil, completion: { [weak self] _ in self?.scheduleFavoritesTabUpdate() }) {
+                return
+            }
+            self.applyFavoritesPreference(atLaunch: false)
+        }
+    }
+
+    func currentTabIdentity() -> Tab? {
+        if #available(iOS 18.0, *), self.sidebarTabsActive {
+            let child = (self.selectedTab as? UITabGroup)?.selectedChild ?? self.selectedTab
+            if let id = child?.identifier, let tab = Tab.allCases.first(where: { $0.identifier == id }) {
+                return tab
+            }
+            if self.groupActive, let current = self.groupHost.current,
+               let tab = Tab.allCases.first(where: { self.navigationControllersByIdentifier[$0.identifier] === current }) {
+                return tab
+            }
+        }
+        guard let selected = self.selectedViewController else { return nil }
+        if let tab = Tab.allCases.first(where: { self.navigationControllersByIdentifier[$0.identifier] === selected }) {
+            return tab
+        }
+        // The More list itself is not a tab route. If UIKit is displaying a
+        // specific overflow stack, identify it by its owned controller objects.
+        if selected === self.moreNavigationController {
+            let overflowStack = self.moreNavigationController.viewControllers
+            return Tab.allCases.first(where: { tab in
+                guard let navigation = self.navigationControllersByIdentifier[tab.identifier] else { return false }
+                return overflowStack.contains { controller in
+                    controller === navigation || navigation.viewControllers.contains(where: { $0 === controller })
+                }
+            })
+        }
+        return nil
+    }
+
+    func makeFavoritesNavigationController() -> UINavigationController {
         let favorites = FavoritesViewController()
         let navigation = ForwardingNavigationController(rootViewController: favorites)
-        navigation.tabBarItem = UITabBarItem(title: NSLocalizedString("Favorites", comment: ""), image: UIImage(systemName: "heart"), selectedImage: UIImage(systemName: "heart.fill"))
+        navigation.tabBarItem = UITabBarItem(title: NSLocalizedString("Favorites", comment: ""),
+                                             image: UIImage(systemName: "heart"),
+                                             selectedImage: UIImage(systemName: "heart.fill"))
         navigation.tabBarItem.accessibilityIdentifier = "favorites.tab"
-        self.navigationControllersByIdentifier[Tab.favorites.identifier] = navigation
-        
-        let supportsSidebar: Bool
-        if #available(iOS 18.0, *) {
-            supportsSidebar = Self.usesUITabs && UIDevice.current.userInterfaceIdiom == .pad
-        } else {
-            supportsSidebar = false
+        return navigation
+    }
+
+    func discardFavoritesNavigationController() {
+        guard let removed = self.navigationControllersByIdentifier.removeValue(forKey: Tab.favorites.identifier) else { return }
+        let navKey = ObjectIdentifier(removed)
+        self.sentinels.removeValue(forKey: navKey)?.removeFromSuperview()
+        self.originalPrefersLargeTitles.removeValue(forKey: navKey)
+        if let root = removed.viewControllers.first {
+            let key = ObjectIdentifier(root)
+            self.originalTitleModes.removeValue(forKey: key)
+            self.needsTopSnap.remove(key)
         }
-        let order = FavoritesTabPreference.orderedTabs(enabled: true, supportsSidebar: supportsSidebar)
-        let controllers = order.compactMap { self.navigationControllersByIdentifier[$0.identifier] }
-        guard controllers.count == order.count else {
-            self.navigationControllersByIdentifier.removeValue(forKey: Tab.favorites.identifier)
+    }
+
+    func applyFavoritesPreference(atLaunch: Bool) {
+        let enabled = FavoritesTabPreference.isEnabled()
+        let installed = self.navigationControllersByIdentifier[Tab.favorites.identifier] != nil
+        guard enabled != installed,
+              FavoritesTabPreference.originalTabs.allSatisfy({ self.navigationControllersByIdentifier[$0.identifier] != nil }) else { return }
+
+        let previous = atLaunch ? nil : self.currentTabIdentity()
+        if enabled { self.navigationControllersByIdentifier[Tab.favorites.identifier] = self.makeFavoritesNavigationController() }
+
+        let applied: Bool
+        if #available(iOS 18.0, *), !atLaunch, self.sidebarTabsActive,
+           FavoritesTabPreference.originalTabs.allSatisfy({ self.sidebarTabsByIdentifier[$0.identifier] is UITab }) {
+            applied = self.updateSidebarFavorites(enabled: enabled, previous: previous)
+        } else {
+            // Modern iPad converts its initial storyboard controllers below.
+            let supportsSidebar: Bool
+            if #available(iOS 18.0, *), atLaunch {
+                supportsSidebar = Self.usesUITabs && UIDevice.current.userInterfaceIdiom == .pad
+            } else {
+                supportsSidebar = false
+            }
+            applied = self.updateClassicFavorites(enabled: enabled, previous: previous, supportsSidebar: supportsSidebar)
+        }
+
+        if !applied {
+            // Keep the controller/layout map consistent if the storyboard or
+            // sidebar structure was unexpected. Do not destroy existing routes.
+            if enabled { self.discardFavoritesNavigationController() }
             return
         }
-        self.setViewControllers(controllers, animated: false)
-        if !supportsSidebar {
-            // Disable native More reordering so the direct Favorites slot and Settings access
-            // stay stable. Existing iPad sidebar editing is handled by UITab/UITabGroup below.
-            self.customizableViewControllers = []
-            // News is still in More; start on an actual visible tab instead of entering More.
-            self.selectedViewController = self.navigationControllersByIdentifier[Tab.sources.identifier]
-            SideStoreChrome.apply(to: self.moreNavigationController.navigationBar)
-        }
-        #endif
+        if !enabled { self.discardFavoritesNavigationController() }
+        SideStoreChrome.updateVisibleChrome(self)
     }
-    
+
+    func updateClassicFavorites(enabled: Bool, previous: Tab?, supportsSidebar: Bool) -> Bool {
+        let order = FavoritesTabPreference.orderedTabs(enabled: enabled, supportsSidebar: supportsSidebar)
+        let controllers = order.compactMap { self.navigationControllersByIdentifier[$0.identifier] }
+        guard controllers.count == order.count else { return false }
+        let target = FavoritesTabPreference.restoredSelection(previous: previous, enabled: enabled,
+                                                               supportsSidebar: supportsSidebar)
+        guard let selected = self.navigationControllersByIdentifier[target.identifier] else { return false }
+
+        // The original navigation controller instances and their stacks are
+        // reused; do not reconstruct any storyboard tabs or pop Settings. UIKit
+        // manages overflow tabs and supports selecting them by controller identity.
+        UIView.performWithoutAnimation {
+            self.setViewControllers(controllers, animated: false)
+            if enabled && !supportsSidebar {
+                // Disable native More reordering so Favorites & Settings stay direct.
+                self.customizableViewControllers = []
+                SideStoreChrome.apply(to: self.moreNavigationController.navigationBar)
+            } else if !enabled {
+                self.customizableViewControllers = self.originalCustomizableControllers
+            }
+            self.selectedViewController = selected
+        }
+        return true
+    }
+    #endif
+
     /// iPad on iOS 18+: rebuild the storyboard tabs as `UITab`s so the system offers the sidebar.
     /// The existing navigation controllers are reused as-is, so deep links and per-tab state keep working.
     /// iPhone and iPad on iOS 17 and earlier keep the regular tab bar.
@@ -290,27 +423,13 @@ private extension TabBarController
         guard navigationControllers.count == activeTabs.count,
               activeTabs.allSatisfy({ self.navigationControllersByIdentifier[$0.identifier] != nil })
         else { return }
-        let controllersByIdentifier = self.navigationControllersByIdentifier
-        
-        // Asset icons and the SF Symbol used for Browse have different intrinsic sizes, which indents that row's label.
-        // Redraw every icon into one canvas so the sidebar rows line up.
-        let iconSize = CGSize(width: 24, height: 24)
-        
-        let makeTabs: () -> [UITab] = {
-            return activeTabs.compactMap { tab -> UITab? in
-                guard let viewController = controllersByIdentifier[tab.identifier] else { return nil }
-                let item = UITab(title: viewController.tabBarItem.title ?? viewController.title ?? "",
-                                 image: Self.normalizedIcon(viewController.tabBarItem.image, size: iconSize),
-                                 identifier: tab.identifier) { _ in viewController }
-                // Settings is never hidden. Favorites visibility is governed by its explicit
-                // opt-in, so sidebar Edit cannot silently hide an enabled Favorites tab.
-                item.allowsHiding = tab != .settings && tab != .favorites
-                return item
-            }
+        // Rebuild from the current controller map if the grouped sidebar's
+        // health check later falls back to flat tabs, even after a live toggle.
+        self.tabFactory = { [weak self] in
+            guard let self else { return [] }
+            return self.makeSidebarTabs().map { $0 as AnyObject }
         }
-        self.tabFactory = { makeTabs().map { $0 as AnyObject } }
-        
-        let tabs = Self.applySavedOrder(to: makeTabs())
+        let tabs = Self.applySavedOrder(to: self.makeSidebarTabs())
         
         // Hidden tabs are saved in one list whichever layout hid them, so the group and the flat tab bar agree.
         let savedHidden = Set(UserDefaults.standard.stringArray(forKey: Self.hiddenTabsKey) ?? [])
@@ -381,6 +500,89 @@ private extension TabBarController
         #endif
     }
     
+    #if os(iOS)
+    @available(iOS 18.0, *)
+    func makeSidebarTab(_ tab: Tab) -> UITab? {
+        guard let viewController = self.navigationControllersByIdentifier[tab.identifier] else { return nil }
+        // Asset icons and SF Symbols have different intrinsic sizes; normalize
+        // to one canvas so the sidebar label layout stays unchanged.
+        let iconSize = CGSize(width: 24, height: 24)
+        let item = UITab(title: viewController.tabBarItem.title ?? viewController.title ?? "",
+                         image: Self.normalizedIcon(viewController.tabBarItem.image, size: iconSize),
+                         identifier: tab.identifier) { _ in viewController }
+        item.allowsHiding = tab != .settings && tab != .favorites
+        return item
+    }
+
+    @available(iOS 18.0, *)
+    func makeSidebarTabs() -> [UITab] {
+        FavoritesTabPreference.orderedTabs(
+            enabled: self.navigationControllersByIdentifier[Tab.favorites.identifier] != nil,
+            supportsSidebar: true
+        ).compactMap { self.makeSidebarTab($0) }
+    }
+
+    @available(iOS 18.0, *)
+    func updateSidebarFavorites(enabled: Bool, previous: Tab?) -> Bool {
+        let group = self.groupActive ? self.sidebarTabsByIdentifier["group.main"] as? UITabGroup : nil
+        if self.groupActive && group == nil { return false }
+        let current = group?.children ?? self.tabs
+        let originalIDs = Set(FavoritesTabPreference.originalTabs.map(\.identifier))
+        guard originalIDs.isSubset(of: Set(current.map(\.identifier))) else { return false }
+
+        // Preserve the actual visible order and every existing UITab/controller
+        // instance. Only the optional Favorites item is inserted or removed.
+        let rank = Self.savedTabRanks(group?.displayOrderIdentifiers ?? current.map(\.identifier))
+        var next = current.enumerated().sorted { lhs, rhs in
+            let l = rank[lhs.element.identifier] ?? (rank.count + lhs.offset)
+            let r = rank[rhs.element.identifier] ?? (rank.count + rhs.offset)
+            return l < r
+        }.map { $0.element }.filter { $0.identifier != Tab.favorites.identifier }
+        if enabled {
+            guard let favorites = self.makeSidebarTab(.favorites) else { return false }
+            next.append(favorites)
+        }
+        let hidden = Set(Tab.allCases.filter { tab in
+            next.contains { $0.identifier == tab.identifier && $0.allowsHiding && $0.isHidden }
+        })
+        let target = FavoritesTabPreference.restoredSelection(previous: previous, enabled: enabled,
+                                                               supportsSidebar: true, hidden: hidden)
+        guard let selected = next.first(where: { $0.identifier == target.identifier }) else { return false }
+
+        if let group, !enabled,
+           group.selectedChild?.identifier == Tab.favorites.identifier ||
+           self.groupHost.current === self.navigationControllersByIdentifier[Tab.favorites.identifier] {
+            // Detach the removed child's navigation view before removing its
+            // tab object from the grouped host.
+            group.selectedChild = selected
+            self.selectedTab = group
+            self.syncGroupContent()
+        }
+        self.sidebarTabsByIdentifier.removeValue(forKey: Tab.favorites.identifier)
+        for item in next { self.sidebarTabsByIdentifier[item.identifier] = item }
+        self.rootNavigationControllers = next.compactMap { self.navigationControllersByIdentifier[$0.identifier] }
+
+        UIView.performWithoutAnimation {
+            if let group {
+                // Public UIKit supports changing UITabGroup.children dynamically.
+                // Do not replace the existing group/host or its navigation stacks.
+                group.children = next
+                group.displayOrderIdentifiers = next.map(\.identifier)
+                for item in next where !item.allowsHiding { item.isHidden = false }
+                group.selectedChild = selected
+                self.selectedTab = group
+                self.syncGroupContent()
+            } else {
+                self.setTabs(next, animated: false)
+                for item in next where !item.allowsHiding { item.isHidden = false }
+                self.selectedTab = selected
+            }
+        }
+        self.observeBadges(for: next)
+        return true
+    }
+    #endif
+
     // MARK: - Saved tab preferences (Foundation only)
     nonisolated static func savedTabRanks(_ saved: [String]) -> [String: Int] {
         // Old, migrated, or manually restored preferences can repeat an identifier.

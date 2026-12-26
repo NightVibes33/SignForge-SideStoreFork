@@ -36,7 +36,27 @@ display_case = settings.split("verboseLog(\"[SettingsVC] didSelectRowAt", 1)[1].
 assert "DisplayRow.favorites.rawValue" in display_case
 assert "FavoritesViewController()" in display_case and "pushViewController(favorites" in display_case
 assert "@AppStorage(FavoritesTabPreference.key) private var showsFavoritesTab = false" in custom
-assert 'accessibilityIdentifier("favorites.separateTab")' in custom and "Applies next launch" in custom
+assert 'accessibilityIdentifier("favorites.separateTab")' in custom and "Updates immediately" in custom
+assert "Applies next launch" not in custom
+assert "Sources and News move to More" in custom
+toggle = custom.split("Toggle(isOn: Binding(", 1)[1].split('accessibilityIdentifier("favorites.separateTab")', 1)[0]
+assert toggle.index("showsFavoritesTab = enabled") < toggle.index("NotificationCenter.default.post(name: FavoritesTabPreference.didChangeNotification")
+assert "guard enabled != showsFavoritesTab" in toggle
+assert "name: FavoritesTabPreference.didChangeNotification" in tabs
+assert "name: UIScene.didActivateNotification" in tabs
+assert "self.scheduleFavoritesTabUpdate()" in tabs
+assert "self.applyFavoritesPreference(atLaunch: false)" in tabs
+assert "enabled != installed, !self.favoritesUpdateScheduled" in tabs
+assert "window.windowScene?.activationState == .foregroundActive" in tabs
+assert "self.currentTabIdentity()" in tabs and "restoredSelection(previous: previous" in tabs
+classic = tabs.split("func updateClassicFavorites(", 1)[1].split("// iPad on iOS", 1)[0]
+assert "self.setViewControllers(controllers, animated: false)" in classic
+assert "self.selectedViewController = selected" in classic
+assert "self.popToRootViewController" not in classic and "instantiateViewController" not in classic
+assert "self.customizableViewControllers = self.originalCustomizableControllers" in classic
+assert "group.children = next" in tabs and "self.setTabs(next, animated: false)" in tabs
+assert "return self.makeSidebarTabs().map" in tabs
+assert "for item in next where !item.allowsHiding { item.isHidden = false }" in tabs
 assert "appearance.openThemeEditor" in custom and ".contentShape(Rectangle())" in custom
 assert "self.selectedIndex = tab.rawValue" not in tabs
 assert "self.selectedViewController = controller" in tabs
@@ -54,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / "Layout.swift"
     source.write_text("import Foundation\n" + tabs[start:end] + r"""
 let original = ["news", "sources", "browse", "myApps", "settings"]
-let direct = ["sources", "browse", "myApps", "favorites", "news", "settings"]
+let direct = ["browse", "myApps", "favorites", "settings", "sources", "news"]
 let sidebar = original + ["favorites"]
 for supportsSidebar in [false, true] {
     precondition(FavoritesTabPreference.orderedTabs(enabled: false, supportsSidebar: supportsSidebar).map(\.identifier) == original)
@@ -63,9 +83,20 @@ for supportsSidebar in [false, true] {
     precondition(enabled.count == 6 && Set(enabled).count == 6)
     precondition(enabled.contains("settings") && enabled.contains("news"))
     if !supportsSidebar {
-        precondition(Array(enabled.prefix(4)).contains("favorites"))
-        precondition(Set(enabled.suffix(2)) == Set(["news", "settings"]))
+        precondition(Array(enabled.prefix(4)) == ["browse", "myApps", "favorites", "settings"])
+        precondition(Set(enabled.suffix(2)) == Set(["sources", "news"]))
     }
+    // Switching either direction retains every original route by identity,
+    // especially the active Settings stack where the toggle is displayed.
+    for tab in FavoritesTabPreference.originalTabs {
+        precondition(FavoritesTabPreference.restoredSelection(previous: tab, enabled: true, supportsSidebar: supportsSidebar) == tab)
+        precondition(FavoritesTabPreference.restoredSelection(previous: tab, enabled: false, supportsSidebar: supportsSidebar) == tab)
+    }
+    precondition(FavoritesTabPreference.restoredSelection(previous: .favorites, enabled: true, supportsSidebar: supportsSidebar) == .favorites)
+    precondition(FavoritesTabPreference.restoredSelection(previous: .favorites, enabled: false, supportsSidebar: supportsSidebar) == .browse)
+    precondition(FavoritesTabPreference.restoredSelection(previous: nil, enabled: true, supportsSidebar: supportsSidebar) == .browse)
+    precondition(FavoritesTabPreference.restoredSelection(previous: .browse, enabled: false, supportsSidebar: supportsSidebar, hidden: [.browse]) == .settings)
+    precondition(FavoritesTabPreference.restoredSelection(previous: .settings, enabled: true, supportsSidebar: supportsSidebar, hidden: [.settings]) == .settings)
 }
 precondition(FavoritesTabPreference.originalTabs.map(\.rawValue) == [0, 1, 2, 3, 4])
 let suite = "SideStore.FavoritesNavigationRegressions.\(UUID().uuidString)"
@@ -77,7 +108,7 @@ precondition(FavoritesTabPreference.isEnabled(in: defaults))
 precondition(FavoritesTabPreference.isEnabled(in: UserDefaults(suiteName: suite)!))
 defaults.set(false, forKey: FavoritesTabPreference.key)
 precondition(!FavoritesTabPreference.isEnabled(in: defaults))
-print("Native Favorites navigation layout and persisted opt-in passed")
+print("Native Favorites live route selection, 5-tab layout and persisted opt-in passed")
 """)
     subprocess.run(["swift", str(source)], check=True, timeout=90)
 for swift in (tabs_path, settings_path, custom_path):
