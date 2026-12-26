@@ -69,6 +69,12 @@ let originalID = list[0].id
 list = try prefs.saving(migrated,named:"MY THEME",in:list)
 check(list.count == 1 && list[0].id == originalID && prefs.loadLibrary() == list, "Named theme identity/replace fault.")
 check(rejected { _ = try prefs.saving(cfg,named:"\n",in:list) }, "Empty name.")
+let prior = defaults.data(forKey:ThemePreferences.libraryKey)
+let oversizeName = "a" + String(repeating:"\u{0301}",count:1000)
+check(oversizeName.count == 1 && rejected { _ = try prefs.saving(cfg,named:oversizeName,in:list) },
+      "One giant grapheme should not exhaust library storage.")
+check(rejected { try prefs.saveLibrary([list[0],list[0]]) }, "Duplicate library IDs.")
+check(defaults.data(forKey:ThemePreferences.libraryKey) == prior, "Rejected write replaced the prior library.")
 for i in 1..<64 { list = try prefs.saving(cfg,named:"Theme \(i)",in:list) }
 check(rejected { _ = try prefs.saving(cfg,named:"Excess",in:list) }, "Unbounded library.")
 try prefs.saveActive(.standard)

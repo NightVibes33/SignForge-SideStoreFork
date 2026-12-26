@@ -29,7 +29,7 @@ public enum ThemeError: Error, LocalizedError {
         case .invalidTheme: return "This file is not a valid SideStore theme. Nothing was changed."
         case .unsupportedVersion: return "This theme uses an unsupported format version."
         case .tooLarge: return "Theme files must be 64 KB or smaller."
-        case .invalidName: return "Use a theme name between 1 and 64 characters."
+        case .invalidName: return "Use 1–64 characters for the theme name (up to 512 UTF-8 bytes)."
         case .libraryFull: return "Your library already has 64 themes. Remove one before adding another."
         }
     }
@@ -269,6 +269,13 @@ struct ThemePreferences {
     static let activeKey = "SideStore.Appearance.Current.v1"
     static let legacyKey = "userCustomThemeHex"
     static let libraryKey = "SideStore.Appearance.Library.v1"
+    static let maximumLibraryBytes = 1024 * 1024
+
+    private static func validName(_ value: String) -> Bool {
+        (1...64).contains(value.count) && value.utf8.count <= 512 &&
+            value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
+            !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+    }
 
     func loadActive() -> ThemeConfiguration {
         if let data = defaults.data(forKey: Self.activeKey), let value = try? ThemeConfiguration.decode(data) {
@@ -289,20 +296,18 @@ struct ThemePreferences {
     }
 
     func loadLibrary() -> [SavedTheme] {
-        guard let blob = defaults.data(forKey: Self.libraryKey), blob.count <= 1024 * 1024,
+        guard let blob = defaults.data(forKey: Self.libraryKey), blob.count <= Self.maximumLibraryBytes,
               let values = try? JSONDecoder().decode([SavedTheme].self, from: blob) else { return [] }
         var seen = Set<UUID>()
         return Array(values.prefix(64)).filter { item in
-            (1...64).contains(item.name.count) && item.configuration.materialOpacity.isFinite &&
+            Self.validName(item.name) && item.configuration.materialOpacity.isFinite &&
                 (0...1).contains(item.configuration.materialOpacity) && seen.insert(item.id).inserted
         }
     }
 
     func saving(_ configuration: ThemeConfiguration, named name: String, in existing: [SavedTheme]) throws -> [SavedTheme] {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...64).contains(clean.count), !clean.unicodeScalars.contains(where: {
-            CharacterSet.controlCharacters.contains($0)
-        }) else { throw ThemeError.invalidName }
+        guard Self.validName(clean) else { throw ThemeError.invalidName }
         var list = existing
         if let i = list.firstIndex(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
             list[i].name = clean; list[i].configuration = configuration
@@ -315,6 +320,15 @@ struct ThemePreferences {
     }
 
     func saveLibrary(_ values: [SavedTheme]) throws {
-        defaults.set(try JSONEncoder().encode(values), forKey: Self.libraryKey)
+        guard values.count <= 64 else { throw ThemeError.libraryFull }
+        var ids = Set<UUID>()
+        for item in values {
+            guard Self.validName(item.name) else { throw ThemeError.invalidName }
+            guard ids.insert(item.id).inserted else { throw ThemeError.invalidTheme }
+            _ = try item.configuration.encoded()
+        }
+        let blob = try JSONEncoder().encode(values)
+        guard blob.count <= Self.maximumLibraryBytes else { throw ThemeError.tooLarge }
+        defaults.set(blob, forKey: Self.libraryKey)
     }
 }
