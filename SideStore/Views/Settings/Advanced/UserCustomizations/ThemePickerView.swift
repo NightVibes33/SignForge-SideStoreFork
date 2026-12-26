@@ -45,15 +45,10 @@ private enum ThemeEditorAlert: Identifiable {
 struct ThemePickerView: View {
     @ObservedObject private var theme = ThemeManager.shared
     @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.dynamicTypeSize) private var typeSize
-    #if !os(tvOS)
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    #endif
     @State private var editDark = false
     @State private var hasChosenVariant = false
     @State private var screen: ThemePreviewScreen = .browse
     @State private var draftColors: [ThemeColorRole: ThemeColorDraft] = [:]
-    @State private var colorEntryFocused: ThemeColorRole?
     @State private var paletteRevision = 0
     @State private var saveName = ""
     @State private var notice: ThemeEditorAlert?
@@ -85,14 +80,6 @@ struct ThemePickerView: View {
 
     private var previewIsClassic: Bool {
         theme.configuration.isClassicAppearance && previewPalette == editingPalette
-    }
-
-    private var pinsPreview: Bool {
-        #if os(tvOS)
-        return false
-        #else
-        return !typeSize.isAccessibilitySize && verticalSizeClass != .compact
-        #endif
     }
 
     private var uiPalette: ThemePalette {
@@ -133,18 +120,14 @@ struct ThemePickerView: View {
 
     private var content: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16,
-                       pinnedViews: pinsPreview ? [.sectionHeaders] : []) {
-                Section {
-                    group("Appearance") { appearanceControls }
-                    group("Palette") { paletteControls }
-                    group("Icon palettes") { presetControls }
-                    group("My themes") { libraryControls }
-                } header: {
-                    livePreview
-                        .padding(.vertical, 4)
-                        .background(backdrop)
-                }
+            // The editor owns exactly one scrolling column. The preview is an
+            // ordinary card in that column, not an overlay or pinned header.
+            VStack(alignment: .leading, spacing: 16) {
+                livePreview
+                group("Appearance") { appearanceControls }
+                group("Palette") { paletteControls }
+                group("Icon palettes") { presetControls }
+                group("My themes") { libraryControls }
             }
             .padding(16)
             .frame(maxWidth: 760)
@@ -166,7 +149,7 @@ struct ThemePickerView: View {
             case .dark, .amoled: editDark = true
             }
         }
-        .onChange(of: editDark) { _ in draftColors.removeAll(); colorEntryFocused = nil }
+        .onChange(of: editDark) { _ in draftColors.removeAll() }
     }
 
     private func group<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
@@ -222,9 +205,8 @@ struct ThemePickerView: View {
                          committedTint: theme.configuration.materialOpacity,
                          newsBorders: theme.configuration.showsNewsColorBorders,
                          classicNews: previewIsClassic,
-                         compactWhileEditing: colorEntryFocused != nil,
                          surface: surface, ink: ink, quietInk: quietInk, actionInk: actionInk,
-                         openFullPreview: { colorEntryFocused = nil; showFullPreview = true },
+                         openFullPreview: { showFullPreview = true },
                          selectStyle: { theme.configuration.glassStyle = $0 },
                          commitTint: { value in
                              // Compose into the latest model; one write per completed gesture.
@@ -255,9 +237,6 @@ struct ThemePickerView: View {
                         draftColors[role] = ThemeColorDraft(original: editingPalette[role], preview: value)
                         if role == .healthyExpiry { screen = .installed }
                     } else { draftColors.removeValue(forKey: role) }
-                }, focusChanged: { focused in
-                    if focused { colorEntryFocused = role }
-                    else if colorEntryFocused == role { colorEntryFocused = nil }
                 }) { value in
                     let applied = theme.setColor(value, for: role, dark: editDark)
                     if applied {
@@ -268,6 +247,14 @@ struct ThemePickerView: View {
                 }
                 .id("\(editDark)-\(role.rawValue)-\(paletteRevision)")
             }
+            SwiftUI.Button {
+                showFullPreview = true
+            } label: {
+                Label("Open full SideStore preview", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .frame(minHeight: 44)
+            }
+            .foregroundColor(actionInk)
+            .accessibilityIdentifier("theme.palette.openFull")
             if !previewPalette.contrastWarnings.isEmpty {
                 Label("Contrast check", systemImage: "exclamationmark.triangle").font(.subheadline.bold())
                 ForEach(previewPalette.contrastWarnings, id: \.self) { caption($0) }
@@ -385,7 +372,6 @@ struct ThemePickerView: View {
 
     private func clearColorDrafts() {
         draftColors.removeAll()
-        colorEntryFocused = nil
         paletteRevision &+= 1
     }
 
@@ -446,7 +432,6 @@ private struct ThemeColorInput: View {
     let quietInk: Color
     let actionInk: Color
     let preview: (String?) -> Void
-    let focusChanged: (Bool) -> Void
     let commit: (String) -> Bool
     @State private var draft: String
     @FocusState private var hexFocused: Bool
@@ -454,9 +439,9 @@ private struct ThemeColorInput: View {
 
     init(role: ThemeColorRole, hex: String, ink: Color, quietInk: Color,
          actionInk: Color, preview: @escaping (String?) -> Void,
-         focusChanged: @escaping (Bool) -> Void, commit: @escaping (String) -> Bool) {
+         commit: @escaping (String) -> Bool) {
         self.role = role; self.hex = hex; self.ink = ink; self.quietInk = quietInk
-        self.actionInk = actionInk; self.preview = preview; self.focusChanged = focusChanged; self.commit = commit
+        self.actionInk = actionInk; self.preview = preview; self.commit = commit
         _draft = State(initialValue: hex)
     }
 
@@ -489,7 +474,6 @@ private struct ThemeColorInput: View {
                 Text("Enter six hex digits, for example #19D3B5.").font(.footnote).foregroundColor(quietInk)
             }
         }
-        .onChange(of: hexFocused) { focusChanged($0) }
         .onChange(of: draft) { _ in preview(normalized) }
         .onChange(of: hex) { draft = $0; preview(nil) }
     }
@@ -504,7 +488,7 @@ private struct ThemeColorInput: View {
             .disableAutocorrection(true)
             .submitLabel(.done)
             #endif
-            .onSubmit { apply(); hexFocused = false }
+            .onSubmit { apply() }
             .focused($hexFocused)
             .frame(minHeight: 44)
             .accessibilityLabel("\(role.title) hex code")
@@ -531,7 +515,6 @@ private struct ThemeLivePreview: View {
     let committedTint: Double
     let newsBorders: Bool
     let classicNews: Bool
-    let compactWhileEditing: Bool
     let surface: Color
     let ink: Color
     let quietInk: Color
@@ -548,7 +531,6 @@ private struct ThemeLivePreview: View {
 
     init(screen: Binding<ThemePreviewScreen>, palette: ThemePalette, dark: Bool,
          style: ThemeGlassStyle, committedTint: Double, newsBorders: Bool, classicNews: Bool,
-         compactWhileEditing: Bool,
          surface: Color, ink: Color, quietInk: Color, actionInk: Color,
          openFullPreview: @escaping () -> Void,
          selectStyle: @escaping (ThemeGlassStyle) -> Void,
@@ -556,7 +538,7 @@ private struct ThemeLivePreview: View {
         _screen = screen
         self.palette = palette; self.dark = dark; self.style = style
         self.committedTint = committedTint; self.newsBorders = newsBorders
-        self.classicNews = classicNews; self.compactWhileEditing = compactWhileEditing; self.surface = surface
+        self.classicNews = classicNews; self.surface = surface
         self.ink = ink; self.quietInk = quietInk; self.actionInk = actionInk
         self.openFullPreview = openFullPreview; self.selectStyle = selectStyle; self.commitTint = commitTint
         _tintDraft = State(initialValue: committedTint)
@@ -598,43 +580,43 @@ private struct ThemeLivePreview: View {
                 ThemeScreenSample(screen: screen, palette: palette, dark: dark,
                                   style: style, opacity: tintDraft, reduceTransparency: reduceTransparency,
                                   newsBorders: newsBorders, classicNews: classicNews && tintDraft == committedTint)
-                Text("\(dark ? "Dark" : "Light") preview • sample content, no app actions")
+                    // The illustrative app controls are never gesture targets.
+                    .allowsHitTesting(false)
+                Text("\(dark ? "Dark" : "Light") thumbnail • open full preview for native layout")
                     .font(.caption).foregroundColor(quietInk)
             }
-            if !compactWhileEditing {
-                Picker("Liquid Glass", selection: Binding(get: { style }, set: { value in
-                    flushTint()
-                    selectStyle(value)
-                })) {
-                    ForEach(ThemeGlassStyle.allCases) { Text($0.title).tag($0) }
-                }
-                #if !os(tvOS)
-                .pickerStyle(.menu)
-                #endif
-                .accessibilityIdentifier("theme.glassStyle")
-                HStack {
-                    Text("Glass tint strength").font(.subheadline)
-                    Spacer()
-                    Text("\(Int((tintDraft * 100).rounded()))%").font(.subheadline.monospacedDigit())
-                }
-                #if !os(tvOS)
-                Slider(value: Binding(get: { tintDraft }, set: changeTint),
-                       in: 0...1, step: 0.05, onEditingChanged: finishEditing)
-                    .accessibilityLabel("Glass tint strength")
-                    .accessibilityIdentifier("theme.materialOpacity")
-                    .disabled(isSolid)
-                #else
-                HStack {
-                    SwiftUI.Button("Less tint") { changeTint(max(0, tintDraft - 0.1)); flushTint() }
-                    SwiftUI.Button("More tint") { changeTint(min(1, tintDraft + 0.1)); flushTint() }
-                }
+            Picker("Liquid Glass", selection: Binding(get: { style }, set: { value in
+                flushTint()
+                selectStyle(value)
+            })) {
+                ForEach(ThemeGlassStyle.allCases) { Text($0.title).tag($0) }
+            }
+            #if !os(tvOS)
+            .pickerStyle(.menu)
+            #endif
+            .accessibilityIdentifier("theme.glassStyle")
+            HStack {
+                Text("Glass tint strength").font(.subheadline)
+                Spacer()
+                Text("\(Int((tintDraft * 100).rounded()))%").font(.subheadline.monospacedDigit())
+            }
+            #if !os(tvOS)
+            Slider(value: Binding(get: { tintDraft }, set: changeTint),
+                   in: 0...1, step: 0.05, onEditingChanged: finishEditing)
+                .accessibilityLabel("Glass tint strength")
                 .accessibilityIdentifier("theme.materialOpacity")
                 .disabled(isSolid)
-                #endif
-                if expanded {
-                    Text(materialExplanation)
-                        .font(.caption2).foregroundColor(quietInk).fixedSize(horizontal: false, vertical: true)
-                }
+            #else
+            HStack {
+                SwiftUI.Button("Less tint") { changeTint(max(0, tintDraft - 0.1)); flushTint() }
+                SwiftUI.Button("More tint") { changeTint(min(1, tintDraft + 0.1)); flushTint() }
+            }
+            .accessibilityIdentifier("theme.materialOpacity")
+            .disabled(isSolid)
+            #endif
+            if expanded {
+                Text(materialExplanation)
+                    .font(.caption2).foregroundColor(quietInk).fixedSize(horizontal: false, vertical: true)
             }
         }
         .foregroundColor(ink)
@@ -758,6 +740,12 @@ private struct ThemeBannerSample: UIViewRepresentable {
         return view
     }
 
+    @available(iOS 16.0, tvOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: AppBannerView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        return CGSize(width: width, height: 88)
+    }
+
     func updateUIView(_ view: AppBannerView, context: Context) {
         let isSource = screen == .sources
         let uiStyle: UIUserInterfaceStyle = dark ? .dark : .light
@@ -849,9 +837,10 @@ private struct ThemeScreenSample: View {
                         switch screen {
                         case .browse, .favorites:
                             HStack(spacing: 8) {
-                                Label("Favorites", systemImage: screen == .favorites ? "heart.fill" : "heart")
-                                    .foregroundColor(screen == .favorites ? c(.primary) : c(.secondaryText))
+                                Label("Download progress", systemImage: "arrow.down.circle")
+                                    .foregroundColor(c(.secondary))
                                     .font(.caption2)
+                                    .lineLimit(1)
                                 Spacer(minLength: 4)
                                 progressSample
                             }
@@ -885,8 +874,14 @@ private struct ThemeScreenSample: View {
                             Image(systemName: "bell").foregroundColor(c(.primary))
                             Text("Notifications").foregroundColor(c(.text))
                             Spacer()
-                            Toggle("Notifications", isOn: .constant(true))
-                                .labelsHidden().tint(c(.secondary))
+                            ZStack(alignment: .trailing) {
+                                Capsule().fill(c(.secondary))
+                                    .frame(width: 35, height: 20)
+                                Circle().fill(.white)
+                                    .frame(width: 16, height: 16)
+                                    .padding(2)
+                            }
+                            .accessibilityHidden(true)
                         }.padding(.horizontal, 9).padding(.vertical, 3)
                     }.font(.caption).background(c(.card)).cornerRadius(10)
                 }
@@ -895,10 +890,11 @@ private struct ThemeScreenSample: View {
             Rectangle().fill(c(.separator)).frame(height: 1)
             tabSample
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(c(.background))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(c(.separator), lineWidth: 1))
+            .strokeBorder(c(.separator), lineWidth: 1).allowsHitTesting(false))
         .environment(\.colorScheme, dark ? .dark : .light)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -908,40 +904,91 @@ private struct ThemeScreenSample: View {
 
     private var navigationSample: some View {
         HStack(spacing: 8) {
-            Text(screen.rawValue).font(.headline.bold()).foregroundColor(navInk)
-                .lineLimit(1)
+            HStack(alignment: .top, spacing: 3) {
+                Text(screen.rawValue).font(.headline.bold()).foregroundColor(navInk)
+                    .lineLimit(1)
+                if screen == .installed {
+                    Circle().fill(Color(uiColor: .systemGreen))
+                        .frame(width: 6, height: 6).padding(.top, 3)
+                }
+            }
             Spacer()
             Image(systemName: screen == .settings ? "ellipsis" : "plus")
                 .font(.subheadline.bold()).foregroundColor(editorInk(palette[.primary], on: palette[.navigation]))
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .modifier(ThemeGlassControlSample(style: style, tint: c(.navigation), strength: opacity,
-                                                  reduceTransparency: reduceTransparency))
+                .modifier(ThemePassivePreviewSurface(style: style, tint: c(.navigation), strength: opacity,
+                                                    reduceTransparency: reduceTransparency, radius: 18))
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(c(.navigation))
+        .modifier(ThemePassivePreviewSurface(style: style, tint: c(.navigation), strength: opacity,
+                                            reduceTransparency: reduceTransparency, radius: 0))
     }
 
-    @ViewBuilder
+    // This is a paint-only thumbnail, deliberately not an embedded UIKit
+    // controller or nib. Native components are instantiated in the explicit
+    // full-screen preview instead. No intrinsic UIKit width can overflow here.
     private var banner: some View {
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image("App").resizable().frame(width: 36, height: 36).cornerRadius(8)
-                    Text(screen == .sources ? "SideStore Source" : "SideStore").foregroundColor(c(.text)).font(.headline)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 9) {
+                        appIcon
+                        appTitle
+                    }
+                    if screen != .sources { bannerActions }
                 }
-                if screen != .sources {
-                    previewAction(screen == .installed ? "7 DAYS" : "FREE",
-                                  role: screen == .installed ? .healthyExpiry : .primary)
+            } else {
+                HStack(spacing: 9) {
+                    appIcon
+                    appTitle
+                    Spacer(minLength: 4)
+                    if screen != .sources { bannerActions }
                 }
-            }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                .background(c(.card)).cornerRadius(12)
-        } else {
-            ThemeBannerSample(screen: screen, palette: palette, dark: dark, style: style,
-                              opacity: opacity, opaque: reduceTransparency)
-                    .frame(height: 88)
-                .id(screen)
-                .accessibilityHidden(true)
+            }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ThemePassivePreviewSurface(style: style, tint: c(.card), strength: opacity,
+                                            reduceTransparency: reduceTransparency, radius: 16))
+    }
+
+    private var appIcon: some View {
+        Image("App").resizable().scaledToFit().frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: screen == .sources ? 22 : 10, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private var appTitle: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(screen == .sources ? "SideStore Source" : "SideStore")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(c(.text))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(screen == .sources ? "Last Updated: Today" : "SideStore Team")
+                .font(.caption)
+                .foregroundColor(c(.secondaryText))
+                .lineLimit(2)
+        }
+        .layoutPriority(1)
+    }
+
+    private var bannerActions: some View {
+        HStack(spacing: 8) {
+            VStack(spacing: 3) {
+                if screen == .installed {
+                    Text("Expires in").font(.caption2).foregroundColor(c(.secondaryText))
+                }
+                previewAction(screen == .installed ? "7 DAYS" : "FREE",
+                              role: screen == .installed ? .healthyExpiry : .primary)
+            }
+            if screen == .browse || screen == .favorites {
+                Image(systemName: screen == .favorites ? "heart.fill" : "heart")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(screen == .favorites ? c(.primary) : c(.secondaryText))
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func previewAction(_ title: String, role: ThemeColorRole) -> some View {
@@ -999,27 +1046,40 @@ private struct ThemeScreenSample: View {
     }
 
     private var tabSample: some View {
-        HStack(spacing: 0) {
-            if screen != .favorites { tabIcon(.news, symbol: "newspaper", selected: screen) }
-            tabIcon(.sources, symbol: "square.stack", selected: screen)
-            tabIcon(.browse, symbol: "bag", selected: screen)
-            tabIcon(.installed, symbol: "square.grid.2x2", selected: screen)
+        HStack(spacing: 2) {
+            if screen != .favorites { tabIcon(.news, symbol: "newspaper") }
+            tabIcon(.sources, symbol: "square.stack")
+            tabIcon(.browse, symbol: "bag")
+            tabIcon(.installed, symbol: "square.grid.2x2")
             if screen == .favorites {
-                tabIcon(.favorites, symbol: "heart.fill", selected: screen)
-                Image(systemName: "ellipsis").font(.caption.bold())
-                    .foregroundColor(c(.secondaryText)).frame(maxWidth: .infinity)
-            } else { tabIcon(.settings, symbol: "gearshape", selected: screen) }
-        }.padding(.horizontal, 7).padding(.vertical, 5)
-            .modifier(ThemeGlassControlSample(style: style, tint: c(.navigation), strength: opacity,
-                                              reduceTransparency: reduceTransparency))
-            .padding(5)
-            .background(c(.navigation))
+                tabIcon(.favorites, symbol: "heart.fill")
+                tabGlyph("More", symbol: "ellipsis", selected: false)
+            } else { tabIcon(.settings, symbol: "gearshape") }
+        }
+        .padding(4)
+        .modifier(ThemePassivePreviewSurface(style: style, tint: c(.navigation), strength: opacity,
+                                            reduceTransparency: reduceTransparency, radius: 20))
+        .padding(5)
+        .background(c(.background))
     }
 
-    private func tabIcon(_ tab: ThemePreviewScreen, symbol: String, selected: ThemePreviewScreen) -> some View {
-        Image(systemName: symbol).font(.caption.bold())
-            .foregroundColor(tab == selected ? c(.primary) : c(.secondaryText))
-            .frame(maxWidth: .infinity)
+    private func tabIcon(_ tab: ThemePreviewScreen, symbol: String) -> some View {
+        tabGlyph(tab.rawValue, symbol: symbol, selected: tab == screen)
+    }
+
+    private func tabGlyph(_ title: String, symbol: String, selected: Bool) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol).font(.caption.weight(.semibold))
+            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .foregroundColor(selected ? c(.primary) : c(.secondaryText))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .background {
+            if selected {
+                Capsule().fill(c(.primary).opacity(0.14))
+            }
+        }
     }
 
     private func sampleRow(_ title: String, symbol: String) -> some View {
@@ -1029,6 +1089,31 @@ private struct ThemeScreenSample: View {
             Spacer()
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundColor(c(.secondaryText))
         }.padding(9)
+    }
+}
+
+// A strictly visual surface for the inline thumbnail. No glass-effect
+// interaction container, gesture, scroll view or adjustable control is hosted
+// inside the editor's scrolling card. The selected style and tint remain visible.
+private struct ThemePassivePreviewSurface: ViewModifier {
+    let style: ThemeGlassStyle
+    let tint: Color
+    let strength: Double
+    let reduceTransparency: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content.background {
+            if reduceTransparency || style == .opaque {
+                shape.fill(tint)
+            } else {
+                ZStack {
+                    shape.fill(style == .regular ? Material.regular : Material.ultraThin)
+                    shape.fill(tint.opacity(strength))
+                }
+            }
+        }
     }
 }
 
@@ -1155,12 +1240,17 @@ private struct ThemeFullScreenPreview: View {
             .tint(editorInk(sample.palette[.primary], on: cardHex))
             .background(sample.color(.card))
 
-            ThemeExpandedTabHost(screen: $screen, appearance: sample,
-                                 favoritesLayout: favoritesLayout, inlineTitles: inlineTitles,
-                                 reduceTransparency: reduceTransparency)
-                .frame(maxWidth: 500, maxHeight: .infinity)
-                .background(sample.color(.background))
-                .layoutPriority(1)
+            GeometryReader { geometry in
+                ThemeExpandedTabHost(screen: $screen, appearance: sample,
+                                     favoritesLayout: favoritesLayout, inlineTitles: inlineTitles,
+                                     reduceTransparency: reduceTransparency)
+                    .frame(width: max(0, min(geometry.size.width, 500)),
+                           height: max(0, geometry.size.height))
+                    .clipped()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(sample.color(.background))
+            .layoutPriority(1)
         }
         .background(sample.color(.background).ignoresSafeArea())
         .preferredColorScheme(previewDark ? .dark : .light)
@@ -1459,7 +1549,9 @@ private struct ThemeExpandedPage: View {
             ThemeBannerSample(screen: page, palette: appearance.palette, dark: appearance.dark,
                               style: appearance.glassStyle, opacity: appearance.tint,
                               opaque: reduceTransparency, demo: app)
+                .frame(maxWidth: .infinity)
                 .frame(height: 88)
+                .clipped()
                 .id(app.id + "-" + page.key)
             if heart {
                 Image(systemName: app.favorite ? "heart.fill" : "heart")
@@ -1469,11 +1561,13 @@ private struct ThemeExpandedPage: View {
                     .accessibilityLabel(app.favorite ? "Sample favorite" : "Sample not favorited")
             }
         }
+        .frame(maxWidth: .infinity)
         .background {
             // Leave the real banner material visible; only the separate heart slot
             // needs an app-owned card backing.
             if heart { RoundedRectangle(cornerRadius: 22).fill(c(.card).opacity(appearance.tint)) }
         }
+        .clipped()
     }
 
     private func heading(_ title: String, action: String? = nil) -> some View {
@@ -1623,6 +1717,13 @@ private struct ThemeExpandedSearchField: UIViewRepresentable {
         return field
     }
 
+    @available(iOS 16.0, tvOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = proposal.height.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 45
+        return CGSize(width: width, height: height)
+    }
+
     func updateUIView(_ field: UISearchBar, context: Context) {
         field.overrideUserInterfaceStyle = appearance.uiStyle
         field.placeholder = placeholder
@@ -1645,6 +1746,13 @@ private struct ThemeExpandedCategory: UIViewRepresentable {
         LargeIconCollectionViewCell(frame: .zero)
     }
 
+    @available(iOS 16.0, tvOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LargeIconCollectionViewCell, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = proposal.height.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 90
+        return CGSize(width: width, height: height)
+    }
+
     func updateUIView(_ cell: LargeIconCollectionViewCell, context: Context) {
         cell.contentView.backgroundColor = tint
         cell.textLabel.text = title
@@ -1660,6 +1768,13 @@ private struct ThemeExpandedInstalledHeader: UIViewRepresentable {
 
     func makeUIView(context: Context) -> InstalledAppsCollectionHeaderView {
         InstalledAppsCollectionHeaderView(frame: .zero)
+    }
+
+    @available(iOS 16.0, tvOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: InstalledAppsCollectionHeaderView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = proposal.height.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 44
+        return CGSize(width: width, height: height)
     }
 
     func updateUIView(_ view: InstalledAppsCollectionHeaderView, context: Context) {
@@ -1727,7 +1842,15 @@ private struct ThemeExpandedNewsCard: UIViewRepresentable {
             context.coordinator.fallbackArtwork = image
         }
         container.isUserInteractionEnabled = false
+        container.clipsToBounds = true
         return container
+    }
+
+    @available(iOS 16.0, tvOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = proposal.height.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 315
+        return CGSize(width: width, height: height)
     }
 
     func updateUIView(_ container: UIView, context: Context) {
