@@ -4,7 +4,7 @@
   "sourceURL": "https://raw.githubusercontent.com/NightVibes33/SideStore/refs/heads/temp/rypo-source-fix/repo.json",
   "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ry0_.jpg",
   "website": "https://github.com/Sami-Wali/ryP0-repository",
-  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 97fd85f9e816efcd2ecb2a94b89327783dab5f51. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
+  "description": "SideStore-compatible metadata snapshot from Sami-Wali/ryP0-repository, commit 94eb712178a91a537d46f547b3bd68f1979b92db. Original catalog presentation, identities and release links are attributed to the source publisher. Missing app descriptions use the explicitly linked public GitHub project's published description when verified; enriched entries identify their descriptionSource. This copy does not host binaries.",
   "apps": [
     {
       "name": "DroidDeck-iOS",
@@ -15,6 +15,22 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.droiddeck.ios-f31cbf245891.png",
       "category": "EMU",
       "versions": [
+        {
+          "version": "v0.3.21",
+          "date": "2026-12-26T10:27:13Z",
+          "downloadURL": "https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.21/DroidDeck.ipa",
+          "size": 5391771,
+          "buildVersion": "128",
+          "sha256": "4dfeceef9fc91bd5af7d76b021e951e511eb483eeab803b50d3131c3e90c0863"
+        },
+        {
+          "version": "47edbd07e230e52155092c87070c00a2ff17f13d",
+          "date": "2026-12-26T09:46:40Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-79f8761f730776ba370bf1ae3725476a-47edbd07e230e52155092c87070c00a2ff17f13d-e73c5bc5151f.ipa",
+          "size": 5391766,
+          "buildVersion": "127",
+          "sha256": "e73c5bc5151f4c206d813af2716e4b2a2417e3a6055c75b8f992e39cc8865527"
+        },
         {
           "version": "v0.3.20",
           "date": "2026-12-26T08:21:41Z",
@@ -1065,6 +1081,22 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.iamgasgass.iloaderx-07675004c46a.png",
       "category": "Sideloading",
       "versions": [
+        {
+          "version": "08d7140de229693f0cb648a3dd925beb981815bb",
+          "date": "2026-12-26T10:07:24Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-c3280a565e64904b82daa079694428b3-08d7140de229693f0cb648a3dd925beb981815bb-6f9a07971b7c.tipa",
+          "size": 26999327,
+          "buildVersion": "96",
+          "sha256": "6f9a07971b7c9bbd5fad01198b63ad65cc982b9bed6988d8bc3a21cdb0a37756"
+        },
+        {
+          "version": "e4e3c62a19e15a94625ac74bd3e7e034127060c3",
+          "date": "2026-12-26T09:43:31Z",
+          "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/project-c3280a565e64904b82daa079694428b3-e4e3c62a19e15a94625ac74bd3e7e034127060c3-9847ae18856e.tipa",
+          "size": 26794075,
+          "buildVersion": "95",
+          "sha256": "9847ae18856e178d314812a97679532706b1a436a971a6d724302bd86ec5836a"
+        },
         {
           "version": "v1.8.0",
           "date": "2026-12-25T14:50:10Z",
@@ -2510,6 +2542,14 @@
       "iconURL": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.pxx917144686.App-2f9f54d5a495.png",
       "category": "Tools",
       "versions": [
+        {
+          "version": "3.3.4",
+          "date": "2026-12-26T09:57:05Z",
+          "downloadURL": "https://github.com/pxx917144686/APP/releases/download/3.3.4/APP_3.3.4.ipa",
+          "size": 70370411,
+          "buildVersion": "1",
+          "sha256": "968ca5f93147fcc0047269d183a14772ee160ed0404401cf0b198c3fd2f901f8"
+        },
         {
           "version": "3.3.3",
           "date": "2026-12-26T07:32:44Z",
