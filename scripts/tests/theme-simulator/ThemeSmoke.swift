@@ -196,9 +196,20 @@ final class DisposableThemeSmoke: XCTestCase {
         let borders = app.switches["theme.newsBorders"]
         reveal(borders,in:scroll(),context:"News borders",downFirst:false)
         let initialBorders = borders.value as? String
-        borders.tap()
+        XCTAssertTrue(initialBorders == "0" || initialBorders == "1","Unexpected News border state")
+        let expectedBorders = initialBorders == "1" ? "0" : "1"
+        _ = capture("Before tapping actual News border switch")
+        print("News border switch frame: \(borders.frame); before: \(String(describing:initialBorders))")
+        // SwiftUI's accessibility Switch can span its label and trailing control.
+        // Tap the actual switch thumb/track rather than the center of the label row.
+        borders.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap()
+        let changedBorders = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",expectedBorders),object:borders)
+        let borderResult = XCTWaiter.wait(for:[changedBorders],timeout:10)
         let savedBorders = borders.value as? String
+        _ = capture("After tapping actual News border switch")
         XCTAssertNotNil(savedBorders)
+        XCTAssertEqual(borderResult,.completed,"News border switch did not change after tapping its actual trailing control. Before \(String(describing:initialBorders)), after \(String(describing:savedBorders)); \(app.debugDescription)")
+        XCTAssertEqual(savedBorders,expectedBorders)
         XCTAssertNotEqual(initialBorders,savedBorders,"News border switch did not change")
         let opacity = app.sliders["theme.materialOpacity"]
         reveal(opacity,in:scroll(),context:"Material opacity",downFirst:false)
