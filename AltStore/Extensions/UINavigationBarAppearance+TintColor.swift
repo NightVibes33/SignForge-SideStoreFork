@@ -139,7 +139,40 @@ enum SideStoreChrome {
         view.contentView.backgroundColor = tint.withAlphaComponent(next.strength)
     }
 
+    // A UINavigationItem's appearance overrides the bar's current appearance.
+    // Settings used to copy concrete resolved colors into every pushed item and
+    // keep them until the controller was destroyed. Register only those items
+    // that should inherit semantic Settings chrome; do not touch app detail,
+    // source headers, permission flows, or other custom navigation items.
+    #if !os(tvOS)
+    private static let inheritedSettingsItems = NSHashTable<UINavigationItem>.weakObjects()
+
+    private static func clearSettingsItemAppearance(_ item: UINavigationItem) {
+        if item.standardAppearance != nil { item.standardAppearance = nil }
+        if item.scrollEdgeAppearance != nil { item.scrollEdgeAppearance = nil }
+        if item.compactAppearance != nil { item.compactAppearance = nil }
+        if #available(iOS 15.0, *), item.compactScrollEdgeAppearance != nil {
+            item.compactScrollEdgeAppearance = nil
+        }
+    }
+    #endif
+
+    static func registerSettingsNavigationItem(_ item: UINavigationItem) {
+        #if !os(tvOS)
+        inheritedSettingsItems.add(item)
+        clearSettingsItemAppearance(item)
+        #endif
+    }
+
     static func apply(to bar: UINavigationBar) {
+        #if !os(tvOS)
+        // The already-instantiated navigation stack is cheap to inspect.
+        // Clearing only marked overrides lets each item inherit both edge
+        // appearances in the actual bar's current trait collection.
+        for item in bar.items ?? [] where inheritedSettingsItems.contains(item) {
+            clearSettingsItemAppearance(item)
+        }
+        #endif
         let traits = bar.traitCollection
         let appearance = navigationAppearance(for: traits)
         let titleColor = navigationTitleColor(for: traits)

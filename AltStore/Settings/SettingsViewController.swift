@@ -389,10 +389,8 @@ final class SettingsViewController: UITableViewController
                 segue.identifier == "certificateManagement" || 
                 segue.identifier == "diagnostics"
             {
-                let appearance = SideStoreChrome.navigationAppearance()
                 controller.navigationItem.largeTitleDisplayMode = .always
-                controller.navigationItem.standardAppearance = appearance
-                controller.navigationItem.scrollEdgeAppearance = appearance
+                SideStoreChrome.registerSettingsNavigationItem(controller.navigationItem)
             }
         #endif
             
@@ -1265,11 +1263,7 @@ extension SettingsViewController
                 let healthCheckView = HealthCheckView()
                 let vc = UIHostingController(rootView: healthCheckView.sideStoreThemedContent())
                 
-                #if !os(tvOS)
-                let appearance = SideStoreChrome.navigationAppearance()
-                vc.navigationItem.scrollEdgeAppearance = appearance
-                vc.navigationItem.standardAppearance = appearance
-                #endif
+                SideStoreChrome.registerSettingsNavigationItem(vc.navigationItem)
                 
                 navigationController?.pushViewController(vc, animated: true)
                 
@@ -1371,22 +1365,14 @@ extension SettingsViewController
             case .refreshSideJITServer:
                 let jitConfigView = SideJITServerConfigView()
                 let vc = UIHostingController(rootView: jitConfigView.sideStoreThemedContent())
-                #if !os(tvOS)
-                let appearance = SideStoreChrome.navigationAppearance()
-                vc.navigationItem.scrollEdgeAppearance = appearance
-                vc.navigationItem.standardAppearance = appearance
-                #endif
+                SideStoreChrome.registerSettingsNavigationItem(vc.navigationItem)
                 self.navigationController?.pushViewController(vc, animated: true)
                 self.tableView.deselectRow(at: indexPath, animated: true)
                 
             case .pairingFileManagement:
                 let pairingView = PairingFileManagementView()
                 let vc = UIHostingController(rootView: pairingView.sideStoreThemedContent())
-                #if !os(tvOS)
-                let appearance = SideStoreChrome.navigationAppearance()
-                vc.navigationItem.scrollEdgeAppearance = appearance
-                vc.navigationItem.standardAppearance = appearance
-                #endif
+                SideStoreChrome.registerSettingsNavigationItem(vc.navigationItem)
                 self.navigationController?.pushViewController(vc, animated: true)
                 self.tableView.deselectRow(at: indexPath, animated: true)
                 
@@ -1407,11 +1393,7 @@ extension SettingsViewController
                 let connectionConfigView = ConnectionConfigView()
                 let vc = UIHostingController(rootView: connectionConfigView.sideStoreThemedContent())
 
-                #if !os(tvOS)
-                let appearance = SideStoreChrome.navigationAppearance()
-                vc.navigationItem.scrollEdgeAppearance = appearance
-                vc.navigationItem.standardAppearance = appearance
-                #endif
+                SideStoreChrome.registerSettingsNavigationItem(vc.navigationItem)
 
                 navigationController?.pushViewController(vc, animated: true)
 
